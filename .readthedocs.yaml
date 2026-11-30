@@ -4,6 +4,6 @@ conda:
 build:
   os: "ubuntu-26.04"
   tools:
-    python: "mambaforge-latest"
+    python: "miniforge3-latest"
 sphinx:
   configuration: docs/conf.py
