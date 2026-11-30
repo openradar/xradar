@@ -42,6 +42,7 @@
 * FIX: NEXRAD Level 2 reader takes ``sweep_fixed_angle`` and the per-sweep MSG_5 attributes (``waveform_type``, ``sails_cut``, ``mrle_cut``, ...) from the VCP cut named by the radials' ``elevation_number`` (ICD 2620002, Table XVII-A) instead of the sweep's position in the file; after a restarted elevation cut every later sweep was labelled with the next cut's angle and attributes ({issue}`605`, {pull}`606`) by [@aladinor](https://github.com/aladinor)
 * MNT: update RTD to ubuntu-26.04 and miniforge3-latest ({pull}`610`) by [@kmuehlbauer](https://github.com/kmuehlbauer)
 * ENH: Allow users to explicitly add or override global attributes for the output CfRadial2 file with ``global_attrs`` in ``to_cfradial2`` ({issue}`461`, {pull}`460`) by [@chfer](https://github.com/chfer)
+* FIX: the HPL reader flags a ray in ``antenna_transition`` when it is off the fixed angle of its sweep by more than ``transition_threshold_azi`` (the azimuth of an RHI) or ``transition_threshold_el`` (the elevation otherwise). It flagged every ray whose elevation changed, one ray late, so an RHI had nearly all its rays flagged (356 of 361) and PPI sweeps at a constant elevation had flagged rays ({issue}`593`, {pull}`594`) by [@aladinor](https://github.com/aladinor)
 
 ## 0.13.0 (2026-10-21)
 
