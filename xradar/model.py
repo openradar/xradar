@@ -271,8 +271,8 @@ radar_calibration_subgroup = dict(
         ("receiver_mismatch_loss", None),
         ("receiver_mismatch_loss_h", None),
         ("receiver_mismatch_loss_v", None),
-        ("rx_loss_h", None),  # gamic, definition not known
-        ("rx_loss_v", None),
+        ("rx_loss_h", None),  # gamic, receiver loss path horizontal [dB]
+        ("rx_loss_v", None),  # gamic, receiver loss path vertical [dB]
         ("radar_constant_h", None),
         ("radar_constant_v", None),
         ("probert_jones_correction", None),

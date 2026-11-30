@@ -138,8 +138,9 @@ def _sweep_group_names(dtree):
 
 
 #: calibration values of GAMIC files which are no CfRadial 2.1 names: the noise
-#: power is in dB (not the dBm noise source power) and the meaning of the receiver
-#: loss is not known. They are written without the ``r_calib_`` prefix, which
+#: power is in dB (not the dBm noise source power) and ``rx_loss_h``/``rx_loss_v``
+#: are the receiver loss path of the horizontal/vertical plane in dB (GAMIC
+#: documentation). They are written without the ``r_calib_`` prefix, which
 #: would make them look like CfRadial names (#555)
 VENDOR_CALIBRATION_NAMES = {"noise_power_h", "noise_power_v", "rx_loss_h", "rx_loss_v"}
 
