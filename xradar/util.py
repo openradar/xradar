@@ -1023,12 +1023,14 @@ def _angle_res(sweep):
 
 
 #: tolerance for float32 coordinates: ~8x their 1.2e-7 relative error
-_TOL = 1e-6
+_F32_TOL = 1e-6
 
 
 def _same(a, b):
     """True when *a* matches *b* within float32 rounding."""
-    return np.shape(a) == np.shape(b) and np.allclose(a, b, rtol=_TOL, atol=_TOL)
+    return np.shape(a) == np.shape(b) and np.allclose(
+        a, b, rtol=_F32_TOL, atol=_F32_TOL
+    )
 
 
 def _resample_factors(values, scale, step, keep_start=True):
@@ -1048,9 +1050,9 @@ def _resample_factors(values, scale, step, keep_start=True):
     if keep_start:
         first = lo + (factor - 1) * step / 2  # first block centre
     else:
-        # first centre at or after the first value, snapping within _TOL
+        # first centre at or after the first value, snapping within _F32_TOL
         x = (lo - scale / 2) / scale
-        first = np.ceil(x - _TOL * (1.0 + abs(x))) * scale + scale / 2
+        first = np.ceil(x - _F32_TOL * (1.0 + abs(x))) * scale + scale / 2
     # the arange stop is exclusive: 1e-9 of a step keeps a centre at hi
     grid = np.arange(min(first, hi), hi + scale * 1e-9, scale)
     return factor, grid
