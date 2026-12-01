@@ -1176,7 +1176,12 @@ def determine_cfradial2_sweep_variables(obj, optional, dim0):
 def conform_cfradial2_sweep_group(obj, optional, dim0=None, sort=True):
     if dim0 is None:
         # handling first dimension
-        dim0 = "elevation" if obj.sweep_mode.load().astype(str) == "rhi" else "azimuth"
+        # ``astype(str)`` fails for numpy 2 ``StringDType`` (zarr v3), so read the
+        # single value and decode it if it is bytes (HPL)
+        sweep_mode = obj.sweep_mode.load().values.item()
+        if isinstance(sweep_mode, bytes):
+            sweep_mode = sweep_mode.decode()
+        dim0 = "elevation" if sweep_mode == "rhi" else "azimuth"
         if dim0 not in obj.dims:
             dim0 = "time"
             assert dim0 in obj.dims
