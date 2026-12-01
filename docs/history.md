@@ -45,6 +45,7 @@
 * FIX: the HPL reader flags a ray in ``antenna_transition`` when it is off the fixed angle of its sweep by more than ``transition_threshold_azi`` (the azimuth of an RHI) or ``transition_threshold_el`` (the elevation otherwise). It flagged every ray whose elevation changed, one ray late, so an RHI had nearly all its rays flagged (356 of 361) and PPI sweeps at a constant elevation had flagged rays ({issue}`593`, {pull}`594`) by [@aladinor](https://github.com/aladinor)
 * FIX: CfRadial1 export writes the GAMIC calibration values which are no CfRadial 2.1 names (``noise_power_h/v`` in dB and ``rx_loss_h/v``) without the ``r_calib_`` prefix, which made them look like CfRadial names; they read back in the same ``radar_calibration`` group ({issue}`555`, {pull}`586`) by [@syedhamidali](https://github.com/syedhamidali)
 * FIX: ``to_cfradial2`` no longer fails when ``sweep_mode`` is a numpy ``StringDType`` (what zarr v3 gives back for strings): ``conform_cfradial2_sweep_group`` cast it with ``astype(str)``, which numpy cannot do for ``StringDType``; the single value is read and decoded, which works for fixed-width strings, bytes and ``StringDType`` ({issue}`600`, {pull}`603`) by [@syedhamidali](https://github.com/syedhamidali)
+* NEW: resample_coord puts a reflectivity sweep onto a coarser grid and keeps its packing ({issue}`588`, {pull}`582`) by [@egouden](https://github.com/egouden)
 
 ## 0.13.0 (2026-10-21)
 

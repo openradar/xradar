@@ -20,6 +20,7 @@ __all__ = [
     "remove_duplicate_rays",
     "reindex_angle",
     "reindex_range",
+    "resample_coord",
     "extract_angle_parameters",
     "ipol_time",
     "rolling_dim",
@@ -1008,6 +1009,195 @@ def select_sweep_dataset_vars(sweep, select, ancillary=False, optional_metadata=
     sweep_out = sweep[select]
 
     return sweep_out
+
+
+def _range_res(sweep):
+    """Current gate spacing of *sweep*."""
+    return float(sweep.range.values[1] - sweep.range.values[0])
+
+
+def _angle_res(sweep):
+    """Current angle resolution of *sweep*."""
+    values = sweep[get_first_angle(sweep)].values
+    return float(abs(values[1] - values[0]))
+
+
+#: tolerance for float32 coordinates: ~8x their 1.2e-7 relative error
+_F32_TOL = 1e-6
+
+
+def _same(a, b):
+    """True when *a* matches *b* within float32 rounding."""
+    return np.shape(a) == np.shape(b) and np.allclose(
+        a, b, rtol=_F32_TOL, atol=_F32_TOL
+    )
+
+
+def _resample_factors(values, scale, step, keep_start=True):
+    """Integer factor to average over and target grid for *values*.
+
+    At most half of *values* is averaged; the grid starts at the first
+    block centre (keep_start) or at ``scale/2, 3*scale/2, ...``.
+    """
+    if scale is None:
+        return None, None
+    if not scale > 0:
+        raise ValueError(f"target resolution must be positive, got {scale}")
+    values = np.asarray(values, dtype="float64")  # input may be float32
+    factor = max(round(scale / step), 1)  # nearest integer, at least one
+    factor = min(factor, max(values.size // 2, 1))  # keep two blocks
+    lo, hi = values.min(), values.max()
+    if keep_start:
+        first = lo + (factor - 1) * step / 2  # first block centre
+    else:
+        # first centre at or after the first value, snapping within _F32_TOL
+        x = (lo - scale / 2) / scale
+        first = np.ceil(x - _F32_TOL * (1.0 + abs(x))) * scale + scale / 2
+    # the arange stop is exclusive: 1e-9 of a step keeps a centre at hi
+    grid = np.arange(min(first, hi), hi + scale * 1e-9, scale)
+    return factor, grid
+
+
+#: reflectivity moments, block-averaged in linear space
+_db_vars = frozenset({"DBZH", "DBZV", "DBTH", "DBTV", "DBZ"})
+
+#: reflectivity moments accepted by resample_coord
+_refl_vars = _db_vars | frozenset({"ZH", "ZV", "TH", "TV"})
+
+
+def resample_coord(sweep, angle_res=None, range_res=None, keep_start=True):
+    """Resample the angle and range coordinates of a reflectivity sweep
+    onto a coarser grid.
+
+    Range is resampled first, then azimuth/elevation; both dimensions are
+    averaged over an integer number of gates or samples and interpolated
+    onto the target grid, the dB forms in linear space. The input sweep is
+    left unchanged and the packing of the input is kept.
+
+    Parameters
+    ----------
+    sweep : xarray.Dataset
+        Radar sweep dataset following WMO conventions
+        (nominal angles and gate spacing are expected),
+        with at least two gates and two azimuth/elevation samples
+        and reflectivity moments only.
+
+    angle_res : float, optional
+        Target azimuth (PPI) or elevation (RHI) resolution in degrees,
+        positive, rounded to the nearest multiple of the current resolution
+        when averaging.
+
+    range_res : float, optional
+        Target gate spacing in meters, positive, rounded to the nearest
+        multiple of the current gate spacing when averaging.
+
+    keep_start : bool
+        Target grid from the first block centre of the sweep, otherwise
+        from the origin.
+
+    Returns
+    -------
+    sweep_out : xarray.Dataset
+        Resampled sweep with the metadata variables of *sweep* unchanged.
+
+    Raises
+    ------
+    ValueError
+        If a resolution is not positive or if the sweep holds a moment
+        other than reflectivity.
+
+    Notes
+    -----
+    Incomplete last blocks are dropped (``boundary="trim"``) and the
+    extrapolated ends are clipped to the measured values. Coordinates which
+    already match the target grid are kept as they are.
+    """
+    moments = get_sweep_dataset_vars(sweep, non_standard=True)
+    extra = set(moments) - _refl_vars
+    if extra:
+        raise ValueError(
+            "only standard reflectivity variables are supported "
+            f"({sorted(_refl_vars)}), got {sorted(extra)}; select one with "
+            "select_sweep_dataset_vars(sweep, ['DBZH'])"
+        )
+
+    ray_dim = get_first_angle(sweep)
+    angle_step = _angle_res(sweep)
+    range_step = _range_res(sweep)
+    # an unchanged resolution counts as None
+    if angle_res is not None and _same(angle_res, angle_step):
+        angle_res = None
+    if range_res is not None and _same(range_res, range_step):
+        range_res = None
+
+    nrange, target_range = _resample_factors(
+        sweep.range.values, range_res, range_step, keep_start
+    )
+    nray, target_ray = _resample_factors(
+        sweep[ray_dim].values, angle_res, angle_step, keep_start
+    )
+    if nrange is None and nray is None:
+        return sweep
+
+    sweep_new = []
+    for var in moments:
+        sweep_var_ds = sweep[[var]]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            if var in _db_vars:
+                sweep_var_ds[var] = 10 ** (sweep_var_ds[var] / 10)
+
+            # range first, then azimuth/elevation
+            if nrange is not None and nrange > 1:
+                sweep_var_ds = sweep_var_ds.coarsen(
+                    {"range": nrange}, boundary="trim"
+                ).mean()
+            limits = float(sweep_var_ds[var].min()), float(sweep_var_ds[var].max())
+            if nrange is not None and not _same(
+                target_range, sweep_var_ds.range.values
+            ):
+                sweep_var_ds = sweep_var_ds.interp(
+                    range=target_range,
+                    method="linear",
+                    kwargs={"fill_value": "extrapolate"},
+                )
+            if nray is not None and nray > 1:
+                sweep_var_ds = sweep_var_ds.coarsen(
+                    {ray_dim: nray}, boundary="trim"
+                ).mean()
+            if nray is not None and not _same(target_ray, sweep_var_ds[ray_dim].values):
+                sweep_var_ds = sweep_var_ds.interp(
+                    {ray_dim: target_ray},
+                    method="linear",
+                    kwargs={"fill_value": "extrapolate"},
+                )
+            # clip to the measured values
+            sweep_var_ds[var] = sweep_var_ds[var].clip(*limits)
+            if var in _db_vars:
+                sweep_var_ds[var] = 10 * np.log10(sweep_var_ds[var])
+        # keep the input dtype
+        if np.issubdtype(sweep[var].dtype, np.floating):
+            sweep_var_ds[var] = sweep_var_ds[var].astype(sweep[var].dtype)
+        sweep_var_ds[var].attrs = sweep[var].attrs
+        # keep the packing of the input, drop the keys of the old grid
+        enc = dict(sweep[var].encoding)
+        for key in (
+            "chunksizes",
+            "preferred_chunks",
+            "original_shape",
+            "source",
+            "group",
+        ):
+            enc.pop(key, None)
+        sweep_var_ds[var].encoding = enc
+        sweep_new.append(sweep_var_ds)
+
+    sweep_new = xr.merge(sweep_new, compat="override")
+
+    for var in get_sweep_metadata_vars(sweep, optional=True):
+        sweep_new[var] = sweep[var]
+
+    return sweep_new
 
 
 def round_datetime64_to_second(dt):
