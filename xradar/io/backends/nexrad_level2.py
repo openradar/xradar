@@ -2356,16 +2356,15 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
                     )
                 if not sweeps:
                     warnings.warn(
-                        "All sweeps are incomplete. Returning empty dict.",
+                        "All sweeps are incomplete. Returning an empty DataTree.",
                         UserWarning,
                         stacklevel=_external_stacklevel(),
                     )
-                    return {"/": xr.Dataset()}
             elif incomplete_sweep == "pad":
                 sweeps = [f"sweep_{i}" for i in present_keys]
                 if not sweeps:
                     warnings.warn(
-                        "The volume contains no sweeps. Returning empty dict.",
+                        "The volume contains no sweeps. Returning an empty DataTree.",
                         UserWarning,
                         stacklevel=_external_stacklevel(),
                     )

@@ -3321,6 +3321,25 @@ class TestRealChunkFiles:
         assert not dtree.children
         assert dtree.attrs["actual_elevation_cuts"] == 0
 
+    @pytest.mark.parametrize(
+        "incomplete_sweep, match",
+        [
+            ("drop", "All sweeps are incomplete"),
+            ("pad", "The volume contains no sweeps"),
+        ],
+    )
+    def test_volume_header_only_same_root(
+        self, nexrad_chunks_klot, incomplete_sweep, match
+    ):
+        """The S chunk alone gives the same empty root in drop and pad mode."""
+        chunk_bytes = [nexrad_chunks_klot[0].read_bytes()]
+        with pytest.warns(UserWarning, match=f"{match}. Returning an empty DataTree."):
+            dtree = xd.open_datatree(
+                chunk_bytes, engine="nexradlevel2", incomplete_sweep=incomplete_sweep
+            )
+        assert not dtree.children
+        assert dict(dtree.attrs) == {"actual_elevation_cuts": 0}
+
     def test_early_stream_few_chunks(self, nexrad_chunks_klot):
         """Only 5 chunks with pad mode still produce data."""
         chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:5]]
