@@ -1,8 +1,13 @@
 # History
 
-## Development (unreleased)
+## 0.14.0 (2026-12-02)
 
-* FIX: NEXRAD Level II cuts whose moments have different gate spacings or first gates now give one sweep group per range grid, numbered in scan order and without interpolation. ``sweep_N`` after the first such cut is therefore another group than before; the original elevation number is kept in the ``nexrad_elevation_number`` attribute of split or renumbered groups, and opening only the first grid of a split cut with ``open_dataset`` warns; the warning about dropped incomplete sweeps names them as recorded cuts, and a volume without sweeps opened with ``incomplete_sweep="pad"`` returns an empty tree with a warning instead of raising a ``ValueError`` ({issue}`263`, {pull}`602`) by [@timothyanderson096-ocdealcheck](https://github.com/timothyanderson096-ocdealcheck)
+This release brings a range of improvements to radar format readers, metadata handling, sweep processing, and CfRadial data conversion. Radar parameter and calibration metadata are now exposed more consistently across several supported formats, while improvements to range geometry handling enable better support for volumes with varying gate spacing and first-gate positions.
+
+Additional enhancements include new coordinate reindexing accessors and reflectivity resampling functionality. Numerous fixes improve the handling of sweep metadata, angle processing, data decoding, and format compatibility. The release also includes maintenance and CI updates, improved test coverage, and raises the minimum supported Python version to 3.13.
+
+[@aladinor](https://github.com/aladinor) and [@syedhamidali](https://github.com/syedhamidali) are the main contributors to this release, with contributions from [@kmuehlbauer](https://github.com/kmuehlbauer), [@egouden](https://github.com/egouden), [@zssherman](https://github.com/zssherman), [@chfer](https://github.com/chfer), [@timothyanderson096-ocdealcheck](https://github.com/timothyanderson096-ocdealcheck) and [@Cherith1222](https://github.com/Cherith1222).
+
 * CI: Updating python as additional security features were added for SSL (:pull:`566`) by [@zssherman](https://github.com/zssherman)
 * CI: Update python to safe version 3.13.17 (:pull:`547`) by [@zssherman](https://github.com/zssherman)
 * CI: Update workflows to use security patched versions of packages (:pull:`545) by [@zssherman](https://github.com/zssherman)
@@ -47,6 +52,7 @@
 * FIX: CfRadial1 export writes the GAMIC calibration values which are no CfRadial 2.1 names (``noise_power_h/v`` in dB and ``rx_loss_h/v``) without the ``r_calib_`` prefix, which made them look like CfRadial names; they read back in the same ``radar_calibration`` group ({issue}`555`, {pull}`586`) by [@syedhamidali](https://github.com/syedhamidali)
 * FIX: ``to_cfradial2`` no longer fails when ``sweep_mode`` is a numpy ``StringDType`` (what zarr v3 gives back for strings): ``conform_cfradial2_sweep_group`` cast it with ``astype(str)``, which numpy cannot do for ``StringDType``; the single value is read and decoded, which works for fixed-width strings, bytes and ``StringDType`` ({issue}`600`, {pull}`603`) by [@syedhamidali](https://github.com/syedhamidali)
 * NEW: resample_coord puts a reflectivity sweep onto a coarser grid and keeps its packing ({issue}`588`, {pull}`582`) by [@egouden](https://github.com/egouden)
+* FIX: NEXRAD Level II cuts whose moments have different gate spacings or first gates now give one sweep group per range grid, numbered in scan order and without interpolation. ``sweep_N`` after the first such cut is therefore another group than before; the original elevation number is kept in the ``nexrad_elevation_number`` attribute of split or renumbered groups, and opening only the first grid of a split cut with ``open_dataset`` warns; the warning about dropped incomplete sweeps names them as recorded cuts, and a volume without sweeps opened with ``incomplete_sweep="pad"`` returns an empty tree with a warning instead of raising a ``ValueError`` ({issue}`263`, {pull}`602`) by [@timothyanderson096-ocdealcheck](https://github.com/timothyanderson096-ocdealcheck)
 
 ## 0.13.0 (2026-10-21)
 
