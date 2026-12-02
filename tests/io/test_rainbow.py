@@ -275,7 +275,8 @@ def test_open_rainbow_datatree_optional_groups(rainbow_file):
 def test_rainbow_start_range(rainbow_file, tmp_path, tag, start):
     # range is read from `start_range` (start of the first bin, km), #272
     path = tmp_path / "start_range.vol"
-    content = open(rainbow_file, "rb").read()
+    with open(rainbow_file, "rb") as fh:
+        content = fh.read()
     if tag is not None:
         content = content.replace(b"<start_range>0</start_range>", tag)
     path.write_bytes(content)

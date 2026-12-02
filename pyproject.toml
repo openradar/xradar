@@ -111,3 +111,8 @@ known-first-party = ["xradar"]
 patch = ["subprocess"]
 source = ["xradar"]
 parallel = true
+
+[tool.pytest.ini_options]
+filterwarnings = [
+    "error",
+]
