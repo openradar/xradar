@@ -763,7 +763,12 @@ class NEXRADLevel2File(NEXRADRecordFile):
             sweep = self.data[cut]
             # get_sweep moves selected headers into sweep_data. Use the same
             # moment order regardless of which headers have already moved.
-            headers = {**sweep["msg_31_data_header"], **sweep.get("sweep_data", {})}
+            # A fragment stored without its start-of-elevation radial (chunk
+            # list with a hole) has no moment headers, hence no groups.
+            headers = {
+                **sweep.get("msg_31_data_header", {}),
+                **sweep.get("sweep_data", {}),
+            }
             grids = defaultdict(list)
             for name in DATA_BLOCK_VARIABLE_IDENTIFIERS:
                 if name in headers:
@@ -1939,8 +1944,6 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
                         )
                         continue
                 for group in selected:
-                    if group not in lookup:
-                        raise KeyError(f"No sweep_{group} in this NEXRAD volume")
                     cut, moments = lookup[group]
                     stores[f"sweep_{group}"] = cls(
                         manager, cut, group, moments, lock, mask_and_scale
@@ -2345,8 +2348,9 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
                 if incomplete:
                     warnings.warn(
                         f"Dropped {len(incomplete)} incomplete sweep(s): "
-                        f"{sorted(incomplete)}. Use incomplete_sweep='pad' "
-                        f"to include them with NaN-filled rays.",
+                        f"recorded cut(s) {sorted(incomplete)}. "
+                        "Use incomplete_sweep='pad' to include them with "
+                        "NaN-filled rays.",
                         UserWarning,
                         stacklevel=_external_stacklevel(),
                     )
@@ -2359,6 +2363,12 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
                     return {"/": xr.Dataset()}
             elif incomplete_sweep == "pad":
                 sweeps = [f"sweep_{i}" for i in present_keys]
+                if not sweeps:
+                    warnings.warn(
+                        "The volume contains no sweeps. Returning empty dict.",
+                        UserWarning,
+                        stacklevel=_external_stacklevel(),
+                    )
             else:
                 raise ValueError(
                     f"Invalid incomplete_sweep={incomplete_sweep!r}. "

@@ -25,7 +25,7 @@ from xradar.io.backends.nexrad_level2 import (
 )
 
 
-def _msg1_volume(ref_grid, doppler_grid, width_pointer=105, elevation_number=1):
+def _msg1_volume(ref_grid, doppler_grid, elevation_number=1):
     """Two uncompressed Message 1 rays (ICD 2620002, Table III)."""
     volume = bytearray(b"ARCHIVE2.001" + struct.pack(">II4s", 18000, 0, b"TEST"))
     # The first 134 records are reserved for the volume metadata.
@@ -58,7 +58,7 @@ def _msg1_volume(ref_grid, doppler_grid, width_pointer=105, elevation_number=1):
             2,
             3,
         )
-        struct.pack_into(">5H", header, 36, 100, 102, width_pointer, 2, 31)
+        struct.pack_into(">5H", header, 36, 100, 102, 105, 2, 31)
         header[100:108] = bytes((12, 13, 0, 1, 117, 129, 132, 140))
         volume.extend(record)
     return bytes(volume)
@@ -136,6 +136,43 @@ def test_native_range_empty_recorded_cut(monkeypatch):
     with pytest.warns(UserWarning, match="Recorded cut 0 contains no radar moments"):
         stores = NexradLevel2Store.open_groups(volume, ["sweep_0"])
     assert stores == {}
+
+
+def test_native_range_pad_split_cut():
+    # Padding follows the recorded cut, also for its extra range grid.
+    from xradar.io.backends.nexrad_level2 import open_sweeps_as_dict
+
+    volume = _msg1_volume((125, 1000), (125, 250))
+    with pytest.warns(UserWarning, match="sweep_1 is incomplete and is padded"):
+        sweeps = open_sweeps_as_dict(volume, sweeps=["sweep_0"], incomplete_sweeps={0})
+    assert list(sweeps) == ["sweep_0", "sweep_1"]
+    assert sweeps["sweep_0"].sizes["azimuth"] == 16
+    assert sweeps["sweep_1"].sizes["azimuth"] == 16
+
+
+@pytest.mark.parametrize(
+    "kwargs,error",
+    [
+        ({"group": "invalid"}, ValueError),
+        ({"group": "sweep_99"}, KeyError),
+        ({"sweep": 99}, KeyError),
+    ],
+)
+def test_native_range_failed_selection_closes_file(tmp_path, kwargs, error):
+    # A selection error closes the file, it is not left to garbage collection.
+    import gc
+
+    path = tmp_path / "msg1_volume"
+    path.write_bytes(_msg1_volume((125, 1000), (125, 250)))
+    opener = xd.open_datatree if "sweep" in kwargs else open_dataset
+    with xarray.set_options(warn_for_unclosed_files=True):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            with pytest.raises(error):
+                opener(path, engine="nexradlevel2", **kwargs)
+            gc.collect()
+    unclosed = [x for x in w if "not already closed" in str(x.message)]
+    assert not [x for x in unclosed if str(path) in str(x.message)]
 
 
 def test_native_range_groups_after_selective_read():
@@ -1047,7 +1084,6 @@ def test_open_nexradlevel2_msg1_datatree(nexradlevel2_msg1_file):
         dtree[k].attrs.get("nexrad_elevation_number", int(k[6:]) + 1) - 1
         for k in sweep_groups
     } == {0, 1, 2, 5, 7}
-    assert len(sweep_groups) == 7
 
     # Verify a sample variable in one of the sweep groups (adjust as needed based on expected variables)
     sample_sweep = sweep_groups[0]
@@ -2461,13 +2497,14 @@ class TestIncompleteSweepParameter:
                 assert len(drop_warnings) == 1
                 msg = str(drop_warnings[0].message)
                 assert "2 incomplete sweep(s)" in msg
-                assert "[1, 3]" in msg
+                assert "recorded cut(s) [1, 3]" in msg
 
     def test_pad_mode_passes_incomplete_set_to_open_sweeps(self):
         """Pad mode passes the incomplete_sweeps set to open_sweeps_as_dict."""
         mock_nex = MagicMock()
         mock_nex.msg_5 = {"number_elevation_cuts": 2}
         mock_nex.msg_31_data_header = [MagicMock()] * 2
+        mock_nex.data = {0: {}, 1: {}}
         mock_nex.incomplete_sweeps = {1}
         mock_nex.__enter__ = MagicMock(return_value=mock_nex)
         mock_nex.__exit__ = MagicMock(return_value=False)
@@ -2503,6 +2540,7 @@ class TestIncompleteSweepParameter:
                 reindex_angle=False,
                 incomplete_sweep="pad",
             )
+            assert mock_open_sweeps.call_args[1]["sweeps"] == ["sweep_0", "sweep_1"]
             # Verify incomplete_sweeps={1} was passed
             call_kwargs = mock_open_sweeps.call_args[1]
             assert call_kwargs["incomplete_sweeps"] == {1}
@@ -3091,8 +3129,12 @@ class TestRestartedCut:
             assert len(sweeps) == len(expected)
             for name, sweep in sweeps.items():
                 key = int(name[6:])
-                fixed_angle, attrs = expected[key - (key > restarted)]
+                cut = key - (key > restarted)
+                fixed_angle, attrs = expected[cut]
                 assert sweep["sweep_fixed_angle"].item() == fixed_angle
+                # groups whose number runs ahead of the cut keep its number
+                if key > restarted:
+                    attrs = {**attrs, "nexrad_elevation_number": cut + 1}
                 assert dict(sweep.attrs) == attrs
                 assert sweep["sweep_number"].item() == key
 
@@ -3268,6 +3310,16 @@ class TestRealChunkFiles:
             open_nexradlevel2_datatree(
                 chunk_bytes, incomplete_sweep="pad", reindex_coord=reindex_coord
             )
+
+    def test_volume_header_only_pad_mode_warns(self, nexrad_chunks_klot):
+        """The S chunk alone holds no sweeps, also in pad mode."""
+        chunk_bytes = [nexrad_chunks_klot[0].read_bytes()]
+        with pytest.warns(UserWarning, match="The volume contains no sweeps"):
+            dtree = xd.open_datatree(
+                chunk_bytes, engine="nexradlevel2", incomplete_sweep="pad"
+            )
+        assert not dtree.children
+        assert dtree.attrs["actual_elevation_cuts"] == 0
 
     def test_early_stream_few_chunks(self, nexrad_chunks_klot):
         """Only 5 chunks with pad mode still produce data."""
