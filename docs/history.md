@@ -2,6 +2,8 @@
 
 ## Development (unreleased)
 
+* DOC: NEXRAD Level II docstrings say that ``sweep=`` of ``open_datatree`` counts recorded cuts (also in its ``"sweep_N"`` form) while ``group=`` of ``xr.open_dataset`` counts output groups, so the two differ after a cut with two range grids; ``nexrad_elevation_number`` tells which cut a group belongs to ({issue}`616`) by [@aladinor](https://github.com/aladinor)
+
 ## 0.14.0 (2026-12-02)
 
 This release brings a range of improvements to radar format readers, metadata handling, sweep processing, and CfRadial data conversion. Radar parameter and calibration metadata are now exposed more consistently across several supported formats, while improvements to range geometry handling enable better support for volumes with varying gate spacing and first-gate positions.

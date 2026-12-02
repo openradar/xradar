@@ -2230,6 +2230,22 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         site_as_coords=True,
         optional=True,
     ):
+        """Open one sweep group of a NEXRAD Level II file as :py:class:`xarray.Dataset`.
+
+        The other keyword arguments are those of :meth:`open_groups_as_dict`.
+
+        Parameters
+        ----------
+        group : str
+            Output group to open, ``"sweep_N"`` or ``"/sweep_N"`` (required).
+            It counts output groups, as named in the DataTree: one group per
+            range grid, in scan order. ``sweep=`` of the DataTree functions
+            counts recorded cuts instead, so after a cut with two range grids
+            ``group="sweep_N"`` and ``sweep="sweep_N"`` open different sweeps.
+            The ``nexrad_elevation_number`` attribute (set on the groups of
+            split or renumbered cuts) is the one-based elevation number of
+            the cut in the radial headers.
+        """
         store = NexradLevel2Store.open(
             filename_or_obj,
             group=group,
@@ -2467,9 +2483,14 @@ NexradLevel2BackendEntrypoint.open_groups_as_dict.__doc__ = _compose_docstring(
     "Open a NEXRAD Level II file as a CfRadial2-shaped dict of group datasets.\n"
     "    Accepts a single file path, a bytes buffer, or a list/tuple of LDM\n"
     "    chunk paths (the first chunk must hold the AR2V volume header).\n"
-    "    For NEXRAD, sweep selection refers to recorded cuts and includes all\n"
-    "    their native grids. Output groups are numbered in scan order and can\n"
-    "    differ from the selected cut numbers after a split.",
+    '    For NEXRAD, ``sweep`` (int, ``"sweep_N"`` string or list) selects\n'
+    "    recorded cuts, counted from 0 in scan order, and returns every range\n"
+    "    grid of each cut. Output groups are numbered in scan order, one per\n"
+    '    range grid, so after a cut with two range grids ``sweep="sweep_N"``\n'
+    "    and the output group ``sweep_N`` (``group=`` of ``xr.open_dataset``)\n"
+    "    are different sweeps. The ``nexrad_elevation_number`` attribute (set\n"
+    "    on the groups of split or renumbered cuts) is the one-based elevation\n"
+    "    number of the cut in the radial headers.",
     REINDEX_PARAMS_DOC,
     SITE_COORDS_PARAM_DOC,
     _NEXRAD_PARAMS_DOC,
@@ -2477,7 +2498,8 @@ NexradLevel2BackendEntrypoint.open_groups_as_dict.__doc__ = _compose_docstring(
 )
 NexradLevel2BackendEntrypoint.open_datatree.__doc__ = (
     "Open a NEXRAD Level II file as :py:class:`xarray.DataTree`. "
-    "See :meth:`open_groups_as_dict` for keyword arguments.\n"
+    "See :meth:`open_groups_as_dict` for keyword arguments; ``sweep`` selects "
+    "recorded cuts, not output groups.\n"
 )
 
 
@@ -2551,9 +2573,15 @@ def open_nexradlevel2_datatree(
         timedelta objects. If False, leaves them as numeric values. Default is None.
 
     sweep : int, str, or list of int/str, optional
-        Zero-based recorded cuts to select, including every native range grid
-        of each cut. Strings such as ``"sweep_4"`` also select recorded cuts.
-        Output group numbers shift after split cuts. Default is None (all cuts).
+        Recorded cuts to select, counted from 0 in scan order. Every range grid
+        of a selected cut is returned, one output group per grid. The string
+        form ``"sweep_N"`` also names recorded cut ``N``, not the output group
+        ``sweep_N``: output groups are numbered one per range grid, so after a
+        cut with two range grids they differ, and ``sweep="sweep_N"`` and
+        ``xr.open_dataset(..., group="sweep_N")`` open different sweeps. The
+        ``nexrad_elevation_number`` attribute (set on the groups of split or
+        renumbered cuts) is the one-based elevation number of the cut in the
+        radial headers. Default is None (all cuts).
 
     first_dim : {"time", "auto"}, optional
         Defines the first dimension for each sweep. If "time," uses time as the
