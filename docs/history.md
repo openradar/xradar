@@ -47,6 +47,7 @@
 * FIX: CfRadial1 export writes the GAMIC calibration values which are no CfRadial 2.1 names (``noise_power_h/v`` in dB and ``rx_loss_h/v``) without the ``r_calib_`` prefix, which made them look like CfRadial names; they read back in the same ``radar_calibration`` group ({issue}`555`, {pull}`586`) by [@syedhamidali](https://github.com/syedhamidali)
 * FIX: ``to_cfradial2`` no longer fails when ``sweep_mode`` is a numpy ``StringDType`` (what zarr v3 gives back for strings): ``conform_cfradial2_sweep_group`` cast it with ``astype(str)``, which numpy cannot do for ``StringDType``; the single value is read and decoded, which works for fixed-width strings, bytes and ``StringDType`` ({issue}`600`, {pull}`603`) by [@syedhamidali](https://github.com/syedhamidali)
 * NEW: resample_coord puts a reflectivity sweep onto a coarser grid and keeps its packing ({issue}`588`, {pull}`582`) by [@egouden](https://github.com/egouden)
+* FIX: Fixed I/O test warnings by masking missing IRIS SQI values, updating deprecated Rainbow reshaping and ODIM/GAMIC UTC datetime conversion, and adding site coordinates in cfradial2 test ({pull}`612`) by [@kmuehlbauer](https://github.com/kmuehlbauer)
 
 ## 0.13.0 (2026-10-21)
 
