@@ -210,8 +210,8 @@ def _get_time(what, point="start"):
     startdate = _maybe_decode(what[f"{point}date"])
     starttime = _maybe_decode(what[f"{point}time"])
     start = dt.datetime.strptime(startdate + starttime, "%Y%m%d%H%M%S")
-    start = np.array(start.replace(tzinfo=dt.timezone.utc)).astype("<M8[s]")
-    return start
+    # ODIM timestamps are interpreted as UTC; datetime64 stores no timezone.
+    return np.array(np.datetime64(start, "s"))
 
 
 def _get_a1gate(where):
