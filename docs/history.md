@@ -2,6 +2,8 @@
 
 ## Development (unreleased)
 
+* ENH: the NEXRAD Level II warning for opening the first group of a cut with moments on different range grids with ``open_dataset`` is a ``NexradSplitCutWarning`` (a ``UserWarning`` subclass, from ``xradar.io.backends.nexrad_level2``), so ``warnings.filterwarnings("ignore", category=NexradSplitCutWarning)`` silences it without a filter on the message ({issue}`615`) by [@aladinor](https://github.com/aladinor)
+
 ## 0.14.0 (2026-12-02)
 
 This release brings a range of improvements to radar format readers, metadata handling, sweep processing, and CfRadial data conversion. Radar parameter and calibration metadata are now exposed more consistently across several supported formats, while improvements to range geometry handling enable better support for volumes with varying gate spacing and first-gate positions.

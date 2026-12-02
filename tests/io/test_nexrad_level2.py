@@ -21,6 +21,7 @@ import xradar as xd
 from xradar.io.backends.nexrad_level2 import (
     NexradLevel2BackendEntrypoint,
     NEXRADLevel2File,
+    NexradSplitCutWarning,
     open_nexradlevel2_datatree,
 )
 
@@ -103,6 +104,21 @@ def test_native_range_groups(ref_grid, doppler_grid):
     ) as ds:
         np.testing.assert_array_equal(ds.VRADH[0], [0, 1, 117])
         assert ds.VRADH.encoding["group"] == 1
+
+
+def test_native_range_split_cut_warning_category():
+    # The split-cut warning has its own UserWarning subclass (#615).
+    volume = _msg1_volume((125, 1000), (125, 250))
+    assert issubclass(NexradSplitCutWarning, UserWarning)
+    with pytest.warns(NexradSplitCutWarning, match="Open sweep_1"):
+        with open_dataset(volume, engine="nexradlevel2", group="sweep_0") as ds:
+            assert ds.DBZH.shape == (2, 2)
+    # A category filter silences it; any other warning would still raise.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", category=NexradSplitCutWarning)
+        with open_dataset(volume, engine="nexradlevel2", group="sweep_0") as ds:
+            assert ds.DBZH.shape == (2, 2)
 
 
 @pytest.mark.parametrize(
