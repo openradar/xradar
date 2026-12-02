@@ -168,6 +168,165 @@ def test_reindex_range(dtype):
     assert not np.isnan(combined.DBZH).any()
 
 
+def _full_sweep():
+    """Full 360 degree PPI sweep: 600 azimuth samples 0.6 degrees apart,
+    11 gates of 200 m starting at 100 m."""
+    azimuth = np.arange(600) * 0.6 + 0.3
+    rng = 100.0 + np.arange(11) * 200.0
+    dbzh = np.arange(11, dtype="float32") * 10.0  # 0, 10, ..., 100 dBZ
+    ds = xr.Dataset(
+        {
+            "DBZH": (
+                ("azimuth", "range"),
+                np.tile(dbzh, (600, 1)),
+                {"units": "dBZ", "long_name": "Reflectivity"},
+            )
+        },
+        coords={
+            "azimuth": azimuth,
+            "range": ("range", rng, {"units": "meters"}),
+        },
+    )
+    ds["sweep_number"] = xr.DataArray(0)
+    ds["sweep_mode"] = xr.DataArray("azimuth_surveillance")
+    ds["sweep_fixed_angle"] = xr.DataArray(0.6)
+    return ds
+
+
+def _expected_dbzh(range_out, rng, lin, block_gates):
+    """Average *lin* over blocks and interpolate like resample_coord does."""
+    used = (lin.size // block_gates) * block_gates
+    blocks = np.array(
+        [lin[i : i + block_gates].mean() for i in range(0, used, block_gates)]
+    )
+    centers = rng[:used].reshape(-1, block_gates).mean(axis=1)
+    values = np.interp(range_out, centers, blocks)  # clamped at both ends
+    # np.interp clamps, resample_coord extrapolates along the end blocks
+    slope_lo = (blocks[1] - blocks[0]) / (centers[1] - centers[0])
+    slope_hi = (blocks[-1] - blocks[-2]) / (centers[-1] - centers[-2])
+    values = np.where(
+        range_out < centers[0],
+        blocks[0] + (range_out - centers[0]) * slope_lo,
+        values,
+    )
+    values = np.where(
+        range_out > centers[-1],
+        blocks[-1] + (range_out - centers[-1]) * slope_hi,
+        values,
+    )
+    # clip to the measured block values
+    values = np.clip(values, blocks.min(), blocks.max())
+    return 10 * np.log10(values)
+
+
+def test_resample_coord(tmp_path):
+    # float32 coordinates as in the readers
+    ds = _full_sweep()
+    ds = ds.assign_coords(
+        azimuth=ds.azimuth.astype("float32"), range=ds.range.astype("float32")
+    )
+    before = ds.DBZH.values.copy()
+    # exact multiples: 1.2/0.6 = 2 rays, 1000/200 = 5 gates
+    out = util.resample_coord(ds, 1.2, 1000.0)
+
+    # 600 rays in blocks of 2, 11 gates in blocks of 5 (last gate trimmed)
+    assert dict(out.sizes) == {"azimuth": 300, "range": 2}
+    np.testing.assert_array_equal(out.range.values, [500.0, 1500.0])
+    np.testing.assert_allclose(
+        out.azimuth.values, ds.azimuth.values.reshape(-1, 2).mean(axis=1)
+    )
+
+    # DBZH averaged in linear space, block centres at the target gates
+    lin = 10 ** (before[0].astype("float64") / 10)
+    expected = _expected_dbzh(out.range.values, ds.range.values, lin, 5)
+    np.testing.assert_allclose(out.DBZH.values, np.tile(expected, (300, 1)), rtol=1e-5)
+    assert np.isfinite(out.DBZH.values).all()
+
+    # attributes, dtype and metadata variables are kept
+    assert out.DBZH.attrs == ds.DBZH.attrs
+    assert out.DBZH.dtype == ds.DBZH.dtype
+    for var in util.get_sweep_metadata_vars(ds):
+        xr.testing.assert_identical(out[var], ds[var])
+
+    # no exact multiples: 2 rays and 4 gates, grid from the first block
+    # centre, the last target past the last block centre
+    out = util.resample_coord(ds, 1.0, 700.0)
+    assert dict(out.sizes) == {"azimuth": 360, "range": 3}
+    np.testing.assert_array_equal(out.range.values, [400.0, 1100.0, 1800.0])
+    np.testing.assert_allclose(out.azimuth.values, np.arange(0.6, 360, 1.0))
+
+    # block centres 400, 1200 m interpolated and extrapolated onto 400,
+    # 1100, 1800 m, clipped to the measured values
+    lin = 10 ** (ds.DBZH.values[0].astype("float64") / 10)
+    expected = _expected_dbzh(out.range.values, ds.range.values, lin, 4)
+    np.testing.assert_allclose(out.DBZH.values, np.tile(expected, (360, 1)), rtol=1e-5)
+    assert np.isfinite(out.DBZH.values).all()
+    assert out.DBZH.values.min() >= ds.DBZH.values.min()
+    assert out.DBZH.values.max() <= ds.DBZH.values.max()
+
+    # no arguments and the current resolutions leave the sweep unchanged
+    assert util.resample_coord(ds) is ds
+    assert util.resample_coord(ds, 0.6, 200.0) is ds
+
+    # one coordinate can be kept
+    out = util.resample_coord(ds, range_res=1000.0)
+    assert dict(out.sizes) == {"azimuth": 600, "range": 2}
+    np.testing.assert_array_equal(out.azimuth.values, ds.azimuth.values)
+
+    # non-positive resolutions are refused
+    with pytest.raises(ValueError, match="must be positive"):
+        util.resample_coord(ds, 0.0, 1000.0)
+
+    # moments other than reflectivity are refused
+    with pytest.raises(ValueError, match="DBZH_CLEAN"):
+        util.resample_coord(ds.rename({"DBZH": "DBZH_CLEAN"}), 1.2, 1000.0)
+
+    # a sweep with time as ray dimension is refused
+    timed = ds.assign_coords(time=("azimuth", np.arange(600))).swap_dims(azimuth="time")
+    with pytest.raises(ValueError, match="dimension is ``time``"):
+        util.resample_coord(timed, 1.2, 1000.0)
+
+    # the input sweep is unchanged
+    np.testing.assert_array_equal(ds.DBZH.values, before)
+
+    # keep_start=False on a nominal 1 degree scan starting at -0.5 puts
+    # the grid on the origin pattern 1, 3, ... with interpolation
+    start = _full_sweep().isel(azimuth=slice(0, 361))
+    start = start.assign_coords(azimuth=np.arange(361) * 1.0 - 0.5)
+    start.DBZH.values[:2] += 10.0  # rays -0.5 and 0.5 fill one 2 degree gate
+
+    out = util.resample_coord(start, angle_res=2.0, keep_start=False)
+    np.testing.assert_array_equal(out.azimuth.values, np.arange(180) * 2.0 + 1.0)
+    expected = 10 * np.log10(
+        (10 ** (start.DBZH.values[0, 0] / 10) + 10 ** (start.DBZH.values[2, 0] / 10))
+        / 2
+    )
+    np.testing.assert_allclose(out.DBZH.values[0, 0], expected, rtol=1e-5)
+
+    # the packing of the input is kept
+    pack = _full_sweep()
+    pack.DBZH.values[:, 6:8] = np.nan  # one block without echo
+    pack.DBZH.encoding.update(
+        {"dtype": "uint8", "scale_factor": 1.0, "add_offset": 0.0, "_FillValue": 255}
+    )
+    out = util.resample_coord(pack, 1.2, 400.0)
+    assert out.DBZH.dtype == np.float32
+    # the round trip has to cover echoed and missing gates
+    assert np.isfinite(out.DBZH.values).any()
+    assert np.isnan(out.DBZH.values).any()
+
+    path = tmp_path / "resampled.nc"
+    out.to_netcdf(path)
+    raw = xr.open_dataset(path, decode_cf=False)
+    assert raw.DBZH.dtype == np.uint8  # the packing of the input is used
+    values = raw.DBZH.values
+    assert values[values != 255].max() <= 254  # nothing left the packable range
+    back = xr.open_dataset(path)
+    assert np.array_equal(np.isnan(back.DBZH.values), np.isnan(out.DBZH.values))
+    err = np.abs(back.DBZH.values - out.DBZH.values)
+    assert np.nanmax(err) <= 0.5  # scale / 2
+
+
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int32, np.int64])
 def test_reindex_range_defaults_and_fill(dtype):
     ds = _range_sweep(dtype(250), dtype(500), 6)

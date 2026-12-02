@@ -1322,19 +1322,22 @@ def _sweep_attrs_from_msg5_elev(elev):
 _AZIMUTH_RESOLUTION = {1: 0.5, 2: 1.0}
 
 
-def _assign_sweep_attrs(dtree, elev_data):
-    """Inject per-sweep attrs from MSG_5_ELEV data onto sweep nodes.
+def _msg_5_cut(first_radial, elev_data):
+    """Return the MSG_5 elevation cut a sweep belongs to, or None.
 
-    The elev_data list index aligns with sweep_{i} naming because both
-    are ordered by elevation cut index in the VCP definition.
+    The radials carry the one-based number of their VCP cut
+    (``elevation_number``, ICD 2620002 Table XVII-A) and MSG_5 lists the cuts
+    in that order (Table XI). The sweep key cannot be used instead: it counts
+    start-of-elevation radials, so it runs ahead of the cut once the RDA
+    restarts one (#605). ``first_radial`` is None for a sweep fragment stored
+    without its start-of-elevation radial (chunk list with a hole).
     """
-    if not elev_data:
-        return
-    for i, elev in enumerate(elev_data):
-        sweep_key = f"sweep_{i}"
-        if sweep_key not in dtree.children:
-            continue
-        dtree[sweep_key].dataset.attrs.update(_sweep_attrs_from_msg5_elev(elev))
+    if not elev_data or first_radial is None:
+        return None
+    elevation_number = first_radial["elevation_number"]
+    if not 0 < elevation_number <= len(elev_data):
+        return None
+    return elev_data[elevation_number - 1]
 
 
 def _get_dynamic_scan_type(supplemental):
@@ -2043,9 +2046,9 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
             elev_data = False
         # in some cases msg_5 doesn't contain meaningful data
         # we extract the needed values from the data header instead
-        elevation_idx = msg_31_header[0].get("elevation_number", self._group + 1) - 1
-        if elev_data and 0 <= elevation_idx < len(elev_data):
-            fixed_angle = elev_data[elevation_idx]["elevation_angle"]
+        cut = _msg_5_cut(self.ds.get("msg_31_header"), elev_data)
+        if cut is not None:
+            fixed_angle = cut["elevation_angle"]
         else:
             fixed_angle = self.root.msg_31_header[header_idx][0]["elevation_angle"]
         fixed_angle *= angle_scale
@@ -2417,19 +2420,19 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
                 ls_ds_with_root, georeferencing_correction_subgroup
             )
             groups_dict["/radar_calibration"] = calibration
-        # Inject MSG_5_ELEV attrs using the original elevation number, since
-        # output group numbers shift after a cut with multiple range grids.
+        # Inject per-sweep attrs from the sweep's MSG_5_ELEV cut (ICD Table XI).
+        # The elevation number is kept on groups whose number differs from it,
+        # since group numbers shift after a cut with several range grids.
         for sweep_path, ds in sweep_dict.items():
             sw = ds.drop_vars(_STATION_VARS, errors="ignore").drop_attrs(deep=False)
-            if "nexrad_elevation_number" in ds.attrs:
-                sw.attrs["nexrad_elevation_number"] = ds.attrs[
-                    "nexrad_elevation_number"
-                ]
-                sweep_idx = ds.attrs["nexrad_elevation_number"] - 1
+            number = ds.attrs.get("nexrad_elevation_number")
+            if number is None:
+                number = int(sweep_path.split("_")[-1]) + 1
             else:
-                sweep_idx = int(sweep_path.split("_")[-1])
-            if 0 <= sweep_idx < len(elev_data):
-                sw.attrs.update(_sweep_attrs_from_msg5_elev(elev_data[sweep_idx]))
+                sw.attrs["nexrad_elevation_number"] = number
+            cut = _msg_5_cut({"elevation_number": number}, elev_data)
+            if cut is not None:
+                sw.attrs.update(_sweep_attrs_from_msg5_elev(cut))
             groups_dict[f"/{sweep_path}"] = _keep_close(sw, ds)
         return groups_dict
 
