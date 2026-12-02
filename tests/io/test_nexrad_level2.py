@@ -2400,6 +2400,7 @@ class TestIncompleteSweepParameter:
         mock_nex.msg_5 = {"number_elevation_cuts": 2}
         mock_nex.msg_31_data_header = [MagicMock(), MagicMock()]
         mock_nex.incomplete_sweeps = {0, 1}
+        mock_nex.data = {0: {}, 1: {}}
         mock_nex.__enter__ = MagicMock(return_value=mock_nex)
         mock_nex.__exit__ = MagicMock(return_value=False)
 
@@ -2415,6 +2416,7 @@ class TestIncompleteSweepParameter:
                     incomplete_sweep="drop",
                 )
                 assert len(dtree.children) == 0
+                assert dict(dtree.attrs) == {"actual_elevation_cuts": 2}
                 all_incomplete_warnings = [
                     x for x in w if "All sweeps are incomplete" in str(x.message)
                 ]
@@ -3311,34 +3313,35 @@ class TestRealChunkFiles:
                 chunk_bytes, incomplete_sweep="pad", reindex_coord=reindex_coord
             )
 
-    def test_volume_header_only_pad_mode_warns(self, nexrad_chunks_klot):
-        """The S chunk alone holds no sweeps, also in pad mode."""
+    @pytest.mark.parametrize("incomplete_sweep", ["drop", "pad"])
+    def test_volume_header_only_warns(self, nexrad_chunks_klot, incomplete_sweep):
+        """The S chunk alone holds no sweeps and gives the same root in
+        drop and pad mode."""
         chunk_bytes = [nexrad_chunks_klot[0].read_bytes()]
-        with pytest.warns(UserWarning, match="The volume contains no sweeps"):
-            dtree = xd.open_datatree(
-                chunk_bytes, engine="nexradlevel2", incomplete_sweep="pad"
-            )
-        assert not dtree.children
-        assert dtree.attrs["actual_elevation_cuts"] == 0
-
-    @pytest.mark.parametrize(
-        "incomplete_sweep, match",
-        [
-            ("drop", "All sweeps are incomplete"),
-            ("pad", "The volume contains no sweeps"),
-        ],
-    )
-    def test_volume_header_only_same_root(
-        self, nexrad_chunks_klot, incomplete_sweep, match
-    ):
-        """The S chunk alone gives the same empty root in drop and pad mode."""
-        chunk_bytes = [nexrad_chunks_klot[0].read_bytes()]
-        with pytest.warns(UserWarning, match=f"{match}. Returning an empty DataTree."):
+        with pytest.warns(
+            UserWarning,
+            match=r"The volume contains no sweeps\. No sweeps are returned\.",
+        ):
             dtree = xd.open_datatree(
                 chunk_bytes, engine="nexradlevel2", incomplete_sweep=incomplete_sweep
             )
         assert not dtree.children
         assert dict(dtree.attrs) == {"actual_elevation_cuts": 0}
+
+    def test_all_recorded_cuts_incomplete_drop_mode(self, nexrad_chunks_klot):
+        """Drop mode on a volume whose recorded cuts are all incomplete gives
+        an empty root with the number of recorded cuts."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:2]]
+        with pytest.warns(UserWarning, match=r"Dropped 1 incomplete sweep\(s\)"):
+            with pytest.warns(
+                UserWarning,
+                match=r"All sweeps are incomplete\. No sweeps are returned\.",
+            ):
+                dtree = xd.open_datatree(
+                    chunk_bytes, engine="nexradlevel2", incomplete_sweep="drop"
+                )
+        assert not dtree.children
+        assert dict(dtree.attrs) == {"actual_elevation_cuts": 1}
 
     def test_early_stream_few_chunks(self, nexrad_chunks_klot):
         """Only 5 chunks with pad mode still produce data."""
