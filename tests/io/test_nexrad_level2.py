@@ -3588,11 +3588,13 @@ def test_get_dynamic_scan_type():
 def test_open_nexradlevel2_datatree_gzip(nexradlevel2_msg1_file, source):
     # gzip-wrapped archives (e.g. *.gz in unidata-nexrad-level2) are not
     # decompressed by the reader, but give a clear error (#382)
+    from pathlib import Path
+
     gzfile = DATASETS.fetch("KLIX20050828_180149.gz")
     inputs = {
         "path": lambda: gzfile,
-        "bytes": lambda: open(gzfile, "rb").read(),
-        "filelike": lambda: io.BytesIO(open(gzfile, "rb").read()),
+        "bytes": lambda: Path(gzfile).read_bytes(),
+        "filelike": lambda: io.BytesIO(Path(gzfile).read_bytes()),
     }
     with pytest.raises(ValueError, match="no records found.*gzip-compressed"):
         open_nexradlevel2_datatree(inputs[source]())

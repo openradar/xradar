@@ -684,7 +684,14 @@ def test_open_cfradial2_sweep_group_name_with_numbers(tmp_path):
     # files written from their data hold no group names; the sweep_* groups
     # are used then
     nsweeps = 3
-    root = xr.Dataset({"sweep_group_name": ("sweep", np.arange(nsweeps))})
+    root = xr.Dataset(
+        {"sweep_group_name": ("sweep", np.arange(nsweeps))},
+        coords={
+            "latitude": 10.0,
+            "longitude": 10.0,
+            "altitude": 10.0,
+        },
+    )
     sweeps = {
         f"sweep_{i}": xr.Dataset(
             {"DBZH": (("time", "range"), np.zeros((4, 5)))},
