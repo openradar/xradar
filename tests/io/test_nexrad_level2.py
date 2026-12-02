@@ -96,7 +96,7 @@ def test_native_range_groups(ref_grid, doppler_grid):
         np.testing.assert_allclose(doppler.VRADH[0], [np.nan, np.nan, -6.0])
         assert "VRADH" not in ref and "DBZH" not in doppler
 
-    with pytest.warns(UserWarning, match="Open sweep_1"):
+    with pytest.warns(NexradSplitCutWarning, match="Open sweep_1"):
         with open_dataset(volume, engine="nexradlevel2", group="sweep_0") as ds:
             assert ds.DBZH.shape == (2, 2)
     with open_dataset(
@@ -110,9 +110,6 @@ def test_native_range_split_cut_warning_category():
     # The split-cut warning has its own UserWarning subclass (#615).
     volume = _msg1_volume((125, 1000), (125, 250))
     assert issubclass(NexradSplitCutWarning, UserWarning)
-    with pytest.warns(NexradSplitCutWarning, match="Open sweep_1"):
-        with open_dataset(volume, engine="nexradlevel2", group="sweep_0") as ds:
-            assert ds.DBZH.shape == (2, 2)
     # A category filter silences it; any other warning would still raise.
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -267,7 +264,7 @@ def test_native_range_scan_order(cut_count, first_elevation, monkeypatch):
         assert "VRADH" in ds and "DBZH" in ds
         assert ds.attrs["nexrad_elevation_number"] == first_elevation + 1
     if cut_count == 3:
-        with pytest.warns(UserWarning, match=r"Open sweep_4.*sweep=2"):
+        with pytest.warns(NexradSplitCutWarning, match=r"Open sweep_4.*sweep=2"):
             with open_dataset(volume, engine="nexradlevel2", group="sweep_3") as ds:
                 assert ds.attrs["nexrad_elevation_number"] == 3
 

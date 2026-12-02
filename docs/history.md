@@ -2,7 +2,7 @@
 
 ## Development (unreleased)
 
-* ENH: the NEXRAD Level II warning for opening the first group of a cut with moments on different range grids with ``open_dataset`` is a ``NexradSplitCutWarning`` (a ``UserWarning`` subclass, from ``xradar.io.backends.nexrad_level2``), so ``warnings.filterwarnings("ignore", category=NexradSplitCutWarning)`` silences it without a filter on the message ({issue}`615`) by [@aladinor](https://github.com/aladinor)
+* ENH: the NEXRAD Level II split-cut warning is a ``NexradSplitCutWarning`` (a ``UserWarning`` subclass) that can be filtered by category ({issue}`615`, {pull}`619`) by [@aladinor](https://github.com/aladinor)
 
 ## 0.14.0 (2026-12-02)
 
