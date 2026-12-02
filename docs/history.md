@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: NEXRAD Level II cuts whose moments have different gate spacings or first gates now give one sweep group per range grid, numbered in scan order and without interpolation. ``sweep_N`` after the first such cut is therefore another group than before; the original elevation number is kept in the ``nexrad_elevation_number`` attribute of split or renumbered groups, and opening only the first grid of a split cut with ``open_dataset`` warns; the warning about dropped incomplete sweeps names them as recorded cuts, and a volume without sweeps opened with ``incomplete_sweep="pad"`` returns an empty tree with a warning instead of raising a ``ValueError`` ({issue}`263`, {pull}`602`) by [@timothyanderson096-ocdealcheck](https://github.com/timothyanderson096-ocdealcheck)
 * CI: Updating python as additional security features were added for SSL (:pull:`566`) by [@zssherman](https://github.com/zssherman)
 * CI: Update python to safe version 3.13.17 (:pull:`547`) by [@zssherman](https://github.com/zssherman)
 * CI: Update workflows to use security patched versions of packages (:pull:`545) by [@zssherman](https://github.com/zssherman)
