@@ -4,6 +4,8 @@
 
 """Tests for `xradar.io.nexrad_archive` module."""
 
+import contextlib
+import gc
 import io
 import os
 import struct
@@ -64,6 +66,18 @@ def _msg1_volume(ref_grid, doppler_grid, elevation_number=1):
     return bytes(volume)
 
 
+@contextlib.contextmanager
+def _assert_file_closed(path):
+    """Fail if the block leaves ``path`` open; yields the recorded warnings."""
+    with xarray.set_options(warn_for_unclosed_files=True):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            yield w
+            gc.collect()
+    unclosed = [x for x in w if "not already closed" in str(x.message)]
+    assert not [x for x in unclosed if str(path) in str(x.message)]
+
+
 @pytest.mark.parametrize(
     "ref_grid,doppler_grid",
     [
@@ -77,6 +91,7 @@ def test_native_range_groups(ref_grid, doppler_grid):
     volume = _msg1_volume(ref_grid, doppler_grid, elevation_number=5)
     with xd.open_datatree(volume, engine="nexradlevel2", sweep=0) as tree:
         assert tree.attrs["actual_elevation_cuts"] == 1
+        assert "nexrad_elevation_number" not in tree.attrs
         assert list(tree.children) == ["sweep_0", "sweep_1"]
         ref, doppler = tree["sweep_0"], tree["sweep_1"]
         np.testing.assert_array_equal(
@@ -149,6 +164,17 @@ def test_native_range_pad_split_cut():
     assert sweeps["sweep_0"].sizes["azimuth"] == 16
     assert sweeps["sweep_1"].sizes["azimuth"] == 16
 
+    # The nominal resolution of the cut (not the measured 22.5) pads both grids.
+    with pytest.warns(UserWarning, match=r"sweep_1 .* \(angle_res=1\.0,"):
+        sweeps = open_sweeps_as_dict(
+            volume,
+            sweeps=["sweep_0"],
+            incomplete_sweeps={0},
+            angle_resolution={0: 1.0},
+        )
+    for sweep in sweeps.values():
+        np.testing.assert_allclose(sweep.azimuth, np.arange(0.5, 360, 1.0))
+
 
 @pytest.mark.parametrize(
     "kwargs,error",
@@ -160,19 +186,12 @@ def test_native_range_pad_split_cut():
 )
 def test_native_range_failed_selection_closes_file(tmp_path, kwargs, error):
     # A selection error closes the file, it is not left to garbage collection.
-    import gc
-
     path = tmp_path / "msg1_volume"
     path.write_bytes(_msg1_volume((125, 1000), (125, 250)))
     opener = xd.open_datatree if "sweep" in kwargs else open_dataset
-    with xarray.set_options(warn_for_unclosed_files=True):
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            with pytest.raises(error):
-                opener(path, engine="nexradlevel2", **kwargs)
-            gc.collect()
-    unclosed = [x for x in w if "not already closed" in str(x.message)]
-    assert not [x for x in unclosed if str(path) in str(x.message)]
+    with _assert_file_closed(path):
+        with pytest.raises(error):
+            opener(path, engine="nexradlevel2", **kwargs)
 
 
 def test_native_range_groups_after_selective_read():
@@ -3312,7 +3331,8 @@ class TestRealChunkFiles:
             )
 
     def test_volume_header_only_pad_mode_warns(self, nexrad_chunks_klot):
-        """The S chunk alone holds no sweeps, also in pad mode."""
+        """The S chunk alone holds no sweeps, also in pad mode, and an open
+        from its path closes the file."""
         chunk_bytes = [nexrad_chunks_klot[0].read_bytes()]
         with pytest.warns(UserWarning, match="The volume contains no sweeps"):
             dtree = xd.open_datatree(
@@ -3320,6 +3340,14 @@ class TestRealChunkFiles:
             )
         assert not dtree.children
         assert dtree.attrs["actual_elevation_cuts"] == 0
+
+        path = nexrad_chunks_klot[0]
+        with _assert_file_closed(path) as w:
+            dtree = xd.open_datatree(
+                path, engine="nexradlevel2", incomplete_sweep="pad"
+            )
+        assert [x for x in w if "The volume contains no sweeps" in str(x.message)]
+        assert not dtree.children
 
     def test_early_stream_few_chunks(self, nexrad_chunks_klot):
         """Only 5 chunks with pad mode still produce data."""

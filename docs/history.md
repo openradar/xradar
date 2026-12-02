@@ -2,6 +2,8 @@
 
 ## Development (unreleased)
 
+* TST: NEXRAD Level 2 native range groups: an open that creates no sweep group closes its file, ``nexrad_elevation_number`` stays off the root, and the given nominal angle resolution pads the extra range grid of a split cut ({issue}`617`) by [@aladinor](https://github.com/aladinor)
+
 ## 0.14.0 (2026-12-02)
 
 This release brings a range of improvements to radar format readers, metadata handling, sweep processing, and CfRadial data conversion. Radar parameter and calibration metadata are now exposed more consistently across several supported formats, while improvements to range geometry handling enable better support for volumes with varying gate spacing and first-gate positions.
