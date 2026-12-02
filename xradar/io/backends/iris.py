@@ -353,6 +353,7 @@ def decode_sqi(data, **kwargs):
 
     See 4.4.39 p.84
     """
+    kwargs.setdefault("mask", 0)
     values, no_data = _decode_linear(data, **kwargs)
     return _masked(np.sqrt(values), no_data)
 
