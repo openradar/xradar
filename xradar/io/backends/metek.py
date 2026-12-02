@@ -596,9 +596,9 @@ class MRRBackendEntrypoint(BackendEntrypoint):
 
     Keyword Arguments
     -----------------
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     site_as_coords : bool
         Attach radar site-coordinates to Dataset, defaults to ``True``.
@@ -633,7 +633,7 @@ class MRRBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim="auto",
         site_as_coords=True,
         optional=True,
     ):
@@ -684,7 +684,7 @@ class MRRBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim="auto",
         site_coords=True,
         sweep=None,
         optional=True,
@@ -704,7 +704,7 @@ class MRRBackendEntrypoint(BackendEntrypoint):
             invalid_netcdf=invalid_netcdf,
             phony_dims=phony_dims,
             decode_vlen_strings=decode_vlen_strings,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             site_as_coords=site_coords,
         )
 

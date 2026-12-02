@@ -31,7 +31,7 @@ from xradar.model import (
 
 def test_open_cfradial1_datatree(cfradial1_file, closing):
     dtree = closing(
-        open_cfradial1_datatree(cfradial1_file, first_dim="time", site_as_coords=False)
+        open_cfradial1_datatree(cfradial1_file, ray_dim="time", site_as_coords=False)
     )
     attrs = dtree.attrs
 
@@ -188,18 +188,18 @@ def test_open_odim_datatree(odim_file, closing):
         assert ds.sweep_number.values == int(grp[6:])
 
 
-@pytest.mark.parametrize("first_dim", ["auto", "time"])
+@pytest.mark.parametrize("ray_dim", ["auto", "time"])
 @pytest.mark.parametrize("fix_second_angle", [False, True])
-def test_open_odim_dataset(odim_file, first_dim, fix_second_angle):
+def test_open_odim_dataset(odim_file, ray_dim, fix_second_angle):
     # open first sweep group
     with xr.open_dataset(
         odim_file,
         group="sweep_0",
         engine="odim",
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         fix_second_angle=fix_second_angle,
     ) as ds:
-        dim0 = "time" if first_dim == "time" else "azimuth"
+        dim0 = "time" if ray_dim == "time" else "azimuth"
         assert dict(ds.sizes) == {dim0: 360, "range": 1200}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -211,7 +211,7 @@ def test_open_odim_dataset(odim_file, first_dim, fix_second_angle):
         odim_file,
         group="sweep_11",
         engine="odim",
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         fix_second_angle=fix_second_angle,
     ) as ds:
         assert dict(ds.sizes) == {dim0: 360, "range": 280}
@@ -341,18 +341,18 @@ def test_open_gamic_datatree(gamic_file, closing):
         assert ds.sweep_number == i
 
 
-@pytest.mark.parametrize("first_dim", ["auto", "time"])
+@pytest.mark.parametrize("ray_dim", ["auto", "time"])
 @pytest.mark.parametrize("fix_second_angle", [False, True])
-def test_open_gamic_dataset(gamic_file, first_dim, fix_second_angle):
+def test_open_gamic_dataset(gamic_file, ray_dim, fix_second_angle):
     # open first sweep group
     with xr.open_dataset(
         gamic_file,
         group="sweep_0",
         engine="gamic",
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         fix_second_angle=fix_second_angle,
     ) as ds:
-        dim0 = "time" if first_dim == "time" else "azimuth"
+        dim0 = "time" if ray_dim == "time" else "azimuth"
         assert dict(ds.sizes) == {dim0: 361, "range": 360}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -377,7 +377,7 @@ def test_open_gamic_dataset(gamic_file, first_dim, fix_second_angle):
         gamic_file,
         group="sweep_9",
         engine="gamic",
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         fix_second_angle=fix_second_angle,
     ) as ds:
         assert dict(ds.sizes) == {dim0: 360, "range": 1000}
@@ -436,7 +436,7 @@ def test_open_gamic_dataset_reindex(gamic_file):
 
 def test_open_furuno_scn_dataset(furuno_scn_file):
     # open sweep group
-    with xr.open_dataset(furuno_scn_file, first_dim="time", engine="furuno") as ds:
+    with xr.open_dataset(furuno_scn_file, ray_dim="time", engine="furuno") as ds:
         assert dict(ds.sizes) == {"time": 1376, "range": 602}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -472,7 +472,7 @@ def test_open_furuno_scn_dataset(furuno_scn_file):
 
 def test_open_furuno_scnx_dataset(furuno_scnx_file):
     # open sweep group
-    with xr.open_dataset(furuno_scnx_file, first_dim="time", engine="furuno") as ds:
+    with xr.open_dataset(furuno_scnx_file, ray_dim="time", engine="furuno") as ds:
         assert dict(ds.sizes) == {"time": 722, "range": 936}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -594,7 +594,7 @@ def test_open_rainbow_dataset(rainbow_file):
         rainbow_file,
         group="sweep_13",
         engine="rainbow",
-        backend_kwargs=dict(first_dim="time"),
+        backend_kwargs=dict(ray_dim="time"),
     ) as ds:
         assert dict(ds.sizes) == {"time": 361, "range": 400}
         assert ds.sweep_number == 13
@@ -700,7 +700,7 @@ def test_open_iris0_dataset(iris0_file):
         iris0_file,
         group="sweep_9",
         engine="iris",
-        backend_kwargs=dict(first_dim="time"),
+        backend_kwargs=dict(ray_dim="time"),
     ) as ds:
         assert dict(ds.sizes) == {"time": 360, "range": 664}
         assert ds.sweep_number == 9
@@ -729,7 +729,7 @@ def test_open_iris1_dataset(iris1_file):
         iris1_file,
         group="sweep_0",
         engine="iris",
-        backend_kwargs=dict(first_dim="time"),
+        backend_kwargs=dict(ray_dim="time"),
     ) as ds:
         assert dict(ds.sizes) == {"time": 359, "range": 833}
         assert ds.sweep_number == 0
@@ -1004,9 +1004,9 @@ def test_open_datamet_datatree(datamet_file):
     assert len(dtree.groups) == 3
 
 
-@pytest.mark.parametrize("first_dim", ["time", "auto"])
-def test_cfradfial2_roundtrip(cfradial1_file, make_temp_file, first_dim, closing):
-    dtree0 = closing(open_cfradial1_datatree(cfradial1_file, first_dim=first_dim))
+@pytest.mark.parametrize("ray_dim", ["time", "auto"])
+def test_cfradfial2_roundtrip(cfradial1_file, make_temp_file, ray_dim, closing):
+    dtree0 = closing(open_cfradial1_datatree(cfradial1_file, ray_dim=ray_dim))
     # first write to cfradial2
     outfile = make_temp_file()
     xradar.io.to_cfradial2(dtree0.copy(), outfile)
@@ -1020,9 +1020,9 @@ def test_cfradfial2_roundtrip(cfradial1_file, make_temp_file, first_dim, closing
             # check equality
             for d0, d1, d2 in zip(dtree0.groups, dtree1.groups, dtree2.groups):
                 if "sweep" in d0:
-                    if first_dim == "auto":
-                        first_dim = "azimuth"
-                    assert first_dim in dtree0[d0].dims
+                    if ray_dim == "auto":
+                        ray_dim = "azimuth"
+                    assert ray_dim in dtree0[d0].dims
                     assert "time" in dtree1[d1].dims
                     assert "time" in dtree2[d2].dims
                 xr.testing.assert_equal(dtree1[d1].dataset, dtree2[d2].dataset)
@@ -1030,7 +1030,7 @@ def test_cfradfial2_roundtrip(cfradial1_file, make_temp_file, first_dim, closing
 
 def test_cfradial_n_points_file(cfradial1n_file, closing):
     dtree = closing(
-        open_cfradial1_datatree(cfradial1n_file, first_dim="auto", site_as_coords=False)
+        open_cfradial1_datatree(cfradial1n_file, ray_dim="auto", site_as_coords=False)
     )
     attrs = dtree.attrs
 

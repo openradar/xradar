@@ -120,7 +120,7 @@ class TestXdOpenDatatree:
         engine, filepath = engine_and_file
         dtree = closing(
             xd.open_datatree(
-                filepath, engine=engine, first_dim="auto", site_coords=True, sweep=0
+                filepath, engine=engine, ray_dim="auto", site_coords=True, sweep=0
             )
         )
         # Station coords are on root (promoted by _assign_root)
@@ -254,15 +254,15 @@ class TestXdOpenDatatreeCfRadial1:
         assert dtree["sweep_0"].sizes["azimuth"] == 360
 
 
-@pytest.mark.parametrize("first_dim,dim0", [("auto", "azimuth"), ("time", "time")])
-def test_hpl_angle_reindex(hpl_file1, first_dim, dim0, closing):
+@pytest.mark.parametrize("ray_dim,dim0", [("auto", "azimuth"), ("time", "time")])
+def test_hpl_angle_reindex(hpl_file1, ray_dim, dim0, closing):
     # angle reindexing used to fail while time was still the first dimension
     dtree = closing(
         xd.open_datatree(
             hpl_file1,
             engine="hpl",
             sweep=0,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord={"angle": _ANGLE_GRID["azimuth"]},
         )
     )
@@ -722,10 +722,10 @@ def test_legacy_backend_kwargs_reach_backend(func_name, request, closing):
     func, _, filename, extra, _ = _legacy_and_engine(func_name, request)
     via_backend_kwargs = closing(
         _call_legacy(
-            func, filename, sweep=0, backend_kwargs={"first_dim": "time"}, **extra
+            func, filename, sweep=0, backend_kwargs={"ray_dim": "time"}, **extra
         )
     )
-    direct = closing(_call_legacy(func, filename, sweep=0, first_dim="time", **extra))
+    direct = closing(_call_legacy(func, filename, sweep=0, ray_dim="time", **extra))
     xr.testing.assert_identical(via_backend_kwargs, direct)
     assert "time" in via_backend_kwargs["sweep_0"].dims
 
@@ -822,7 +822,7 @@ def test_uf_legacy_signature():
         "use_cftime",
         "decode_timedelta",
         "sweep",
-        "first_dim",
+        "ray_dim",
         "reindex_coord",
         "reindex_angle",
         "fix_second_angle",
@@ -933,7 +933,7 @@ class TestXdOpenDatatreeSweepFiles:
     def sweep_files(self, cfradial2_file, tmp_path, closing):
         files = []
         for i in range(3):
-            tree = closing(xd.open_datatree(cfradial2_file, sweep=i, first_dim="time"))
+            tree = closing(xd.open_datatree(cfradial2_file, sweep=i, ray_dim="time"))
             path = tmp_path / f"sweep_file_{i}.nc"
             xd.io.to_cfradial2(tree.copy(), path, engine="netcdf4")
             files.append(str(path))
@@ -942,7 +942,7 @@ class TestXdOpenDatatreeSweepFiles:
     def test_sweeps_are_stacked_by_time(self, sweep_files, cfradial2_file, closing):
         volume = closing(xd.open_datatree(sweep_files))
         reference = closing(
-            xd.open_datatree(cfradial2_file, sweep=[0, 1, 2], first_dim="time")
+            xd.open_datatree(cfradial2_file, sweep=[0, 1, 2], ray_dim="time")
         )
         assert [k for k in volume.children if k.startswith("sweep_")] == [
             "sweep_0",

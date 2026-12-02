@@ -290,7 +290,7 @@ def test_open_metek_datatree(metek_pro_gz_file):
     # Define the kwargs to pass into the function
     kwargs = {
         "sweep": [0],  # Test with specific sweep
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "site_as_coords": True,
     }
 

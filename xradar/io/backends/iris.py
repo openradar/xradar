@@ -4398,7 +4398,7 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         decode_timedelta=None,
         group=None,
         lock=None,
-        first_dim="auto",
+        ray_dim="auto",
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -4447,7 +4447,7 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
 
         # todo: could be optimized
-        if first_dim == "time":
+        if ray_dim == "time":
             ds = ds.swap_dims({dim0: "time"})
             ds = ds.sortby("time")
         else:
@@ -4475,7 +4475,7 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         lock=None,
-        first_dim="auto",
+        ray_dim="auto",
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -4495,7 +4495,7 @@ class IrisBackendEntrypoint(BackendEntrypoint):
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
             lock=lock,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             fix_second_angle=fix_second_angle,
             site_as_coords=site_coords,

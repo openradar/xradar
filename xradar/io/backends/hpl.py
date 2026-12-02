@@ -549,9 +549,9 @@ class HPLBackendEntrypoint(BackendEntrypoint):
 
     Keyword Arguments
     -----------------
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     site_as_coords : bool
         Attach radar site-coordinates to Dataset, defaults to ``True``.
@@ -586,7 +586,7 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim="auto",
         reindex_coord=None,
         reindex_angle=False,
         site_as_coords=True,
@@ -638,7 +638,7 @@ class HPLBackendEntrypoint(BackendEntrypoint):
                 ds = ds.swap_dims({"time": dim0})
             ds = _apply_reindex_coord(ds, reindex_coord)
         # handling first dimension
-        if first_dim == "auto":
+        if ray_dim == "auto":
             if "time" in ds.dims:
                 ds = ds.swap_dims({"time": dim0})
             ds = ds.sortby(dim0)
@@ -667,7 +667,7 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim="auto",
         reindex_coord=None,
         reindex_angle=False,
         site_coords=True,
@@ -694,7 +694,7 @@ class HPLBackendEntrypoint(BackendEntrypoint):
             invalid_netcdf=invalid_netcdf,
             phony_dims=phony_dims,
             decode_vlen_strings=decode_vlen_strings,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             site_as_coords=site_coords,
             latitude=latitude,

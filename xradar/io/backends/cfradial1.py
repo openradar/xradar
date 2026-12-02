@@ -116,7 +116,7 @@ def _get_required_root_dataset(ds, optional=True):
 
 
 def _get_sweep_groups(
-    obj, sweep=None, first_dim="auto", optional=True, site_as_coords=True
+    obj, sweep=None, ray_dim="auto", optional=True, site_as_coords=True
 ):
     """Extract Sweep Groups.
 
@@ -129,7 +129,7 @@ def _get_sweep_groups(
     -----------------
     sweep : str, int, optional
         Sweep/Group to extract, default to None.
-    first_dim : str
+    ray_dim : str
         Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
         first dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
@@ -245,7 +245,7 @@ def _get_sweep_groups(
 
         # handling first dimension
         # for CfRadial1 first dimension is time
-        if first_dim == "auto":
+        if ray_dim == "auto":
             if "time" in ds.dims:
                 ds = ds.swap_dims({"time": dim0})
             ds = ds.sortby(dim0)
@@ -263,7 +263,7 @@ def _get_sweep_groups(
 
 
 def _get_cfradial2_group(
-    ds, sweep="sweep_0", first_dim="time", optional=True, site_as_coords=False
+    ds, sweep="sweep_0", ray_dim="time", optional=True, site_as_coords=False
 ):
     """Assign CfRadial2 group from CfRadial1 data structure.
 
@@ -273,7 +273,7 @@ def _get_cfradial2_group(
         Dataset of CfRadial1 file
     sweep : str, int, optional
         Sweep/Group to extract, default to first sweep.
-    first_dim : str
+    ray_dim : str
         Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
         first dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
@@ -300,7 +300,7 @@ def _get_cfradial2_group(
             _get_sweep_groups(
                 ds,
                 sweep,
-                first_dim=first_dim,
+                ray_dim=ray_dim,
                 optional=optional,
                 site_as_coords=site_as_coords,
             ).values()
@@ -365,9 +365,9 @@ def open_cfradial1_datatree(filename_or_obj, **kwargs):
     sweep : int, list of int, optional
         Sweep number(s) to extract, default to first sweep. If None, all sweeps are
         extracted into a list.
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     reindex_coord : dict, optional
         Defaults to None, no reindexing. Nested dict with optional keys
@@ -408,7 +408,7 @@ def _cfradial1_groups(
     ds,
     sweeps,
     *,
-    first_dim,
+    ray_dim,
     optional,
     optional_groups,
     site_coords,
@@ -430,7 +430,7 @@ def _cfradial1_groups(
     sweep_datasets = _get_sweep_groups(
         ds,
         sweep=sweeps,
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         optional=optional,
         site_as_coords=site_coords,
     ).values()
@@ -438,7 +438,7 @@ def _cfradial1_groups(
         if decode_coords and reindex_coord:
             sw_ds = _apply_reindex_coord(sw_ds, reindex_coord)
         # the same fix as open_dataset applies to a sweep group
-        if fix_second_angle and first_dim == "auto":
+        if fix_second_angle and ray_dim == "auto":
             sw_ds = _apply_fix_second_angle(sw_ds)
         # Drop station coords from per-sweep datasets — they live on root.
         sw = sw_ds.drop_vars(_STATION_VARS, errors="ignore")
@@ -451,9 +451,9 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
 
     Keyword Arguments
     -----------------
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     reindex_coord : dict, optional
         Defaults to None, no reindexing. Nested dict with optional keys
@@ -503,7 +503,7 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         decode_timedelta=False,
         format=None,
         group="/",
-        first_dim="auto",
+        ray_dim="auto",
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -532,7 +532,7 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         ds = _get_cfradial2_group(
             ds0,
             sweep=group,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             optional=optional,
             site_as_coords=site_as_coords,
         )
@@ -543,7 +543,7 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         if decode_coords and reindex_coord:
             ds = _apply_reindex_coord(ds, reindex_coord)
 
-        if fix_second_angle and first_dim == "auto":
+        if fix_second_angle and ray_dim == "auto":
             ds = _apply_fix_second_angle(ds)
 
         # ensure close works
@@ -562,7 +562,7 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=False,
-        first_dim="auto",
+        ray_dim="auto",
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -604,7 +604,7 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
             groups_dict = _cfradial1_groups(
                 ds,
                 sweeps,
-                first_dim=first_dim,
+                ray_dim=ray_dim,
                 optional=optional,
                 optional_groups=optional_groups,
                 site_coords=site_coords,

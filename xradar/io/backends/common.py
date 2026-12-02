@@ -975,8 +975,8 @@ sweep : int, str, or list of int/str, optional
     Sweep selection. ``None`` (default) returns all sweeps. An ``int``
     or ``"sweep_N"`` string returns one sweep; a list returns the
     named subset.
-first_dim : {"auto", "time"}, optional
-    Leading dimension of each sweep dataset. ``"auto"`` picks
+ray_dim : {"auto", "time"}, optional
+    Ray dimension of each sweep dataset. ``"auto"`` picks
     ``azimuth`` (PPI) or ``elevation`` (RHI); ``"time"`` keeps the
     raw time axis. Default ``"auto"`` (``"time"`` for cfradial2).
 """
@@ -1009,7 +1009,7 @@ reindex_angle : dict, optional
 #: Reindex plus second-angle fix block, for backends that support both.
 REINDEX_PARAMS_DOC = REINDEX_COORD_DOC + """fix_second_angle : bool, optional
     Correct erroneous secondary-angle values (azimuth on RHI,
-    elevation on PPI). Only effective with ``first_dim="auto"``.
+    elevation on PPI). Only effective with ``ray_dim="auto"``.
     Defaults to ``False``.
 """
 

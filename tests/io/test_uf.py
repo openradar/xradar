@@ -212,7 +212,7 @@ def test_open_uf_datatree(uf_file_1):
     # Define kwargs to pass into the function
     kwargs = {
         "sweep": [0, 1, 2, 5, 7],  # Test with specific sweeps
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_coord": {
             "angle": {
                 "start_angle": 0.0,
@@ -269,7 +269,7 @@ def test_open_uf_datatree_2(uf_file_2):
     # Define kwargs to pass into the function
     kwargs = {
         "sweep": [0, 1, 2, 5],  # Test with specific sweeps
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_coord": {
             "angle": {
                 "start_angle": 0.0,
@@ -339,7 +339,7 @@ def test_open_uf_datatree_sweeps_initialization(
     """Test that `open_uf_datatree` correctly initializes sweeps or raises errors."""
 
     kwargs = {
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_angle": False,
         "fix_second_angle": False,
         "site_as_coords": True,

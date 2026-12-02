@@ -155,7 +155,7 @@ root.sweep_group_name
 Again we use a convenience function to extract the different sweep groups.  We can call this function with kwargs:
 
 - `optional=False` - only mandatory data and metadata is imported, defaults to `True`
-- `first_dim="time` - return first dimension as `time`, defaults to`auto` (return either as `azimuth` (PPI) or `elevation` (RHI)to `time`
+- `ray_dim="time` - return first dimension as `time`, defaults to`auto` (return either as `azimuth` (PPI) or `elevation` (RHI)to `time`
 - `site_as_coords=False` - do not add radar site coordinates to the Sweep-Dataset, defaults to `True`
 
 #### Examining first sweep with default kwargs.
@@ -184,11 +184,11 @@ with xr.set_options(display_expand_data_vars=True):
     display(sweeps["sweep_0"])
 ```
 
-#### `optional=False`, `site_as_coords=True` and `first_dim="auto"`
+#### `optional=False`, `site_as_coords=True` and `ray_dim="auto"`
 
 ```{code-cell}
 sweeps = xd.io.backends.cfradial1._get_sweep_groups(
-    ds, optional=False, site_as_coords=False, first_dim="time"
+    ds, optional=False, site_as_coords=False, ray_dim="time"
 )
 with xr.set_options(display_expand_data_vars=True):
     display(sweeps["sweep_0"])
@@ -248,7 +248,7 @@ for grp in dtree.groups:
 
 ```{code-cell}
 dtree3 = xd.open_datatree(
-    filename, engine="cfradial1", optional_groups=True, first_dim="time", optional=False
+    filename, engine="cfradial1", optional_groups=True, ray_dim="time", optional=False
 )
 ```
 
@@ -280,7 +280,7 @@ for grp in dtree3.groups:
 Using xarray.open_dataset and the cfradial1-backend we can easily load specific groups side-stepping the DataTree.  Can be parameterized using kwargs.
 
 ```{code-cell}
-ds = xr.open_dataset(filename, group="sweep_1", engine="cfradial1", first_dim="time")
+ds = xr.open_dataset(filename, group="sweep_1", engine="cfradial1", ray_dim="time")
 with xr.set_options(display_expand_data_vars=True):
     display(ds.load())
 ```

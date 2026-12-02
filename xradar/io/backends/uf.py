@@ -813,7 +813,7 @@ class UFBackendEntrypoint(BackendEntrypoint):
         decode_timedelta=None,
         group=None,
         lock=None,
-        first_dim="auto",
+        ray_dim="auto",
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -856,7 +856,7 @@ class UFBackendEntrypoint(BackendEntrypoint):
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
 
         # todo: could be optimized
-        if first_dim == "time":
+        if ray_dim == "time":
             ds = ds.swap_dims({dim0: "time"})
             ds = ds.sortby("time")
         else:
@@ -884,7 +884,7 @@ class UFBackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         sweep=None,
-        first_dim="auto",
+        ray_dim="auto",
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -910,7 +910,7 @@ class UFBackendEntrypoint(BackendEntrypoint):
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
             sweeps=sweeps,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             fix_second_angle=fix_second_angle,
             site_as_coords=site_coords,
@@ -971,7 +971,7 @@ def open_uf_datatree(
     use_cftime=None,
     decode_timedelta=None,
     sweep=None,
-    first_dim="auto",
+    ray_dim="auto",
     reindex_coord=None,
     reindex_angle=False,
     fix_second_angle=False,
@@ -1028,9 +1028,9 @@ def open_uf_datatree(
         Sweep numbers to extract from the dataset. Default is None, which
         extracts all sweeps.
 
-    first_dim : {"time", "auto"}, optional
-        Defines the first dimension for each sweep. If "time," uses time as the
-        first dimension. If "auto," determines the first dimension based on the sweep
+    ray_dim : {"time", "auto"}, optional
+        Defines the ray dimension for each sweep. If "time," uses time as the
+        ray dimension. If "auto," determines the ray dimension based on the sweep
         type (azimuth or elevation). Default is "auto."
 
     reindex_coord : dict, optional
@@ -1077,7 +1077,7 @@ def open_uf_datatree(
         use_cftime=use_cftime,
         decode_timedelta=decode_timedelta,
         sweep=sweep,
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
         fix_second_angle=fix_second_angle,
         # legacy callers may pass the new `site_coords` spelling via kwargs
@@ -1099,7 +1099,7 @@ def open_sweeps_as_dict(
     use_cftime=None,
     decode_timedelta=None,
     sweeps=None,
-    first_dim="auto",
+    ray_dim="auto",
     reindex_coord=None,
     reindex_angle=False,
     fix_second_angle=False,
@@ -1143,7 +1143,7 @@ def open_sweeps_as_dict(
             dim0 = "elevation" if group_ds.sweep_mode.load() == "rhi" else "azimuth"
 
             # todo: could be optimized
-            if first_dim == "time":
+            if ray_dim == "time":
                 group_ds = group_ds.swap_dims({dim0: "time"})
                 group_ds = group_ds.sortby("time")
             else:

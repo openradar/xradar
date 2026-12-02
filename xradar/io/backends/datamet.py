@@ -422,7 +422,7 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
         group=None,
         reindex_coord=None,
         reindex_angle=False,
-        first_dim="auto",
+        ray_dim="auto",
         site_as_coords=True,
     ):
         store = DataMetStore.open(
@@ -457,7 +457,7 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
 
         # handling first dimension
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
-        if first_dim == "auto":
+        if ray_dim == "auto":
             if "time" in ds.dims:
                 ds = ds.swap_dims({"time": dim0})
             ds = ds.sortby(dim0)
@@ -485,7 +485,7 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=None,
-        first_dim="auto",
+        ray_dim="auto",
         reindex_coord=None,
         reindex_angle=False,
         site_coords=True,
@@ -511,7 +511,7 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
             drop_variables=drop_variables,
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             site_as_coords=site_coords,
         )
