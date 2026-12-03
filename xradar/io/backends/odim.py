@@ -73,6 +73,7 @@ from .common import (
     _apply_site_as_coords,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _external_stacklevel,
     _fix_angle,
@@ -988,12 +989,17 @@ class OdimBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         if isinstance(filename_or_obj, io.IOBase):
             filename_or_obj.seek(0)
 
@@ -1073,7 +1079,8 @@ class OdimBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -1082,6 +1089,10 @@ class OdimBackendEntrypoint(BackendEntrypoint):
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         sweeps = _resolve_sweeps(
             sweep, lambda: _get_h5group_names(filename_or_obj, "odim")
         )

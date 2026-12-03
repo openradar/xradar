@@ -1411,3 +1411,41 @@ def test_sweep_list_matches_sweep_int(request, file_fixture, opener, closing):
     for sweep in ([0], ["sweep_0"]):
         dtree = closing(open_datatree(filename, sweep=sweep))
         xr.testing.assert_identical(dtree["sweep_0"].dataset, expected)
+
+
+@pytest.mark.parametrize(
+    ("engine", "file_fixture_name"),
+    [
+        ("odim", "odim_file"),
+        ("gamic", "gamic_file"),
+        ("iris", "iris0_file"),
+        ("nexradlevel2", "nexradlevel2_file"),
+        ("cfradial1", "cfradial1_file"),
+        ("cfradial2", "cfradial2_file"),
+        ("furuno", "furuno_scn_file"),
+        ("rainbow", "rainbow_file"),
+        ("datamet", "datamet_file"),
+        ("imd", "imd_file"),
+        ("hpl", "hpl_file1"),
+        ("uf", "uf_file_1"),
+    ],
+)
+@pytest.mark.file
+def test_deprecation_first_dim(engine, file_fixture_name, request):
+    if engine not in xr.backends.list_engines():
+        pytest.skip(f"xarray engine {engine!r} is not registered")
+
+    kwargs = {"first_dim": "auto"}
+    if engine != "imd":
+        kwargs["group"] = "sweep_0"
+    file_path = request.getfixturevalue(file_fixture_name)
+    with pytest.warns(DeprecationWarning, match="use of 'first_dim' is deprecated"):
+        xr.open_dataset(file_path, engine=engine, **kwargs)
+
+    kwargs["ray_dim"] = "auto"
+    with pytest.warns(
+        DeprecationWarning,
+        match="use of 'first_dim' is deprecated",
+    ):
+        with pytest.raises(TypeError, match="Pass only 'ray_dim'"):
+            xr.open_dataset(file_path, engine=engine, **kwargs)

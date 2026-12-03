@@ -79,6 +79,7 @@ from .common import (
     _apply_site_as_coords,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _fspath,
     _get_reindex_coord,
@@ -4398,13 +4399,18 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         decode_timedelta=None,
         group=None,
         lock=None,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         store = IrisStore.open(
             filename_or_obj,
             group=group,
@@ -4475,7 +4481,8 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         lock=None,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -4484,6 +4491,10 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         sweeps = _resolve_sweeps(sweep, lambda: _get_iris_group_names(filename_or_obj))
 
         ds_kwargs = dict(

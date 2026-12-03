@@ -58,6 +58,7 @@ from xradar.io.backends.common import (
     _apply_site_as_coords,
     _assign_root,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _get_radar_calibration,
     _get_reindex_coord,
@@ -813,13 +814,18 @@ class UFBackendEntrypoint(BackendEntrypoint):
         decode_timedelta=None,
         group=None,
         lock=None,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         store = UFStore.open(
             filename_or_obj,
             group=group,
@@ -884,7 +890,8 @@ class UFBackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         sweep=None,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -894,6 +901,10 @@ class UFBackendEntrypoint(BackendEntrypoint):
         lock=None,
         **kwargs,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         def _discover():
             with UFFile(filename_or_obj, loaddata=False) as ufh:
                 return [f"sweep_{i}" for i in range(ufh.nsweeps)]
@@ -971,7 +982,8 @@ def open_uf_datatree(
     use_cftime=None,
     decode_timedelta=None,
     sweep=None,
-    ray_dim="auto",
+    ray_dim=None,
+    first_dim=None,
     reindex_coord=None,
     reindex_angle=False,
     fix_second_angle=False,
@@ -1067,6 +1079,10 @@ def open_uf_datatree(
         An `xarray.DataTree` representing the radar data organized by sweeps.
     """
     _deprecation_warning("open_uf_datatree", "uf")
+
+    ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+    if ray_dim is None:
+        ray_dim = "auto"
 
     kwargs.update(
         mask_and_scale=mask_and_scale,

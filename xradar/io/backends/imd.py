@@ -72,6 +72,7 @@ from .common import (
     _call_all,
     _close_all,
     _compose_docstring,
+    _deprecate_first_dim,
     _external_stacklevel,
     _get_reindex_coord,
     _get_subgroup,
@@ -465,11 +466,16 @@ class IMDBackendEntrypoint(BackendEntrypoint):
         decode_timedelta=None,
         format=None,
         group=None,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         site_as_coords=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         store = NetCDF4DataStore.open(filename_or_obj, format=format, group=group)
         store_entrypoint = StoreBackendEntrypoint()
         ds = store_entrypoint.open_dataset(
@@ -503,7 +509,8 @@ class IMDBackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=False,
         sweep=None,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         site_coords=True,
@@ -514,6 +521,10 @@ class IMDBackendEntrypoint(BackendEntrypoint):
         Single-file only. For multi-file IMD volumes (one sweep per file),
         use :func:`open_imd_datatree` with a list of paths.
         """
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         # one IMD file holds exactly one sweep
         _resolve_single_sweep(
             sweep,

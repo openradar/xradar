@@ -63,6 +63,7 @@ from .common import (
     _apply_site_as_coords,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _fspath,
     _get_reindex_coord,
@@ -586,7 +587,8 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         site_as_coords=True,
@@ -597,6 +599,10 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         transition_threshold_azi=0.01,
         transition_threshold_el=0.005,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         store_entrypoint = StoreBackendEntrypoint()
 
         store = HplStore.open(
@@ -667,7 +673,8 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         site_coords=True,
@@ -680,6 +687,10 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         transition_threshold_azi=0.01,
         transition_threshold_el=0.005,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         sweeps = _resolve_sweeps(sweep, lambda: _get_hpl_group_names(filename_or_obj))
 
         ds_kwargs = dict(

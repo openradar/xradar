@@ -61,6 +61,7 @@ from .common import (
     _apply_site_as_coords,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _fspath,
     _get_reindex_coord,
@@ -422,9 +423,13 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
         group=None,
         reindex_coord=None,
         reindex_angle=False,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         site_as_coords=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
         store = DataMetStore.open(
             filename_or_obj,
             group=group,
@@ -485,7 +490,8 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=None,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         site_coords=True,
@@ -493,6 +499,10 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         def _discover():
             dmet = DataMetFile(filename_or_obj)
             try:

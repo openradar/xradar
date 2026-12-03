@@ -63,6 +63,7 @@ from .common import (
     _STATION_VARS,
     _apply_site_as_coords,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _external_stacklevel,
     _input_kind,
@@ -724,9 +725,14 @@ class CfRadial2BackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=False,
         group="sweep_0",
-        ray_dim="time",
+        ray_dim=None,
+        first_dim=None,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "time"
+
         with open_datatree(
             filename_or_obj,
             mask_and_scale=mask_and_scale,
@@ -765,13 +771,18 @@ class CfRadial2BackendEntrypoint(BackendEntrypoint):
         filename_or_obj,
         *,
         sweep=None,
-        ray_dim="time",
+        ray_dim=None,
+        first_dim=None,
         optional=True,
         optional_groups=False,
         site_coords=True,
         netcdf_engine=None,
         **kwargs,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "time"
+
         if netcdf_engine is not None:
             # `engine` is taken by xarray for the backend itself
             kwargs["engine"] = netcdf_engine

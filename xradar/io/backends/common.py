@@ -1167,3 +1167,15 @@ SINT4 = {"fmt": "i", "dtype": "int32"}
 UINT1 = {"fmt": "B", "dtype": "unit8"}
 UINT2 = {"fmt": "H", "dtype": "uint16"}
 UINT4 = {"fmt": "I", "dtype": "unint32"}
+
+
+def _deprecate_first_dim(first_dim, ray_dim):
+    if first_dim is not None:
+        warnings.warn(
+            "xradar: use of 'first_dim' is deprecated, please use 'ray_dim' instead.",
+            DeprecationWarning,
+        )
+        if ray_dim in ["time", "auto"]:
+            raise TypeError("Pass only 'ray_dim', do not also pass 'first_dim'.")
+        ray_dim = first_dim
+    return ray_dim

@@ -84,6 +84,7 @@ from .common import (
     _build_groups_dict,
     _calculate_angle_res,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _fspath,
     _get_fmt_string,
@@ -796,13 +797,18 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         group=None,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
         obsmode=None,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         store = FurunoStore.open(
             filename_or_obj,
             group=group,
@@ -867,7 +873,8 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=None,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -877,6 +884,10 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
         optional_groups=False,
         obsmode=None,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         sweeps = _resolve_single_sweep(sweep, "Furuno")
 
         ds_kwargs = dict(

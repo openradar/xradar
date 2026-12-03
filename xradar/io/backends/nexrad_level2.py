@@ -69,6 +69,7 @@ from xradar.io.backends.common import (
     _apply_site_as_coords,
     _assign_root,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _external_stacklevel,
     _get_radar_calibration,
@@ -2223,13 +2224,18 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         decode_timedelta=None,
         group=None,
         lock=None,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         store = NexradLevel2Store.open(
             filename_or_obj,
             group=group,
@@ -2294,7 +2300,8 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         sweep=None,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -2305,6 +2312,10 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         lock=None,
         **kwargs,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         # Handle list/tuple of chunk files or bytes
         if isinstance(filename_or_obj, (list, tuple)):
             filename_or_obj = _concatenate_chunks(filename_or_obj)

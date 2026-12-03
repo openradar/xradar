@@ -58,6 +58,7 @@ from .common import (
     _apply_reindex_coord,
     _apply_site_as_coords,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _get_reindex_coord,
     _input_kind,
@@ -503,13 +504,18 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         decode_timedelta=False,
         format=None,
         group="/",
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         store = NetCDF4DataStore.open(
             filename_or_obj,
             format=format,
@@ -562,7 +568,8 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=False,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -572,6 +579,10 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         sweep=None,
         netcdf_engine="netcdf4",
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        if ray_dim is None:
+            ray_dim = "auto"
+
         # CfRadial1 opens the entire file once
         ds = open_dataset(
             filename_or_obj,

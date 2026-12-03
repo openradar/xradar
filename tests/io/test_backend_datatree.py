@@ -656,6 +656,41 @@ class TestDeprecation:
             assert deprecation_warnings[0].filename == __file__
         _assert_cfradial2_structure(dtree)
 
+    @pytest.mark.parametrize(
+        ("engine", "file_fixture_name"),
+        [
+            ("odim", "odim_file"),
+            ("gamic", "gamic_file"),
+            ("iris", "iris0_file"),
+            ("nexradlevel2", "nexradlevel2_file"),
+            ("cfradial1", "cfradial1_file"),
+            ("cfradial2", "cfradial2_file"),
+            ("furuno", "furuno_scn_file"),
+            ("rainbow", "rainbow_file"),
+            ("datamet", "datamet_file"),
+            ("imd", "imd_file"),
+            ("hpl", "hpl_file1"),
+            ("uf", "uf_file_1"),
+        ],
+    )
+    @pytest.mark.file
+    def test_deprecate_first_dim(self, engine, file_fixture_name, request):
+        if engine not in xr.backends.list_engines():
+            pytest.skip(f"xarray engine {engine!r} is not registered")
+
+        kwargs = {"first_dim": "auto"}
+        file_path = request.getfixturevalue(file_fixture_name)
+        with pytest.warns(DeprecationWarning, match="use of 'first_dim' is deprecated"):
+            xr.open_datatree(file_path, engine=engine, **kwargs)
+
+        kwargs = {"first_dim": "auto", "ray_dim": "auto"}
+        with pytest.warns(
+            DeprecationWarning,
+            match="use of 'first_dim' is deprecated",
+        ):
+            with pytest.raises(TypeError, match="Pass only 'ray_dim'"):
+                xr.open_datatree(file_path, engine=engine, **kwargs)
+
 
 # -- Legacy wrappers keep their pre-#335 behaviour ({issue}`481`) -------------
 
@@ -823,6 +858,7 @@ def test_uf_legacy_signature():
         "decode_timedelta",
         "sweep",
         "ray_dim",
+        "first_dim",
         "reindex_coord",
         "reindex_angle",
         "fix_second_angle",
