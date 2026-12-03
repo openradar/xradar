@@ -3,6 +3,7 @@
 ## Development (unreleased)
 
 * ENH: the NEXRAD Level II split-cut warning is a ``NexradSplitCutWarning`` (a ``UserWarning`` subclass) that can be filtered by category ({issue}`615`, {pull}`619`) by [@aladinor](https://github.com/aladinor)
+* FIX: NEXRAD Level II ``open_datatree`` gives the same root for a volume without sweeps to return in ``incomplete_sweep="drop"`` and ``"pad"`` mode: ``actual_elevation_cuts`` is set, also in ``drop`` mode when all recorded cuts are incomplete; a volume without sweeps warns "The volume contains no sweeps" in both modes, and the warnings end with "No sweeps are returned." instead of "Returning empty dict." ({issue}`614`, {pull}`618`) by [@aladinor](https://github.com/aladinor)
 
 ## 0.14.0 (2026-12-02)
 
