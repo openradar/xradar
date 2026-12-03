@@ -131,8 +131,8 @@ def _get_sweep_groups(
     sweep : str, int, optional
         Sweep/Group to extract, default to None.
     ray_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     optional : bool
         Import optional mandatory data and metadata, defaults to ``True``.
@@ -275,8 +275,8 @@ def _get_cfradial2_group(
     sweep : str, int, optional
         Sweep/Group to extract, default to first sweep.
     ray_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     optional : bool
         Import optional mandatory data and metadata, defaults to ``True``.
