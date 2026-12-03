@@ -66,7 +66,11 @@ from ..io.backends.cfradial1 import (
     _get_sweep_groups,
     open_cfradial1_datatree,
 )
-from ..io.backends.common import _attach_sweep_groups
+from ..io.backends.common import (
+    _attach_sweep_groups,
+    _deprecate_first_dim,
+    _validate_ray_dim,
+)
 from ..io.export.cfradial1 import _build_cfradial1_dataset
 from ..model import (
     georeferencing_correction_subgroup,
@@ -100,7 +104,11 @@ def to_cfradial1(dtree=None, calibs=True, range_geometry="common"):
 # to_cfradial2 function implementation
 def to_cfradial2(ds, **kwargs):
     """Convert a CfRadial1 Dataset to CfRadial2 DataTree."""
-    ray_dim = kwargs.pop("ray_dim", "auto")
+    ray_dim = kwargs.pop("ray_dim", None)
+    first_dim = kwargs.pop("first_dim", None)
+    ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+    ray_dim = _validate_ray_dim(ray_dim)
+
     optional = kwargs.pop("optional", True)
     kwargs.pop("site_as_coords", True)
     sweep = kwargs.pop("sweep", None)
