@@ -2,7 +2,7 @@
 
 ## Development (unreleased)
 
-* DOC: NEXRAD Level II docstrings say that ``sweep=`` of ``open_datatree`` counts recorded cuts (also in its ``"sweep_N"`` form) while ``group=`` of ``xr.open_dataset`` counts output groups, so the two differ after a cut with two range grids; ``nexrad_elevation_number`` tells which cut a group belongs to ({issue}`616`) by [@aladinor](https://github.com/aladinor)
+* DOC: NEXRAD Level II docstrings explain that ``sweep=`` selects recorded cuts and ``group=`` output groups ({issue}`616`, {pull}`620`) by [@aladinor](https://github.com/aladinor)
 
 ## 0.14.0 (2026-12-02)
 
