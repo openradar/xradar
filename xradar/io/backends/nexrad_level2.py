@@ -2501,7 +2501,8 @@ def open_nexradlevel2_datatree(
     use_cftime=None,
     decode_timedelta=None,
     sweep=None,
-    ray_dim="auto",
+    ray_dim=None,
+    first_dim=None,
     reindex_coord=None,
     reindex_angle=False,
     fix_second_angle=False,
@@ -2609,6 +2610,9 @@ def open_nexradlevel2_datatree(
         An `xarray.DataTree` representing the radar data organized by sweeps.
     """
     _deprecation_warning("open_nexradlevel2_datatree", "nexradlevel2")
+
+    ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+    ray_dim = _validate_ray_dim(ray_dim)
 
     kwargs.update(
         mask_and_scale=mask_and_scale,
