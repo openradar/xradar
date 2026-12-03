@@ -2,6 +2,8 @@
 
 ## Development (unreleased)
 
+* FIX: NEXRAD Level II ``open_datatree`` gives the same root for a volume without sweeps to return in ``incomplete_sweep="drop"`` and ``"pad"`` mode: ``actual_elevation_cuts`` is set, also in ``drop`` mode when all recorded cuts are incomplete; a volume without sweeps warns "The volume contains no sweeps" in both modes, and the warnings end with "No sweeps are returned." instead of "Returning empty dict." ({issue}`614`, {pull}`618`) by [@aladinor](https://github.com/aladinor)
+
 ## 0.14.0 (2026-12-02)
 
 This release brings a range of improvements to radar format readers, metadata handling, sweep processing, and CfRadial data conversion. Radar parameter and calibration metadata are now exposed more consistently across several supported formats, while improvements to range geometry handling enable better support for volumes with varying gate spacing and first-gate positions.
