@@ -1074,3 +1074,33 @@ def test_sweeps_are_fm301_sweeps(engine, file_fixture, request, closing):
         sweep = dtree[name].to_dataset(inherit="all_coords")
         assert xd.util.is_sweep(sweep), (engine, name)
         assert xd.util.is_sweep(sweep, strict=True), (engine, name)
+
+
+@pytest.mark.parametrize(
+    ("engine", "file_fixture_name"),
+    [
+        ("odim", "odim_file"),
+        ("gamic", "gamic_file"),
+        ("iris", "iris0_file"),
+        ("nexradlevel2", "nexradlevel2_file"),
+        ("cfradial1", "cfradial1_file"),
+        ("cfradial2", "cfradial2_file"),
+        ("furuno", "furuno_scn_file"),
+        ("rainbow", "rainbow_file"),
+        ("datamet", "datamet_file"),
+        ("imd", "imd_file"),
+        ("hpl", "hpl_file1"),
+        ("uf", "uf_file_1"),
+    ],
+)
+@pytest.mark.file
+def test_validate_ray_dim(engine, file_fixture_name, request):
+    if engine not in xr.backends.list_engines():
+        pytest.skip(f"xarray engine {engine!r} is not registered")
+
+    kwargs = {"ray_dim": "broken"}
+    file_path = request.getfixturevalue(file_fixture_name)
+    with pytest.raises(
+        ValueError, match="Expected None, 'time', or 'auto'; got 'broken'"
+    ):
+        xr.open_datatree(file_path, engine=engine, **kwargs)

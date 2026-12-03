@@ -1449,3 +1449,35 @@ def test_deprecation_first_dim(engine, file_fixture_name, request):
     ):
         with pytest.raises(TypeError, match="Pass only 'ray_dim'"):
             xr.open_dataset(file_path, engine=engine, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("engine", "file_fixture_name"),
+    [
+        ("odim", "odim_file"),
+        ("gamic", "gamic_file"),
+        ("iris", "iris0_file"),
+        ("nexradlevel2", "nexradlevel2_file"),
+        ("cfradial1", "cfradial1_file"),
+        ("cfradial2", "cfradial2_file"),
+        ("furuno", "furuno_scn_file"),
+        ("rainbow", "rainbow_file"),
+        ("datamet", "datamet_file"),
+        ("imd", "imd_file"),
+        ("hpl", "hpl_file1"),
+        ("uf", "uf_file_1"),
+    ],
+)
+@pytest.mark.file
+def test_open_dataset_validate_ray_dim(engine, file_fixture_name, request):
+    if engine not in xr.backends.list_engines():
+        pytest.skip(f"xarray engine {engine!r} is not registered")
+
+    kwargs = {"ray_dim": "broken"}
+    if engine != "imd":
+        kwargs["group"] = "sweep_0"
+    file_path = request.getfixturevalue(file_fixture_name)
+    with pytest.raises(
+        ValueError, match="Expected None, 'time', or 'auto'; got 'broken'"
+    ):
+        xr.open_dataset(file_path, engine=engine, **kwargs)
