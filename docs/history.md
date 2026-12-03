@@ -2,7 +2,7 @@
 
 ## Development (unreleased)
 
-API: Deprecate first_dim in favour of ray_dim ({issue}`456`, {pull}`622`) by [@kmuehlbauer](https://github.com/kmuehlbauer)
+API: Deprecate first_dim in favour of ray_dim, add deprecation helper and tests, add ray_dim validator and tests ({issue}`456`, {pull}`622`) by [@kmuehlbauer](https://github.com/kmuehlbauer)
 
 ## 0.14.0 (2026-12-02)
 
