@@ -88,6 +88,7 @@ from .common import (
     _prepare_backend_ds,
     _read_nc_header,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 HDF5_LOCK = SerializableLock()
@@ -997,8 +998,7 @@ class OdimBackendEntrypoint(BackendEntrypoint):
         site_as_coords=True,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         if isinstance(filename_or_obj, io.IOBase):
             filename_or_obj.seek(0)
@@ -1090,8 +1090,7 @@ class OdimBackendEntrypoint(BackendEntrypoint):
         optional_groups=False,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         sweeps = _resolve_sweeps(
             sweep, lambda: _get_h5group_names(filename_or_obj, "odim")

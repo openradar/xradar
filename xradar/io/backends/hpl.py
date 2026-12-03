@@ -73,6 +73,7 @@ from .common import (
     _open_sweeps,
     _read_head,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 variable_attr_dict = {}
@@ -600,8 +601,7 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         transition_threshold_el=0.005,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         store_entrypoint = StoreBackendEntrypoint()
 
@@ -688,8 +688,7 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         transition_threshold_el=0.005,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         sweeps = _resolve_sweeps(sweep, lambda: _get_hpl_group_names(filename_or_obj))
 

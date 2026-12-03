@@ -89,6 +89,7 @@ from .common import (
     _open_sweeps,
     _read_head,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 IRIS_LOCK = SerializableLock()
@@ -4408,8 +4409,7 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         optional=True,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         store = IrisStore.open(
             filename_or_obj,
@@ -4492,8 +4492,7 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         optional_groups=False,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         sweeps = _resolve_sweeps(sweep, lambda: _get_iris_group_names(filename_or_obj))
 

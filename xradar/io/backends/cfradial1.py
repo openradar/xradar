@@ -67,6 +67,7 @@ from .common import (
     _open_legacy_datatree,
     _read_nc_header,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 
@@ -513,8 +514,7 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         optional=True,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         store = NetCDF4DataStore.open(
             filename_or_obj,
@@ -580,8 +580,7 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         netcdf_engine="netcdf4",
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         # CfRadial1 opens the entire file once
         ds = open_dataset(

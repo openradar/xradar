@@ -71,6 +71,7 @@ from .common import (
     _open_legacy_datatree,
     _read_nc_header,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 _ROOT_ATTR_RENAMES = {
@@ -730,8 +731,7 @@ class CfRadial2BackendEntrypoint(BackendEntrypoint):
         optional=True,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "time"
+        ray_dim = _validate_ray_dim(ray_dim, "time")
 
         with open_datatree(
             filename_or_obj,
@@ -780,8 +780,7 @@ class CfRadial2BackendEntrypoint(BackendEntrypoint):
         **kwargs,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "time"
+        ray_dim = _validate_ray_dim(ray_dim, "time")
 
         if netcdf_engine is not None:
             # `engine` is taken by xarray for the backend itself

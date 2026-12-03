@@ -80,6 +80,7 @@ from .common import (
     _keep_close,
     _read_nc_header,
     _resolve_single_sweep,
+    _validate_ray_dim,
 )
 
 #: IMD moment codes to CfRadial2 names. IMD's published NetCDF format ships
@@ -473,8 +474,7 @@ class IMDBackendEntrypoint(BackendEntrypoint):
         site_as_coords=True,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         store = NetCDF4DataStore.open(filename_or_obj, format=format, group=group)
         store_entrypoint = StoreBackendEntrypoint()
@@ -522,8 +522,7 @@ class IMDBackendEntrypoint(BackendEntrypoint):
         use :func:`open_imd_datatree` with a list of paths.
         """
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         # one IMD file holds exactly one sweep
         _resolve_single_sweep(

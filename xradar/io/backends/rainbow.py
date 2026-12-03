@@ -79,6 +79,7 @@ from .common import (
     _open_sweeps,
     _read_head,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 #: mapping of rainbow moment names to CfRadial2/ODIM names
@@ -931,8 +932,7 @@ class RainbowBackendEntrypoint(BackendEntrypoint):
         site_as_coords=True,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         store = RainbowStore.open(
             filename_or_obj,
@@ -1007,8 +1007,7 @@ class RainbowBackendEntrypoint(BackendEntrypoint):
         optional_groups=False,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         sweeps = _resolve_sweeps(
             sweep, lambda: _get_rainbow_group_names(filename_or_obj)

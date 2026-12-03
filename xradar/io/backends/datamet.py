@@ -69,6 +69,7 @@ from .common import (
     _open_legacy_datatree,
     _open_sweeps,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 #: mapping from DataMet names to CfRadial2/ODIM
@@ -428,8 +429,8 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
         site_as_coords=True,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store = DataMetStore.open(
             filename_or_obj,
             group=group,
@@ -500,8 +501,7 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
         optional_groups=False,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         def _discover():
             dmet = DataMetFile(filename_or_obj)

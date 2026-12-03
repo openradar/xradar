@@ -96,6 +96,7 @@ from .common import (
     _read_head,
     _resolve_single_sweep,
     _unpack_dictionary,
+    _validate_ray_dim,
 )
 
 
@@ -806,8 +807,7 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
         obsmode=None,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         store = FurunoStore.open(
             filename_or_obj,
@@ -885,8 +885,7 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
         obsmode=None,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         sweeps = _resolve_single_sweep(sweep, "Furuno")
 

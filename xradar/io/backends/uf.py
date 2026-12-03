@@ -69,6 +69,7 @@ from xradar.io.backends.common import (
     _open_legacy_datatree,
     _read_head,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 from xradar.model import (
     georeferencing_correction_subgroup,
@@ -823,8 +824,7 @@ class UFBackendEntrypoint(BackendEntrypoint):
         optional=True,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         store = UFStore.open(
             filename_or_obj,
@@ -902,8 +902,7 @@ class UFBackendEntrypoint(BackendEntrypoint):
         **kwargs,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         def _discover():
             with UFFile(filename_or_obj, loaddata=False) as ufh:
@@ -1081,8 +1080,7 @@ def open_uf_datatree(
     _deprecation_warning("open_uf_datatree", "uf")
 
     ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-    if ray_dim is None:
-        ray_dim = "auto"
+    ray_dim = _validate_ray_dim(ray_dim)
 
     kwargs.update(
         mask_and_scale=mask_and_scale,

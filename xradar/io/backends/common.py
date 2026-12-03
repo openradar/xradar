@@ -1172,10 +1172,22 @@ UINT4 = {"fmt": "I", "dtype": "unint32"}
 def _deprecate_first_dim(first_dim, ray_dim):
     if first_dim is not None:
         warnings.warn(
-            "xradar: use of 'first_dim' is deprecated, please use 'ray_dim' instead.",
+            "xradar: use of 'first_dim' is deprecated, "
+            "please use 'ray_dim' instead.",
             FutureWarning,
         )
-        if ray_dim in ["time", "auto"]:
-            raise TypeError("Pass only 'ray_dim', do not also pass 'first_dim'.")
-        ray_dim = first_dim
+        if ray_dim is not None:
+            raise TypeError(
+                "Pass only 'ray_dim', do not also pass deprecated 'first_dim'."
+            )
+        return first_dim
+
+    return ray_dim
+
+
+def _validate_ray_dim(ray_dim, default="auto"):
+    if ray_dim is None:
+        return default
+    if ray_dim not in ("time", "auto"):
+        raise ValueError(f"Expected None, 'time', or 'auto'; got {ray_dim!r}")
     return ray_dim

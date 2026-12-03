@@ -81,6 +81,7 @@ from xradar.io.backends.common import (
     _open_legacy_datatree,
     _read_head,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 from xradar.model import (
     georeferencing_correction_subgroup,
@@ -2233,8 +2234,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         optional=True,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         store = NexradLevel2Store.open(
             filename_or_obj,
@@ -2313,8 +2313,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         **kwargs,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
-        if ray_dim is None:
-            ray_dim = "auto"
+        ray_dim = _validate_ray_dim(ray_dim)
 
         # Handle list/tuple of chunk files or bytes
         if isinstance(filename_or_obj, (list, tuple)):
