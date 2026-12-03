@@ -1175,6 +1175,7 @@ def _deprecate_first_dim(first_dim, ray_dim):
             "xradar: use of 'first_dim' is deprecated, "
             "please use 'ray_dim' instead.",
             FutureWarning,
+            stacklevel=_external_stacklevel(),
         )
         if ray_dim is not None:
             raise TypeError(
