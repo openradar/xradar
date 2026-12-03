@@ -680,12 +680,12 @@ class TestDeprecation:
 
         kwargs = {"first_dim": "auto"}
         file_path = request.getfixturevalue(file_fixture_name)
-        with pytest.warns(DeprecationWarning, match="use of 'first_dim' is deprecated"):
+        with pytest.warns(FutureWarning, match="use of 'first_dim' is deprecated"):
             xr.open_datatree(file_path, engine=engine, **kwargs)
 
         kwargs = {"first_dim": "auto", "ray_dim": "auto"}
         with pytest.warns(
-            DeprecationWarning,
+            FutureWarning,
             match="use of 'first_dim' is deprecated",
         ):
             with pytest.raises(TypeError, match="Pass only 'ray_dim'"):

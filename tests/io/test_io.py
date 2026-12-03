@@ -1439,12 +1439,12 @@ def test_deprecation_first_dim(engine, file_fixture_name, request):
     if engine != "imd":
         kwargs["group"] = "sweep_0"
     file_path = request.getfixturevalue(file_fixture_name)
-    with pytest.warns(DeprecationWarning, match="use of 'first_dim' is deprecated"):
+    with pytest.warns(FutureWarning, match="use of 'first_dim' is deprecated"):
         xr.open_dataset(file_path, engine=engine, **kwargs)
 
     kwargs["ray_dim"] = "auto"
     with pytest.warns(
-        DeprecationWarning,
+        FutureWarning,
         match="use of 'first_dim' is deprecated",
     ):
         with pytest.raises(TypeError, match="Pass only 'ray_dim'"):

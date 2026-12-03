@@ -1173,7 +1173,7 @@ def _deprecate_first_dim(first_dim, ray_dim):
     if first_dim is not None:
         warnings.warn(
             "xradar: use of 'first_dim' is deprecated, please use 'ray_dim' instead.",
-            DeprecationWarning,
+            FutureWarning,
         )
         if ray_dim in ["time", "auto"]:
             raise TypeError("Pass only 'ray_dim', do not also pass 'first_dim'.")
