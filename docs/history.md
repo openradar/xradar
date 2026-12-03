@@ -2,7 +2,7 @@
 
 ## Development (unreleased)
 
-* TST: NEXRAD Level 2 native range groups: an open that creates no sweep group closes its file, ``nexrad_elevation_number`` stays off the root, and the given nominal angle resolution pads the extra range grid of a split cut ({issue}`617`) by [@aladinor](https://github.com/aladinor)
+* TST: NEXRAD Level 2 native range groups: tests for closing the file when an open creates no sweep group, for ``nexrad_elevation_number`` staying off the root, and for the nominal angle resolution of a split cut in pad mode ({issue}`617`, {pull}`621`) by [@aladinor](https://github.com/aladinor)
 
 ## 0.14.0 (2026-12-02)
 

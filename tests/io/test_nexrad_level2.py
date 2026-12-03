@@ -68,14 +68,21 @@ def _msg1_volume(ref_grid, doppler_grid, elevation_number=1):
 
 @contextlib.contextmanager
 def _assert_file_closed(path):
-    """Fail if the block leaves ``path`` open; yields the recorded warnings."""
+    """Fail if the block leaves the file at ``path`` (a ``Path``) open."""
     with xarray.set_options(warn_for_unclosed_files=True):
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
-            yield w
+            yield
             gc.collect()
-    unclosed = [x for x in w if "not already closed" in str(x.message)]
-    assert not [x for x in unclosed if str(path) in str(x.message)]
+    # On Windows the path repr in the message uses forward slashes.
+    names = (str(path), path.as_posix())
+    unclosed = [str(x.message) for x in w if "not already closed" in str(x.message)]
+    assert not [t for t in unclosed if any(n in t for n in names)], unclosed
+    # The other warnings were only recorded here. Re-emit them, so that the
+    # suite's filters and an outer pytest.warns still see them.
+    for x in w:
+        if "not already closed" not in str(x.message):
+            warnings.warn_explicit(x.message, x.category, x.filename, x.lineno)
 
 
 @pytest.mark.parametrize(
@@ -3342,11 +3349,11 @@ class TestRealChunkFiles:
         assert dtree.attrs["actual_elevation_cuts"] == 0
 
         path = nexrad_chunks_klot[0]
-        with _assert_file_closed(path) as w:
-            dtree = xd.open_datatree(
-                path, engine="nexradlevel2", incomplete_sweep="pad"
-            )
-        assert [x for x in w if "The volume contains no sweeps" in str(x.message)]
+        with _assert_file_closed(path):
+            with pytest.warns(UserWarning, match="The volume contains no sweeps"):
+                dtree = xd.open_datatree(
+                    path, engine="nexradlevel2", incomplete_sweep="pad"
+                )
         assert not dtree.children
 
     def test_early_stream_few_chunks(self, nexrad_chunks_klot):
