@@ -678,12 +678,27 @@ class TestDeprecation:
         if engine not in xr.backends.list_engines():
             pytest.skip(f"xarray engine {engine!r} is not registered")
 
+        # via kwargs
         kwargs = {"first_dim": "auto"}
         file_path = request.getfixturevalue(file_fixture_name)
         with pytest.warns(FutureWarning, match="use of 'first_dim' is deprecated"):
             xr.open_datatree(file_path, engine=engine, **kwargs)
 
         kwargs = {"first_dim": "auto", "ray_dim": "auto"}
+        with pytest.warns(
+            FutureWarning,
+            match="use of 'first_dim' is deprecated",
+        ):
+            with pytest.raises(TypeError, match="Pass only 'ray_dim'"):
+                xr.open_datatree(file_path, engine=engine, **kwargs)
+
+        # via backend-kwargs
+        kwargs = {"backend_kwargs": {"first_dim": "auto"}}
+        file_path = request.getfixturevalue(file_fixture_name)
+        with pytest.warns(FutureWarning, match="use of 'first_dim' is deprecated"):
+            xr.open_datatree(file_path, engine=engine, **kwargs)
+
+        kwargs["backend_kwargs"].update({"ray_dim": "auto"})
         with pytest.warns(
             FutureWarning,
             match="use of 'first_dim' is deprecated",

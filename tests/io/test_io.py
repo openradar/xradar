@@ -1435,6 +1435,7 @@ def test_deprecation_first_dim(engine, file_fixture_name, request):
     if engine not in xr.backends.list_engines():
         pytest.skip(f"xarray engine {engine!r} is not registered")
 
+    # normal kwargs
     kwargs = {"first_dim": "auto"}
     if engine != "imd":
         kwargs["group"] = "sweep_0"
@@ -1443,6 +1444,22 @@ def test_deprecation_first_dim(engine, file_fixture_name, request):
         xr.open_dataset(file_path, engine=engine, **kwargs)
 
     kwargs["ray_dim"] = "auto"
+    with pytest.warns(
+        FutureWarning,
+        match="use of 'first_dim' is deprecated",
+    ):
+        with pytest.raises(TypeError, match="Pass only 'ray_dim'"):
+            xr.open_dataset(file_path, engine=engine, **kwargs)
+
+    # via backend-kwargs
+    kwargs = {"backend_kwargs": {"first_dim": "auto"}}
+    if engine != "imd":
+        kwargs["group"] = "sweep_0"
+    file_path = request.getfixturevalue(file_fixture_name)
+    with pytest.warns(FutureWarning, match="use of 'first_dim' is deprecated"):
+        xr.open_dataset(file_path, engine=engine, **kwargs)
+
+    kwargs["backend_kwargs"].update({"ray_dim": "auto"})
     with pytest.warns(
         FutureWarning,
         match="use of 'first_dim' is deprecated",
