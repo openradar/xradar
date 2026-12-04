@@ -1169,19 +1169,39 @@ UINT2 = {"fmt": "H", "dtype": "uint16"}
 UINT4 = {"fmt": "I", "dtype": "unint32"}
 
 
-def _deprecate_first_dim(first_dim, ray_dim):
-    if first_dim is not None:
+def _deprecate_first_dim(first_dim, ray_dim, kwargs=None):
+    """checks in normal kwargs as well as inside backend_kwargs"""
+    kwargs = kwargs if kwargs is not None else {}
+    backend_kwargs = dict(kwargs.get("backend_kwargs") or {})
+
+    backend_first_dim = backend_kwargs.pop("first_dim", None)
+    backend_ray_dim = backend_kwargs.pop("ray_dim", None)
+
+    if first_dim is not None or backend_first_dim is not None:
         warnings.warn(
             "xradar: use of 'first_dim' is deprecated, "
             "please use 'ray_dim' instead.",
             FutureWarning,
             stacklevel=_external_stacklevel(),
         )
-        if ray_dim is not None:
-            raise TypeError(
-                "Pass only 'ray_dim', do not also pass deprecated 'first_dim'."
-            )
-        return first_dim
+
+    if (
+        (first_dim is not None and ray_dim is not None)
+        or (backend_first_dim is not None and backend_ray_dim is not None)
+        or (ray_dim is not None and backend_first_dim is not None)
+        or (first_dim is not None and backend_ray_dim is not None)
+    ):
+        raise TypeError("Pass only 'ray_dim', do not also pass deprecated 'first_dim'.")
+
+    if "backend_kwargs" in kwargs:
+        kwargs["backend_kwargs"] = backend_kwargs
+
+    if ray_dim is None:
+        ray_dim = first_dim
+    if ray_dim is None:
+        ray_dim = backend_ray_dim
+    if ray_dim is None:
+        ray_dim = backend_first_dim
 
     return ray_dim
 

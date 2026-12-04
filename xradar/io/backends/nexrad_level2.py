@@ -2621,7 +2621,7 @@ def open_nexradlevel2_datatree(
     """
     _deprecation_warning("open_nexradlevel2_datatree", "nexradlevel2")
 
-    ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+    ray_dim = _deprecate_first_dim(first_dim, ray_dim, kwargs)
     ray_dim = _validate_ray_dim(ray_dim)
 
     kwargs.update(

@@ -1079,7 +1079,7 @@ def open_uf_datatree(
     """
     _deprecation_warning("open_uf_datatree", "uf")
 
-    ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+    ray_dim = _deprecate_first_dim(first_dim, ray_dim, kwargs)
     ray_dim = _validate_ray_dim(ray_dim)
 
     kwargs.update(

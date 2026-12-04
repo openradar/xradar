@@ -668,6 +668,7 @@ class TestDeprecation:
             ("furuno", "furuno_scn_file"),
             ("rainbow", "rainbow_file"),
             ("datamet", "datamet_file"),
+            ("metek", "metek_pro_gz_file"),
             ("imd", "imd_file"),
             ("hpl", "hpl_file1"),
             ("uf", "uf_file_1"),
