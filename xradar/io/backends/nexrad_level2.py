@@ -32,6 +32,7 @@ Code adapted from Py-ART.
 
 __all__ = [
     "NexradLevel2BackendEntrypoint",
+    "NexradSplitCutWarning",
     "open_nexradlevel2_datatree",
 ]
 __doc__ = __doc__.format("\n   ".join(__all__))
@@ -107,6 +108,17 @@ from .iris import (
 )
 
 NEXRADL2_LOCK = SerializableLock()
+
+
+class NexradSplitCutWarning(UserWarning):
+    """Warning for opening one range grid of a split NEXRAD cut.
+
+    Issued when ``xr.open_dataset(..., group="sweep_N")`` opens the first
+    group of a recorded cut whose moments are on different range grids.
+    Silence it with
+    ``warnings.filterwarnings("ignore", category=NexradSplitCutWarning)``.
+    """
+
 
 #: NEXRAD volume header magic prefix
 _VOLUME_HEADER_PREFIX = b"AR2V"
@@ -1926,7 +1938,7 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
                             "on different range grids. "
                             f"Open {names} for the other moments, or use "
                             f"open_datatree(..., sweep={cut}) for the whole cut.",
-                            UserWarning,
+                            NexradSplitCutWarning,
                             stacklevel=_external_stacklevel(),
                         )
                     selected = [number]
