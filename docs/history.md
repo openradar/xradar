@@ -2,7 +2,9 @@
 
 ## Development (unreleased)
 
-API: Deprecate first_dim in favour of ray_dim, add deprecation helper and tests, add ray_dim validator and tests ({issue}`456`, {pull}`622`) by [@kmuehlbauer](https://github.com/kmuehlbauer)
+* ENH: the NEXRAD Level II split-cut warning is a ``NexradSplitCutWarning`` (a ``UserWarning`` subclass) that can be filtered by category ({issue}`615`, {pull}`619`) by [@aladinor](https://github.com/aladinor)
+* FIX: NEXRAD Level II ``open_datatree`` gives the same root for a volume without sweeps to return in ``incomplete_sweep="drop"`` and ``"pad"`` mode: ``actual_elevation_cuts`` is set, also in ``drop`` mode when all recorded cuts are incomplete; a volume without sweeps warns "The volume contains no sweeps" in both modes, and the warnings end with "No sweeps are returned." instead of "Returning empty dict." ({issue}`614`, {pull}`618`) by [@aladinor](https://github.com/aladinor)
+* API: Deprecate first_dim in favour of ray_dim, add deprecation helper and tests, add ray_dim validator and tests ({issue}`456`, {pull}`622`) by [@kmuehlbauer](https://github.com/kmuehlbauer)
 
 ## 0.14.0 (2026-12-02)
 

@@ -32,6 +32,7 @@ Code adapted from Py-ART.
 
 __all__ = [
     "NexradLevel2BackendEntrypoint",
+    "NexradSplitCutWarning",
     "open_nexradlevel2_datatree",
 ]
 __doc__ = __doc__.format("\n   ".join(__all__))
@@ -109,6 +110,17 @@ from .iris import (
 )
 
 NEXRADL2_LOCK = SerializableLock()
+
+
+class NexradSplitCutWarning(UserWarning):
+    """Warning for opening one range grid of a split NEXRAD cut.
+
+    Issued when ``xr.open_dataset(..., group="sweep_N")`` opens the first
+    group of a recorded cut whose moments are on different range grids.
+    Silence it with
+    ``warnings.filterwarnings("ignore", category=NexradSplitCutWarning)``.
+    """
+
 
 #: NEXRAD volume header magic prefix
 _VOLUME_HEADER_PREFIX = b"AR2V"
@@ -1928,7 +1940,7 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
                             "on different range grids. "
                             f"Open {names} for the other moments, or use "
                             f"open_datatree(..., sweep={cut}) for the whole cut.",
-                            UserWarning,
+                            NexradSplitCutWarning,
                             stacklevel=_external_stacklevel(),
                         )
                     selected = [number]
@@ -2364,25 +2376,23 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
                         UserWarning,
                         stacklevel=_external_stacklevel(),
                     )
-                if not sweeps:
-                    warnings.warn(
-                        "All sweeps are incomplete. Returning empty dict.",
-                        UserWarning,
-                        stacklevel=_external_stacklevel(),
-                    )
-                    return {"/": xr.Dataset()}
             elif incomplete_sweep == "pad":
                 sweeps = [f"sweep_{i}" for i in present_keys]
-                if not sweeps:
-                    warnings.warn(
-                        "The volume contains no sweeps. Returning empty dict.",
-                        UserWarning,
-                        stacklevel=_external_stacklevel(),
-                    )
             else:
                 raise ValueError(
                     f"Invalid incomplete_sweep={incomplete_sweep!r}. "
                     "Expected 'drop' or 'pad'."
+                )
+            if not sweeps:
+                reason = (
+                    "All sweeps are incomplete"
+                    if present_keys
+                    else "The volume contains no sweeps"
+                )
+                warnings.warn(
+                    f"{reason}. No sweeps are returned.",
+                    UserWarning,
+                    stacklevel=_external_stacklevel(),
                 )
 
         sweep_dict = open_sweeps_as_dict(
