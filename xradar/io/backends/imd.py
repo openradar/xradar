@@ -796,10 +796,12 @@ def open_imd_datatree(filename_or_obj, **kwargs):
     dtree : xarray.DataTree
         CfRadial2-style DataTree with ``/`` root and ``sweep_N`` children.
     """
+
     ray_dim = _deprecate_first_dim(
         kwargs.pop("first_dim", None), kwargs.pop("ray_dim", None), kwargs
     )
-    kwargs["ray_dim"] = _validate_ray_dim(ray_dim)
+    if ray_dim is not None:
+        kwargs["ray_dim"] = _validate_ray_dim(ray_dim)
 
     # Accept the `site_coords` spelling used by `xd.open_datatree`.
     if "site_coords" in kwargs:
