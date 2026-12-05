@@ -841,6 +841,36 @@ def test_iris_8bit_without_decoding(iris0_file):
 
 
 @pytest.mark.parametrize(
+    "file_fixture, sweep, ray, count",
+    [("iris0_file", 5, 0, 911), ("iris_arouca_file", 1, 178, -19)],
+)
+def test_rawdata_elevation_is_the_bin2_count(file_fixture, sweep, ray, count, request):
+    """With ``rawdata=True`` the elevations are the BIN2 counts as stored
+    (int16 words), degrees = 360 * count / 2**16 (Programming Guide 4.2), not
+    shifted by 360 like decoded degrees above 180 (#635). The decoded
+    elevations, negative ones included, are unchanged."""
+    path = request.getfixturevalue(file_fixture)
+    raw = iris.IrisRawFile(path, loaddata=False, rawdata=True)
+    decoded = iris.IrisRawFile(path, loaddata=False)
+    for num, sweep_info in raw.data.items():
+        # any type reads the ray headers (DB_XHDR does not load with rawdata)
+        name = next(n for n in sweep_info["ingest_data_hdrs"] if n != "DB_XHDR")
+        raw.get_moment(num, name)
+        decoded.get_moment(num, name)
+        r = raw.data[num]["sweep_data"]
+        d = decoded.data[num]["sweep_data"]
+        for key in ["ele_start", "ele_stop"]:
+            expected = np.round(d[key] * 2**16 / 360)
+            np.testing.assert_array_equal(r[key], expected, err_msg=f"{num} {key}")
+        np.testing.assert_allclose(
+            r["elevation"] * 360 / 2**16, d["elevation"], rtol=1e-12, atol=1e-12
+        )
+    # sweep 5 of iris0_file is at 5.0 degrees; the arouca sweep dips below 0
+    assert raw.data[sweep]["sweep_data"]["ele_start"][ray] == count
+    assert decoded.data[sweep]["sweep_data"]["ele_start"][ray] == count * 360 / 2**16
+
+
+@pytest.mark.parametrize(
     "identifiers, nbytes, n_flags, last",
     [
         ([1, 2, 3, 0, 0, 0], 1, 17, ("cell_convection", 192, 64)),
