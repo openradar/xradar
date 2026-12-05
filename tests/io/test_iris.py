@@ -1325,3 +1325,15 @@ def test_open_datatree_does_not_leave_the_file_open(iris0_file, engine):
         xd.open_datatree(iris0_file, engine=engine).close()
         gc.collect()
     assert not [w for w in record if w.category is ResourceWarning]
+
+
+@pytest.mark.parametrize("name", ["DB_HCLASS2", "DB_TEMPERATURE16", "DB_USER2"])
+def test_undecoded_16bit_types_are_unsigned(name):
+    # these words came back as int16, negative from 0x8000 on (#599)
+    prod = next(v for v in iris.SIGMET_DATA_TYPES.values() if v["name"] == name)
+    words = np.array([[0, 1, 0x7FFF, 0x8000, 0xFFFF]], dtype="uint16")
+    # only the raw data switch of the file is used for these types
+    raw_file = SimpleNamespace(_rawdata=False)
+    data = iris.IrisRawFile.decode_data(raw_file, words.view("int16"), prod)
+    assert data.dtype == np.uint16
+    np.testing.assert_array_equal(data, words)

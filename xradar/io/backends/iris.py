@@ -3970,6 +3970,9 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
             # (DB_XHDR is already decoded into its structure)
             rays, bins = data.shape
             return data.view(f"(2,) {prod['dtype']}").reshape(rays, -1)[:, :bins]
+        elif data.dtype == np.int16 and "dtype" in prod:
+            # 16-bit types without decoding function (e.g. DB_HCLASS2)
+            return data.view(prod["dtype"])
         else:
             return data
 
@@ -4076,13 +4079,10 @@ class IrisArrayWrapper(BackendArray):
         # hint: source data for RAW files is int16
         # for now: assume floating point for all moments
         self.dtype = np.dtype("float32")
-        # and for undecoded moments use int16
+        # and for undecoded moments the declared dtype, int16 if none is declared
         prod = [v for v in datastore.root.data_types_dict if v["name"] == name]
         if prod and prod[0]["func"] is None:
-            self.dtype = np.dtype("int16")
-            # 8-bit types are unpacked to one value per range bin
-            if get_dtype_size(prod[0].get("dtype", "int16")) == 1:
-                self.dtype = np.dtype(prod[0]["dtype"])
+            self.dtype = np.dtype(prod[0].get("dtype", "int16"))
         if name == "DB_XHDR":
             self.dtype = np.dtype("O")
         if name in ["azimuth", "elevation"]:
