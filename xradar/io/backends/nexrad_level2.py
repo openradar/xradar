@@ -2498,8 +2498,9 @@ sweep : int, str, or list of int/str, optional
     so ``sweep="sweep_N"`` and ``xr.open_dataset(..., group="sweep_N")``
     open different sweeps. The ``nexrad_elevation_number`` attribute is
     the one-based elevation number of the cut in the radial headers. It
-    is set on the groups of cuts with several range grids and on the
-    groups that follow them.
+    is set on the groups of cuts with several range grids and on any
+    group ``sweep_N`` that is not recorded cut ``N`` or whose elevation
+    number is not ``N + 1``, for example after such cuts or skipped cuts.
 """
 
 NexradLevel2BackendEntrypoint.open_groups_as_dict.__doc__ = _compose_docstring(

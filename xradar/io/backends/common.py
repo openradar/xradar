@@ -1091,6 +1091,8 @@ def _compose_docstring(summary, *extra_blocks, optional=True, sweep_doc=None):
         else _COMMON_PARAMS_HEAD + _COMMON_PARAMS_TAIL
     )
     if sweep_doc is not None:
+        if _SWEEP_PARAM_DOC not in common:
+            raise ValueError("shared sweep entry not found, cannot replace it.")
         common = common.replace(
             _SWEEP_PARAM_DOC, textwrap.dedent(sweep_doc).strip("\n") + "\n"
         )
