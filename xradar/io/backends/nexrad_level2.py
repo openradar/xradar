@@ -70,6 +70,7 @@ from xradar.io.backends.common import (
     _apply_site_as_coords,
     _assign_root,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _external_stacklevel,
     _get_radar_calibration,
@@ -81,6 +82,7 @@ from xradar.io.backends.common import (
     _open_legacy_datatree,
     _read_head,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 from xradar.model import (
     georeferencing_correction_subgroup,
@@ -2235,13 +2237,17 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         decode_timedelta=None,
         group=None,
         lock=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store = NexradLevel2Store.open(
             filename_or_obj,
             group=group,
@@ -2279,7 +2285,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
 
         # todo: could be optimized
-        if first_dim == "time":
+        if ray_dim == "time":
             ds = ds.swap_dims({dim0: "time"})
             ds = ds.sortby("time")
         else:
@@ -2306,7 +2312,8 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         sweep=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -2317,6 +2324,9 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         lock=None,
         **kwargs,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         # Handle list/tuple of chunk files or bytes
         if isinstance(filename_or_obj, (list, tuple)):
             filename_or_obj = _concatenate_chunks(filename_or_obj)
@@ -2395,7 +2405,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
             sweeps=sweeps,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             fix_second_angle=fix_second_angle,
             site_as_coords=site_coords,
@@ -2501,7 +2511,8 @@ def open_nexradlevel2_datatree(
     use_cftime=None,
     decode_timedelta=None,
     sweep=None,
-    first_dim="auto",
+    ray_dim=None,
+    first_dim=None,
     reindex_coord=None,
     reindex_angle=False,
     fix_second_angle=False,
@@ -2565,9 +2576,9 @@ def open_nexradlevel2_datatree(
         of each cut. Strings such as ``"sweep_4"`` also select recorded cuts.
         Output group numbers shift after split cuts. Default is None (all cuts).
 
-    first_dim : {"time", "auto"}, optional
-        Defines the first dimension for each sweep. If "time," uses time as the
-        first dimension. If "auto," determines the first dimension based on the sweep
+    ray_dim : {"time", "auto"}, optional
+        Defines the ray dimension for each sweep. If "time," uses time as the
+        ray dimension. If "auto," determines the ray dimension based on the sweep
         type (azimuth or elevation). Default is "auto."
 
     reindex_coord : dict, optional
@@ -2610,6 +2621,9 @@ def open_nexradlevel2_datatree(
     """
     _deprecation_warning("open_nexradlevel2_datatree", "nexradlevel2")
 
+    ray_dim = _deprecate_first_dim(first_dim, ray_dim, kwargs)
+    ray_dim = _validate_ray_dim(ray_dim)
+
     kwargs.update(
         mask_and_scale=mask_and_scale,
         decode_times=decode_times,
@@ -2619,7 +2633,7 @@ def open_nexradlevel2_datatree(
         use_cftime=use_cftime,
         decode_timedelta=decode_timedelta,
         sweep=sweep,
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
         fix_second_angle=fix_second_angle,
         # legacy callers may pass the new `site_coords` spelling via kwargs
@@ -2642,7 +2656,7 @@ def open_sweeps_as_dict(
     use_cftime=None,
     decode_timedelta=None,
     sweeps=None,
-    first_dim="auto",
+    ray_dim="auto",
     reindex_coord=None,
     reindex_angle=False,
     fix_second_angle=False,
@@ -2733,7 +2747,7 @@ def open_sweeps_as_dict(
             dim0 = "elevation" if group_ds.sweep_mode.load() == "rhi" else "azimuth"
 
             # todo: could be optimized
-            if first_dim == "time":
+            if ray_dim == "time":
                 group_ds = group_ds.swap_dims({dim0: "time"})
                 group_ds = group_ds.sortby("time")
             else:

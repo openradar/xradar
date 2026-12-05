@@ -245,8 +245,7 @@ def test_maybe_recover_surrogate(value, expected):
 
 def test_OdimH5NetCDFMetadata(odim_file):
     store = odim.OdimStore.open(odim_file, group="sweep_0")
-    with pytest.warns(DeprecationWarning):
-        assert store.substore[0].root.first_dim == "azimuth"
+    assert store.substore[0].root.dim0 == "azimuth"
 
 
 def test_odim_open_mfdataset_context_manager(odim_file):
@@ -299,7 +298,7 @@ def test_open_odim_datatree(odim_file, closing):
     # Define kwargs to pass into the function
     kwargs = {
         "sweep": [0, 1, 2],  # Specify sweeps to extract
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_angle": False,
         "fix_second_angle": False,
         "site_as_coords": True,
