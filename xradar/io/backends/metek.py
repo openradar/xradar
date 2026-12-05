@@ -635,10 +635,14 @@ class MRRBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        ray_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store_entrypoint = StoreBackendEntrypoint()
 
         store = MRR2DataStore.open(
