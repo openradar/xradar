@@ -213,18 +213,17 @@ the returned output group numbers can differ after earlier cuts split. To read
 one output grid, pass its group name to ``xr.open_dataset`` using ``group``.
 A single-dataset read of a split cut's primary group warns with the names of
 its other groups and the recorded cut to select for a complete read.
-If you intentionally want just that grid, suppress this warning for the read
-with a scoped Python warning filter:
+This warning is a {class}`~xradar.io.backends.nexrad_level2.NexradSplitCutWarning`,
+a subclass of ``UserWarning``. If you intentionally want just that grid,
+suppress it for the read with a scoped Python warning filter:
 
 ```python
 import warnings
 
+from xradar.io.backends.nexrad_level2 import NexradSplitCutWarning
+
 with warnings.catch_warnings():
-    warnings.filterwarnings(
-        "ignore",
-        message=r"The recorded cut for .* contains moments on different range grids\.",
-        category=UserWarning,
-    )
+    warnings.filterwarnings("ignore", category=NexradSplitCutWarning)
     with xr.open_dataset(filename, engine="nexradlevel2", group="sweep_4") as ds:
         data = ds.load()
 ```
