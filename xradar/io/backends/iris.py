@@ -2253,9 +2253,9 @@ SIGMET_DATA_TYPES = OrderedDict(
             },
         ),
         # User type, unspecified data (1 byte)
-        (38, {"name": "DB_USER", "func": None}),
-        # Unspecified data, no color legend
-        (39, {"name": "DB_OTHER", "func": None}),
+        (38, {"name": "DB_USER", "dtype": "uint8", "func": None}),
+        # Unspecified data, no color legend (1 byte)
+        (39, {"name": "DB_OTHER", "dtype": "uint8", "func": None}),
         # Deformation (.001 10**-4) (2-byte)
         (
             40,
