@@ -2239,7 +2239,7 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "name": "DB_DIVERGE2",
                 "dtype": "int16",
                 "func": decode_array,
-                "fkw": {"scale": 10e-7},
+                "fkw": {"scale": 1e7},
             },
         ),
         # Floated liquid (2 byte)
@@ -2263,7 +2263,7 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "name": "DB_DEFORM2",
                 "dtype": "int16",
                 "func": decode_array,
-                "fkw": {"scale": 10e-7},
+                "fkw": {"scale": 1e7},
             },
         ),
         # Vertical velocity (.01 m/s) (2-byte)
