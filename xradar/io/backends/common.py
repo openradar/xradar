@@ -207,6 +207,15 @@ def _is_hdf5(head):
     return head is not None and head[:8] == b"\x89HDF\r\n\x1a\n"
 
 
+class _HDF5File(h5netcdf.File):
+    """Fix for running into h5netcdf cleanup issue"""
+
+    def flush(self):
+        if not getattr(self, "_writable", False):
+            return
+        super().flush()
+
+
 def _read_nc_header(filename_or_obj):
     """Get root attributes, variable and group names of a netCDF/HDF5 file.
 
@@ -222,7 +231,7 @@ def _read_nc_header(filename_or_obj):
     pos = source.tell() if _input_kind(source) == "file" else None
     try:
         if _is_hdf5(head):
-            with h5netcdf.File(source, "r", phony_dims="access") as fh:
+            with _HDF5File(source, "r", phony_dims="access") as fh:
                 attrs = {k: _maybe_decode(v) for k, v in fh.attrs.items()}
                 return attrs, set(fh.variables), set(fh.groups)
         # netCDF3 classic

@@ -239,6 +239,30 @@ def test_to_cfradial2_global_attrs(temp_file, minimal_dtree):
 
 
 @pytest.mark.parametrize("deepcopy", [False, True])
+def test_to_cfradial2_global_attrs_override(temp_file, minimal_dtree, deepcopy):
+    # global_attrs should overwrite attrs set by to_cfradial2 itself (Conventions)
+    # as well as add attrs not present at all beforehand (title)
+    global_attrs = {
+        "Conventions": "CF-1.8, WMO CF-1.0, ACDD-1.3",
+        "title": "Python xradar test cfradial2 file.",
+    }
+
+    outfile = temp_file.with_suffix(".nc")
+    export_cf2.to_cfradial2(
+        minimal_dtree.copy(), outfile, engine="netcdf4", global_attrs=global_attrs
+    )
+
+    with xr.open_dataset(outfile, group="/", engine="netcdf4") as exported_root:
+        exported_global_attrs = exported_root.attrs
+
+    assert exported_global_attrs["Conventions"] == global_attrs["Conventions"]
+    assert exported_global_attrs["title"] == global_attrs["title"]
+    # version and history should still be set as usual, unaffected by global_attrs
+    assert exported_global_attrs["version"] == "2.0"
+    assert "CfRadial2 export" in exported_global_attrs["history"]
+
+
+@pytest.mark.parametrize("deepcopy", [False, True])
 def test_to_cfradial2_preserves_input_dtree(odim_file, temp_file, deepcopy):
     with xd.io.open_odim_datatree(odim_file) as dtree:
         dtree_original = dtree.copy(deep=True)
@@ -660,7 +684,14 @@ def test_open_cfradial2_sweep_group_name_with_numbers(tmp_path):
     # files written from their data hold no group names; the sweep_* groups
     # are used then
     nsweeps = 3
-    root = xr.Dataset({"sweep_group_name": ("sweep", np.arange(nsweeps))})
+    root = xr.Dataset(
+        {"sweep_group_name": ("sweep", np.arange(nsweeps))},
+        coords={
+            "latitude": 10.0,
+            "longitude": 10.0,
+            "altitude": 10.0,
+        },
+    )
     sweeps = {
         f"sweep_{i}": xr.Dataset(
             {"DBZH": (("time", "range"), np.zeros((4, 5)))},

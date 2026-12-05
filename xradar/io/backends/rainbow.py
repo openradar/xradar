@@ -376,7 +376,7 @@ def get_rb_blob_from_string(datastring, blobdict):
     data = map_rb_data(data, datadepth, datashape)
 
     # reshape data
-    data.shape = datashape
+    data = np.reshape(data, datashape)
 
     return data
 

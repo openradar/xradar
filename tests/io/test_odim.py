@@ -281,13 +281,13 @@ def test_odim_source_global_attributes(request, file_fixture):
     with h5netcdf.File(filename, mode="r") as root:
         if "what" in root:
             source = root["what"].attrs.get("source", None)
-            print(f"Raw ODIM source attribute: {source}")
+            print(f"Raw ODIM source attribute: {source!r}")
             parsed = odim._parse_odim_source(source)
             for odim_key, global_attr in odim._ODIM_SOURCE_TO_GLOBAL_ATTRS.items():
                 value = parsed.get(odim_key)
                 if value is not None:
                     expected[global_attr] = value
-            print(f"Parsed ODIM source attributes: {expected}")
+            print(f"Parsed ODIM source attributes: {expected!r}")
 
     with open_dataset(filename, engine="odim", group="sweep_0") as ds:
         print(f"Dataset global attributes: {ds.attrs}")

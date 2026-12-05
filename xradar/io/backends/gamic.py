@@ -252,10 +252,16 @@ class _GamicH5NetCDFMetadata(_H5NetCDFMetadata):
         return _get_range(self.how)
 
     def _get_time(self):
-        start = self.how["timestamp"]
-        start = dateutil.parser.parse(start)
-        start = np.array(start.replace(tzinfo=dt.timezone.utc)).astype("<M8[us]")
-        return start
+        timestamp = dateutil.parser.parse(self.how["timestamp"])
+
+        if timestamp.tzinfo is None:
+            # Input without an offset is interpreted as UTC.
+            timestamp = timestamp.replace(tzinfo=dt.timezone.utc)
+        else:
+            timestamp = timestamp.astimezone(dt.timezone.utc)
+
+        timestamp = timestamp.replace(tzinfo=None)
+        return np.array(np.datetime64(timestamp, "us"))
 
     @property
     def _sweep_number(self):
