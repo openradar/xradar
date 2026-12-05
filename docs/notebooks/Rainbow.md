@@ -60,14 +60,14 @@ ds.DBZH.plot()
 
 ## backend_kwargs
 
-Beside `first_dim` there are several additional backend_kwargs for the rainbow backend, which handle different aspects of angle alignment. This comes into play, when azimuth and/or elevation arrays are not evenly spacend and other issues.
+Beside `ray_dim` there are several additional backend_kwargs for the rainbow backend, which handle different aspects of angle alignment. This comes into play, when azimuth and/or elevation arrays are not evenly spacend and other issues.
 
 ```{code-cell}
 help(xd.io.RainbowBackendEntrypoint)
 ```
 
 ```{code-cell}
-ds = xr.open_dataset(filename, group="sweep_1", engine="rainbow", first_dim="time")
+ds = xr.open_dataset(filename, group="sweep_1", engine="rainbow", ray_dim="time")
 display(ds)
 ```
 

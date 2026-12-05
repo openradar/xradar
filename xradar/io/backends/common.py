@@ -981,8 +981,8 @@ decode_timedelta : bool, optional
     default to ``False``).
 """
     + _SWEEP_PARAM_DOC
-    + """first_dim : {"auto", "time"}, optional
-    Leading dimension of each sweep dataset. ``"auto"`` picks
+    + """ray_dim : {"auto", "time"}, optional
+    Ray dimension of each sweep dataset. ``"auto"`` picks
     ``azimuth`` (PPI) or ``elevation`` (RHI); ``"time"`` keeps the
     raw time axis. Default ``"auto"`` (``"time"`` for cfradial2).
 """
@@ -1016,7 +1016,7 @@ reindex_angle : dict, optional
 #: Reindex plus second-angle fix block, for backends that support both.
 REINDEX_PARAMS_DOC = REINDEX_COORD_DOC + """fix_second_angle : bool, optional
     Correct erroneous secondary-angle values (azimuth on RHI,
-    elevation on PPI). Only effective with ``first_dim="auto"``.
+    elevation on PPI). Only effective with ``ray_dim="auto"``.
     Defaults to ``False``.
 """
 
@@ -1183,3 +1183,48 @@ SINT4 = {"fmt": "i", "dtype": "int32"}
 UINT1 = {"fmt": "B", "dtype": "unit8"}
 UINT2 = {"fmt": "H", "dtype": "uint16"}
 UINT4 = {"fmt": "I", "dtype": "unint32"}
+
+
+def _deprecate_first_dim(first_dim, ray_dim, kwargs=None):
+    """checks in normal kwargs as well as inside backend_kwargs"""
+    kwargs = kwargs if kwargs is not None else {}
+    backend_kwargs = dict(kwargs.get("backend_kwargs") or {})
+
+    backend_first_dim = backend_kwargs.pop("first_dim", None)
+    backend_ray_dim = backend_kwargs.pop("ray_dim", None)
+
+    if first_dim is not None or backend_first_dim is not None:
+        warnings.warn(
+            "xradar: use of 'first_dim' is deprecated, "
+            "please use 'ray_dim' instead.",
+            FutureWarning,
+            stacklevel=_external_stacklevel(),
+        )
+
+    if (
+        (first_dim is not None and ray_dim is not None)
+        or (backend_first_dim is not None and backend_ray_dim is not None)
+        or (ray_dim is not None and backend_first_dim is not None)
+        or (first_dim is not None and backend_ray_dim is not None)
+    ):
+        raise TypeError("Pass only 'ray_dim', do not also pass deprecated 'first_dim'.")
+
+    if "backend_kwargs" in kwargs:
+        kwargs["backend_kwargs"] = backend_kwargs
+
+    if ray_dim is None:
+        ray_dim = first_dim
+    if ray_dim is None:
+        ray_dim = backend_ray_dim
+    if ray_dim is None:
+        ray_dim = backend_first_dim
+
+    return ray_dim
+
+
+def _validate_ray_dim(ray_dim, default="auto"):
+    if ray_dim is None:
+        return default
+    if ray_dim not in ("time", "auto"):
+        raise ValueError(f"Expected None, 'time', or 'auto'; got {ray_dim!r}")
+    return ray_dim

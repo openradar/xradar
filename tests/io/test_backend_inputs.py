@@ -52,7 +52,7 @@ def test_iris_datatree_accepts_pathlike(iris0_file):
 
 
 def test_cfradial1_fix_second_angle(cfradial1_file):
-    kwargs = dict(engine="cfradial1", group="sweep_0", first_dim="auto")
+    kwargs = dict(engine="cfradial1", group="sweep_0", ray_dim="auto")
     with (
         xr.open_dataset(cfradial1_file, **kwargs) as raw,
         xr.open_dataset(cfradial1_file, fix_second_angle=True, **kwargs) as fixed,
@@ -78,7 +78,7 @@ def test_cfradial1_fix_second_angle_root_group(cfradial1_file):
 
 def test_cfradial1_fix_second_angle_datatree(cfradial1_file):
     # open_datatree applies the fix like open_dataset does
-    kwargs = dict(engine="cfradial1", sweep=0, first_dim="auto")
+    kwargs = dict(engine="cfradial1", sweep=0, ray_dim="auto")
     with (
         xd.open_datatree(cfradial1_file, **kwargs) as raw,
         xd.open_datatree(cfradial1_file, fix_second_angle=True, **kwargs) as fixed,

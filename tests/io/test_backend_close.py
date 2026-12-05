@@ -133,7 +133,7 @@ def test_imd_volumes_close_releases_all_files(
 def test_uf_dataset_close_releases_file_with_time_first(uf_file_1, tmp_path):
     # swap_dims/sortby build new datasets; open_dataset sets the close last
     filename = _private_copy(uf_file_1, tmp_path)
-    ds = xr.open_dataset(str(filename), engine="uf", group="sweep_0", first_dim="time")
+    ds = xr.open_dataset(str(filename), engine="uf", group="sweep_0", ray_dim="time")
     ds.close()
     assert _open_handles(filename) == 0
 

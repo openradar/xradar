@@ -978,7 +978,7 @@ def test_open_nexradlevel2_datatree(nexradlevel2_file):
     # Define kwargs to pass into the function
     kwargs = {
         "sweep": [0, 1, 2, 5, 7],  # Test with specific sweeps
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_coord": {
             "angle": {
                 "start_angle": 0.0,
@@ -1055,7 +1055,7 @@ def test_open_nexradlevel2_msg1_datatree(nexradlevel2_msg1_file):
     # Define kwargs to pass into the function
     kwargs = {
         "sweep": [0, 1, 2, 5, 7],  # Test with specific sweeps
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_coord": {
             "angle": {
                 "start_angle": 0.0,
@@ -1457,7 +1457,7 @@ def test_open_nexradlevel2_datatree_sweeps_initialization(
     """Test that `open_nexradlevel2_datatree` correctly initializes sweeps or raises errors."""
 
     kwargs = {
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_angle": False,
         "fix_second_angle": False,
         "site_as_coords": True,
@@ -2729,7 +2729,7 @@ class TestPadModeReindexing:
             nexradlevel2_file,
             group="sweep_0",
             engine="nexradlevel2",
-            first_dim="auto",
+            ray_dim="auto",
         )
         original_size = ds.sizes["azimuth"]
 
@@ -2759,7 +2759,7 @@ class TestPadModeReindexing:
             nexradlevel2_file,
             group="sweep_0",
             engine="nexradlevel2",
-            first_dim="auto",
+            ray_dim="auto",
         )
         n_keep = ds.sizes["azimuth"] // 2
         ds_partial = ds.isel(azimuth=slice(0, n_keep))
@@ -2787,7 +2787,7 @@ class TestPadModeReindexing:
             nexradlevel2_file,
             group="sweep_0",
             engine="nexradlevel2",
-            first_dim="auto",
+            ray_dim="auto",
         )
 
         ds = util.remove_duplicate_rays(ds)
@@ -2810,7 +2810,7 @@ class TestPadModeReindexing:
             nexradlevel2_file,
             group="sweep_0",
             engine="nexradlevel2",
-            first_dim="auto",
+            ray_dim="auto",
         )
         # Keep only 36 rays (~10% of a 360-ray sweep)
         ds_partial = ds.isel(azimuth=slice(0, 36))

@@ -57,8 +57,8 @@ def test_open_dataset_imd(imd_file, closing):
     ds.close()
 
 
-def test_open_dataset_imd_first_dim_time(imd_file, closing):
-    ds = closing(open_dataset(imd_file, engine="imd", first_dim="time"))
+def test_open_dataset_imd_ray_dim_time(imd_file, closing):
+    ds = closing(open_dataset(imd_file, engine="imd", ray_dim="time"))
     assert "time" in ds.dims
 
 
@@ -457,7 +457,7 @@ def test_conform_imd_sweep_prt_mode_fixed(imd_file, closing):
     raw = closing(xr.open_dataset(imd_file, engine="netcdf4", decode_timedelta=False))
     if "lowPRF" in raw.variables:
         raw["lowPRF"] = raw["highPRF"]
-    ds = _conform_imd_sweep(raw, first_dim="auto", site_as_coords=True)
+    ds = _conform_imd_sweep(raw, ray_dim="auto", site_as_coords=True)
     assert str(ds["prt_mode"].values) == "fixed"
     raw.close()
 
@@ -468,7 +468,7 @@ def test_conform_imd_sweep_prt_mode_not_set(imd_file, closing):
 
     raw = closing(xr.open_dataset(imd_file, engine="netcdf4", decode_timedelta=False))
     raw = raw.drop_vars([v for v in ("highPRF", "lowPRF") if v in raw.variables])
-    ds = _conform_imd_sweep(raw, first_dim="auto", site_as_coords=True)
+    ds = _conform_imd_sweep(raw, ray_dim="auto", site_as_coords=True)
     assert str(ds["prt_mode"].values) == "not_set"
     raw.close()
 
@@ -478,7 +478,7 @@ def test_conform_imd_sweep_directly(imd_file, closing):
     import xarray as xr
 
     raw = closing(xr.open_dataset(imd_file, engine="netcdf4", decode_timedelta=False))
-    ds = _conform_imd_sweep(raw, first_dim="auto", site_as_coords=True)
+    ds = _conform_imd_sweep(raw, ray_dim="auto", site_as_coords=True)
     assert "sweep_mode" in ds.variables
     assert "sweep_number" in ds.variables
     assert "sweep_fixed_angle" in ds.variables
