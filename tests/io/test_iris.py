@@ -843,12 +843,13 @@ def test_iris_8bit_without_decoding(iris0_file):
 @pytest.mark.parametrize(
     "identifiers, nbytes, n_flags, last",
     [
-        ([1, 2, 3, 0, 0, 0], 1, 17, ("cell_convection", 192, 64)),
-        ([2, 0, 0, 0, 0, 0], 1, 8, ("precip_heavy_precipitation", 7, 7)),
-        ([3, 1, 0, 0, 0, 0], 1, 9, ("meteo_hail", 56, 48)),
-        ([0, 0, 0, 1, 0, 0], 2, 7, ("meteo_hail", 7 << 8, 6 << 8)),
+        # n_flags includes area_not_scanned
+        ([1, 2, 3, 0, 0, 0], 1, 18, ("cell_convection", 192, 64)),
+        ([2, 0, 0, 0, 0, 0], 1, 9, ("precip_heavy_precipitation", 7, 7)),
+        ([3, 1, 0, 0, 0, 0], 1, 10, ("meteo_hail", 56, 48)),
+        ([0, 0, 0, 1, 0, 0], 2, 8, ("meteo_hail", 7 << 8, 6 << 8)),
         # classes beyond the 2-bit segment are not representable
-        ([0, 0, 2, 0, 0, 0], 1, 4, ("precip_precipitation", 192, 192)),
+        ([0, 0, 2, 0, 0, 0], 1, 5, ("precip_precipitation", 192, 192)),
         ([0, 0, 0, 0, 0, 0], 1, 0, None),
         ([9, 255, 0, 0, 0, 0], 1, 0, None),
     ],
@@ -866,6 +867,60 @@ def test_hclass_flag_attrs(identifiers, nbytes, n_flags, last):
     assert attrs["flag_masks"].dtype == (np.uint8 if nbytes == 1 else np.uint16)
     # values lie within their masks
     assert np.all(attrs["flag_values"] & ~attrs["flag_masks"] == 0)
+
+
+def _hclass_meanings(attrs, word):
+    # CF flags with masks: each condition is evaluated on its own
+    return [
+        meaning
+        for meaning, mask, flag in zip(
+            attrs["flag_meanings"].split(),
+            attrs["flag_masks"],
+            attrs["flag_values"],
+            strict=True,
+        )
+        if word & mask == flag
+    ]
+
+
+@pytest.mark.parametrize(
+    "nbytes, dtype",
+    [(1, "uint8"), (2, "uint16"), (2, "int16")],
+)
+def test_hclass_flag_attrs_area_not_scanned(nbytes, dtype):
+    # the all-ones word is "area not scanned": 255 in DB_HCLASS and 65535 in
+    # DB_HCLASS2 (IRIS Programming Guide 4.4.14, 4.4.15), it read as heavy
+    # precipitation (#629); int16 is how DB_HCLASS2 loads before #626
+    attrs = iris.hclass_flag_attrs([1, 2, 3, 0, 0, 0], nbytes=nbytes)
+    assert attrs["flag_masks"].dtype == (np.uint8 if nbytes == 1 else np.uint16)
+    ones = np.array(2 ** (8 * nbytes) - 1, dtype=f"uint{8 * nbytes}").view(dtype)
+    # the precip segment of the all-ones word is 7, so both flags match
+    assert _hclass_meanings(attrs, ones) == [
+        "area_not_scanned",
+        "precip_heavy_precipitation",
+    ]
+    # no data and ordinary class words are not affected
+    zero = np.array(0, dtype=dtype)
+    assert _hclass_meanings(attrs, zero) == [
+        "meteo_no_data",
+        "precip_no_data",
+        "cell_stratiform",
+    ]
+    assert _hclass_meanings(attrs, np.array(106, dtype=dtype)) == [
+        "meteo_rain",
+        "precip_light_precipitation",
+        "cell_convection",
+    ]
+    assert _hclass_meanings(attrs, np.array(9, dtype=dtype)) == [
+        "meteo_non_meteorological",
+        "precip_ground_clutter_anomalous_propagation",
+        "cell_stratiform",
+    ]
+    if nbytes == 2:
+        # 255 is not reserved in the 2-byte type
+        assert "area_not_scanned" not in _hclass_meanings(
+            attrs, np.array(255, dtype=dtype)
+        )
 
 
 def test_iris_hclass_flag_attrs(iris0_file, monkeypatch):
