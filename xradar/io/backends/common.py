@@ -945,7 +945,15 @@ _XR_OPEN_DATATREE_KWARGS = frozenset(inspect.signature(xr.open_datatree).paramet
 #: The CF decoder kwargs (`mask_and_scale`, `decode_times`, ...) thread
 #: through to :py:func:`xarray.open_dataset`; see xarray's documentation for
 #: full semantics.
-_COMMON_PARAMS_HEAD = """
+#: The ``sweep`` entry is its own block so that a backend can replace it,
+#: see the ``sweep_doc`` argument of :func:`_compose_docstring`.
+_SWEEP_PARAM_DOC = """sweep : int, str, or list of int/str, optional
+    Sweep selection. ``None`` (default) returns all sweeps. An ``int``
+    or ``"sweep_N"`` string returns one sweep; a list returns the
+    named subset.
+"""
+_COMMON_PARAMS_HEAD = (
+    """
 Parameters
 ----------
 filename_or_obj : str, Path, or file-like
@@ -971,15 +979,14 @@ decode_timedelta : bool, optional
     Decode CF timedelta variables. Default mirrors ``decode_times``
     unless the backend overrides it (cfradial1, cfradial2, and imd
     default to ``False``).
-sweep : int, str, or list of int/str, optional
-    Sweep selection. ``None`` (default) returns all sweeps. An ``int``
-    or ``"sweep_N"`` string returns one sweep; a list returns the
-    named subset.
-ray_dim : {"auto", "time"}, optional
+"""
+    + _SWEEP_PARAM_DOC
+    + """ray_dim : {"auto", "time"}, optional
     Ray dimension of each sweep dataset. ``"auto"`` picks
     ``azimuth`` (PPI) or ``elevation`` (RHI); ``"time"`` keeps the
     raw time axis. Default ``"auto"`` (``"time"`` for cfradial2).
 """
+)
 _OPTIONAL_PARAM_DOC = """optional : bool, optional
     Include optional root variables when available. Defaults to ``True``.
 """
@@ -1041,7 +1048,7 @@ lock : threading.Lock or None, optional
 """
 
 
-def _compose_docstring(summary, *extra_blocks, optional=True):
+def _compose_docstring(summary, *extra_blocks, optional=True, sweep_doc=None):
     """Compose a NumPy-style docstring from a summary plus parameter blocks.
 
     The composed result always opens with the shared
@@ -1065,6 +1072,9 @@ def _compose_docstring(summary, *extra_blocks, optional=True):
     optional : bool
         Document the shared ``optional`` parameter. Defaults to ``True``;
         pass ``False`` for backends without optional root variables.
+    sweep_doc : str, optional
+        ``sweep`` entry that replaces the shared one, for backends whose
+        ``sweep`` selects something else. Defaults to ``None`` (shared entry).
 
     Returns
     -------
@@ -1080,6 +1090,12 @@ def _compose_docstring(summary, *extra_blocks, optional=True):
         if optional
         else _COMMON_PARAMS_HEAD + _COMMON_PARAMS_TAIL
     )
+    if sweep_doc is not None:
+        if _SWEEP_PARAM_DOC not in common:
+            raise ValueError("shared sweep entry not found, cannot replace it.")
+        common = common.replace(
+            _SWEEP_PARAM_DOC, textwrap.dedent(sweep_doc).strip("\n") + "\n"
+        )
     parts = [summary.strip("\n"), "", _block(common)]
     for block in extra_blocks:
         if block:
