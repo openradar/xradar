@@ -35,7 +35,7 @@ __doc__ = __doc__.format("\n   ".join(__all__))
 import reprlib
 
 import numpy as np
-from xarray import Dataset, open_dataset
+from xarray import Dataset, Variable, open_dataset
 from xarray.backends import NetCDF4DataStore
 from xarray.backends.common import BackendEntrypoint, datatree_from_dict_with_io_cleanup
 from xarray.backends.store import StoreBackendEntrypoint
@@ -67,6 +67,22 @@ from .common import (
     _read_nc_header,
     _resolve_sweeps,
 )
+
+
+def _decode_string_variables(ds):
+    """Decode all byte string variables of ``ds`` in place.
+
+    The char arrays of a CfRadial1 file are read as bytes. The dataset is
+    changed in place, so that it keeps its ``close``.
+    """
+    for name, var in list(ds.variables.items()):
+        if var.dtype.kind != "S":
+            continue
+        values = np.char.rstrip(np.char.decode(var.values, "utf-8", "replace"))
+        # the char dimension of the file belongs to the unstripped strings
+        encoding = {k: v for k, v in var.encoding.items() if k != "char_dim_name"}
+        ds[name] = Variable(var.dims, values, var.attrs, encoding)
+    return ds
 
 
 def _get_required_root_dataset(ds, optional=True):
@@ -528,6 +544,7 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
         )
+        ds0 = _decode_string_variables(ds0)
 
         ds = _get_cfradial2_group(
             ds0,
@@ -587,6 +604,7 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
             # would hold the data twice
             cache=False,
         )
+        ds = _decode_string_variables(ds)
 
         available = [f"sweep_{i}" for i in range(ds.sizes["sweep"])]
         try:
