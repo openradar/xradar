@@ -23,6 +23,7 @@ import xradar as xd
 from xradar.io.backends.nexrad_level2 import (
     NexradLevel2BackendEntrypoint,
     NEXRADLevel2File,
+    NexradSplitCutWarning,
     open_nexradlevel2_datatree,
 )
 
@@ -117,7 +118,7 @@ def test_native_range_groups(ref_grid, doppler_grid):
         np.testing.assert_allclose(doppler.VRADH[0], [np.nan, np.nan, -6.0])
         assert "VRADH" not in ref and "DBZH" not in doppler
 
-    with pytest.warns(UserWarning, match="Open sweep_1"):
+    with pytest.warns(NexradSplitCutWarning, match="Open sweep_1"):
         with open_dataset(volume, engine="nexradlevel2", group="sweep_0") as ds:
             assert ds.DBZH.shape == (2, 2)
     with open_dataset(
@@ -125,6 +126,18 @@ def test_native_range_groups(ref_grid, doppler_grid):
     ) as ds:
         np.testing.assert_array_equal(ds.VRADH[0], [0, 1, 117])
         assert ds.VRADH.encoding["group"] == 1
+
+
+def test_native_range_split_cut_warning_category():
+    # The split-cut warning has its own UserWarning subclass (#615).
+    volume = _msg1_volume((125, 1000), (125, 250))
+    assert issubclass(NexradSplitCutWarning, UserWarning)
+    # A category filter silences it; any other warning would still raise.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", category=NexradSplitCutWarning)
+        with open_dataset(volume, engine="nexradlevel2", group="sweep_0") as ds:
+            assert ds.DBZH.shape == (2, 2)
 
 
 @pytest.mark.parametrize(
@@ -277,7 +290,7 @@ def test_native_range_scan_order(cut_count, first_elevation, monkeypatch):
         assert "VRADH" in ds and "DBZH" in ds
         assert ds.attrs["nexrad_elevation_number"] == first_elevation + 1
     if cut_count == 3:
-        with pytest.warns(UserWarning, match=r"Open sweep_4.*sweep=2"):
+        with pytest.warns(NexradSplitCutWarning, match=r"Open sweep_4.*sweep=2"):
             with open_dataset(volume, engine="nexradlevel2", group="sweep_3") as ds:
                 assert ds.attrs["nexrad_elevation_number"] == 3
 
@@ -2426,6 +2439,7 @@ class TestIncompleteSweepParameter:
         mock_nex.msg_5 = {"number_elevation_cuts": 2}
         mock_nex.msg_31_data_header = [MagicMock(), MagicMock()]
         mock_nex.incomplete_sweeps = {0, 1}
+        mock_nex.data = {0: {}, 1: {}}
         mock_nex.__enter__ = MagicMock(return_value=mock_nex)
         mock_nex.__exit__ = MagicMock(return_value=False)
 
@@ -2441,6 +2455,7 @@ class TestIncompleteSweepParameter:
                     incomplete_sweep="drop",
                 )
                 assert len(dtree.children) == 0
+                assert dict(dtree.attrs) == {"actual_elevation_cuts": 2}
                 all_incomplete_warnings = [
                     x for x in w if "All sweeps are incomplete" in str(x.message)
                 ]
@@ -3337,24 +3352,46 @@ class TestRealChunkFiles:
                 chunk_bytes, incomplete_sweep="pad", reindex_coord=reindex_coord
             )
 
-    def test_volume_header_only_pad_mode_warns(self, nexrad_chunks_klot):
-        """The S chunk alone holds no sweeps, also in pad mode, and an open
-        from its path closes the file."""
+    @pytest.mark.parametrize("incomplete_sweep", ["drop", "pad"])
+    def test_volume_header_only_warns(self, nexrad_chunks_klot, incomplete_sweep):
+        """The S chunk alone holds no sweeps and gives the same root in
+        drop and pad mode. An open from its path closes the file."""
         chunk_bytes = [nexrad_chunks_klot[0].read_bytes()]
-        with pytest.warns(UserWarning, match="The volume contains no sweeps"):
+        with pytest.warns(
+            UserWarning,
+            match=r"The volume contains no sweeps\. No sweeps are returned\.",
+        ):
             dtree = xd.open_datatree(
-                chunk_bytes, engine="nexradlevel2", incomplete_sweep="pad"
+                chunk_bytes, engine="nexradlevel2", incomplete_sweep=incomplete_sweep
             )
         assert not dtree.children
-        assert dtree.attrs["actual_elevation_cuts"] == 0
+        assert dict(dtree.attrs) == {"actual_elevation_cuts": 0}
 
         path = nexrad_chunks_klot[0]
         with _assert_file_closed(path):
-            with pytest.warns(UserWarning, match="The volume contains no sweeps"):
+            with pytest.warns(
+                UserWarning,
+                match=r"The volume contains no sweeps\. No sweeps are returned\.",
+            ):
                 dtree = xd.open_datatree(
-                    path, engine="nexradlevel2", incomplete_sweep="pad"
+                    path, engine="nexradlevel2", incomplete_sweep=incomplete_sweep
                 )
         assert not dtree.children
+
+    def test_all_recorded_cuts_incomplete_drop_mode(self, nexrad_chunks_klot):
+        """Drop mode on a volume whose recorded cuts are all incomplete gives
+        an empty root with the number of recorded cuts."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:2]]
+        with pytest.warns(UserWarning, match=r"Dropped 1 incomplete sweep\(s\)"):
+            with pytest.warns(
+                UserWarning,
+                match=r"All sweeps are incomplete\. No sweeps are returned\.",
+            ):
+                dtree = xd.open_datatree(
+                    chunk_bytes, engine="nexradlevel2", incomplete_sweep="drop"
+                )
+        assert not dtree.children
+        assert dict(dtree.attrs) == {"actual_elevation_cuts": 1}
 
     def test_early_stream_few_chunks(self, nexrad_chunks_klot):
         """Only 5 chunks with pad mode still produce data."""
