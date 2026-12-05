@@ -73,6 +73,7 @@ from .common import (
     _apply_site_as_coords,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _external_stacklevel,
     _fix_angle,
@@ -87,6 +88,7 @@ from .common import (
     _prepare_backend_ds,
     _read_nc_header,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 HDF5_LOCK = SerializableLock()
@@ -378,16 +380,6 @@ class _H5NetCDFMetadata:
             coordinates["nyquist_velocity"] = self.nyquist_velocity
 
         return coordinates
-
-    @property
-    def first_dim(self):
-        warnings.warn(
-            "xradar: use of `first_dim` is deprecated, please use `dim0` instead.",
-            DeprecationWarning,
-        )
-        if self._dim0 is None:
-            self._dim0, self._fixed_angle = self._get_fixed_dim_and_angle()
-        return self._dim0
 
     @property
     def dim0(self):
@@ -949,9 +941,9 @@ class OdimBackendEntrypoint(BackendEntrypoint):
 
     Keyword Arguments
     -----------------
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     reindex_coord : dict, optional
         Defaults to None, no reindexing. Nested dict with optional keys
@@ -998,12 +990,16 @@ class OdimBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         if isinstance(filename_or_obj, io.IOBase):
             filename_or_obj.seek(0)
 
@@ -1045,7 +1041,7 @@ class OdimBackendEntrypoint(BackendEntrypoint):
 
         # handling first dimension
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
-        if first_dim == "auto":
+        if ray_dim == "auto":
             if "time" in ds.dims:
                 ds = ds.swap_dims({"time": dim0})
             ds = ds.sortby(dim0)
@@ -1055,7 +1051,7 @@ class OdimBackendEntrypoint(BackendEntrypoint):
             ds = ds.sortby("time")
 
         # fix second angle
-        if fix_second_angle and first_dim == "auto":
+        if fix_second_angle and ray_dim == "auto":
             dim1 = {"azimuth": "elevation", "elevation": "azimuth"}[dim0]
             ds = ds.assign_coords({dim1: ds[dim1].pipe(_fix_angle)})
 
@@ -1083,7 +1079,8 @@ class OdimBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -1092,6 +1089,9 @@ class OdimBackendEntrypoint(BackendEntrypoint):
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         sweeps = _resolve_sweeps(
             sweep, lambda: _get_h5group_names(filename_or_obj, "odim")
         )
@@ -1108,7 +1108,7 @@ class OdimBackendEntrypoint(BackendEntrypoint):
             invalid_netcdf=invalid_netcdf,
             phony_dims=phony_dims,
             decode_vlen_strings=decode_vlen_strings,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             fix_second_angle=fix_second_angle,
             site_as_coords=site_coords,
@@ -1163,9 +1163,9 @@ def open_odim_datatree(filename_or_obj, **kwargs):
     sweep : int, list of int, optional
         Sweep number(s) to extract, default to first sweep. If None, all sweeps are
         extracted into a list.
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     reindex_coord : dict, optional
         Defaults to None, no reindexing. Nested dict with optional keys

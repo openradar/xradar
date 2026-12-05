@@ -63,6 +63,7 @@ from .common import (
     _STATION_VARS,
     _apply_site_as_coords,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _external_stacklevel,
     _input_kind,
@@ -70,6 +71,7 @@ from .common import (
     _open_legacy_datatree,
     _read_nc_header,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 _ROOT_ATTR_RENAMES = {
@@ -427,7 +429,7 @@ def _normalize_dataset_var_attrs(ds):
     return ds
 
 
-def _normalize_sweep_dataset(ds, sweep_name: str, first_dim: str, optional: bool):
+def _normalize_sweep_dataset(ds, sweep_name: str, ray_dim: str, optional: bool):
     ds = ds.copy()
 
     rename_dims = {}
@@ -493,7 +495,7 @@ def _normalize_sweep_dataset(ds, sweep_name: str, first_dim: str, optional: bool
     ds = _normalize_dataset_var_attrs(ds)
     ds = _apply_site_as_coords(ds, True)
 
-    if first_dim == "auto" and dim0 in ds.coords and "time" in ds.dims:
+    if ray_dim == "auto" and dim0 in ds.coords and "time" in ds.dims:
         ds = ds.swap_dims({"time": dim0}).sortby(dim0)
     elif "time" in ds.dims:
         ds = ds.sortby("time")
@@ -532,7 +534,7 @@ def _build_cfradial2_dtree_dict(
     filename_or_obj: str | PathLike[str],
     *,
     sweep: Any = None,
-    first_dim: str = "time",
+    ray_dim: str = "time",
     optional: bool = True,
     optional_groups: bool = False,
     **kwargs: Any,
@@ -552,7 +554,7 @@ def _build_cfradial2_dtree_dict(
             tree,
             filename_or_obj,
             sweep=sweep,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             optional=optional,
             optional_groups=optional_groups,
         )
@@ -568,7 +570,7 @@ def _normalize_cfradial2_tree(
     filename_or_obj: Any,
     *,
     sweep: Any,
-    first_dim: str,
+    ray_dim: str,
     optional: bool,
     optional_groups: bool,
 ) -> dict[str, Any]:
@@ -615,7 +617,7 @@ def _normalize_cfradial2_tree(
         ds = _normalize_sweep_dataset(
             sweep_ds,
             output_name,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             optional=optional,
         )
         normalized_sweeps.append(ds)
@@ -673,7 +675,7 @@ class CfRadial2BackendEntrypoint(BackendEntrypoint):
     -----------------
     sweep : int, str, iterable, optional
         Sweep selection. Defaults to all available sweeps.
-    first_dim : str
+    ray_dim : str
         Can be ``time`` or ``auto``. Defaults to ``time``.
     optional : bool
         Keep optional root variables when available. Defaults to ``True``.
@@ -724,9 +726,13 @@ class CfRadial2BackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=False,
         group="sweep_0",
-        first_dim="time",
+        ray_dim=None,
+        first_dim=None,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim, "time")
+
         with open_datatree(
             filename_or_obj,
             mask_and_scale=mask_and_scale,
@@ -754,7 +760,7 @@ class CfRadial2BackendEntrypoint(BackendEntrypoint):
                 ds = _normalize_sweep_dataset(
                     ds,
                     _normalize_sweep_name(source),
-                    first_dim=first_dim,
+                    ray_dim=ray_dim,
                     optional=optional,
                 )
             ds.load()
@@ -765,20 +771,24 @@ class CfRadial2BackendEntrypoint(BackendEntrypoint):
         filename_or_obj,
         *,
         sweep=None,
-        first_dim="time",
+        ray_dim=None,
+        first_dim=None,
         optional=True,
         optional_groups=False,
         site_coords=True,
         netcdf_engine=None,
         **kwargs,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim, "time")
+
         if netcdf_engine is not None:
             # `engine` is taken by xarray for the backend itself
             kwargs["engine"] = netcdf_engine
         groups_dict = _build_cfradial2_dtree_dict(
             filename_or_obj,
             sweep=sweep,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             optional=optional,
             optional_groups=optional_groups,
             **kwargs,
@@ -840,7 +850,7 @@ def open_cfradial2_datatree(
     -----------------
     sweep : int, str, iterable, optional
         Sweep selection. Defaults to all available sweeps.
-    first_dim : str
+    ray_dim : str
         Can be ``time`` or ``auto``. Defaults to ``time``.
     optional : bool
         Keep optional root variables when available. Defaults to ``True``.

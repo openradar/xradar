@@ -222,7 +222,7 @@ def test_cfradial1_variable_gates_within_sweep(tmp_path, chunks, closing):
     path = tmp_path / "ragged_cfradial1.nc"
     ds.to_netcdf(path)
 
-    trees = [closing(xd.io.open_cfradial1_datatree(path, first_dim="time"))]
+    trees = [closing(xd.io.open_cfradial1_datatree(path, ray_dim="time"))]
     with xr.open_dataset(path, chunks=chunks) as src:
         trees.append(src.xradar.to_cfradial2_datatree())
 
@@ -624,7 +624,7 @@ def test_cfradial1_export_split_cuts(nexradlevel2_file, tmp_path):
     )
     path = tmp_path / "split_cuts.nc"
     xd.io.to_cfradial1(dtree, path)
-    back = xd.io.open_cfradial1_datatree(path, first_dim="time")
+    back = xd.io.open_cfradial1_datatree(path, ray_dim="time")
     for i, sweep in enumerate(["sweep_0", "sweep_1"]):
         src = dtree[sweep].dataset.sortby("time")
         out = back[sweep].dataset

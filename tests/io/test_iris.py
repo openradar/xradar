@@ -429,7 +429,7 @@ def test_open_iris_datatree(iris0_file):
     # Define kwargs to pass into the function
     kwargs = {
         "sweep": [0, 1, 2, 4],  # Test with specific sweeps
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_coord": {
             "angle": {
                 "start_angle": 0.0,
@@ -824,9 +824,7 @@ def test_site_coords_fold(lon, lat, expected):
 def test_iris_8bit_without_decoding(iris0_file):
     # DB_HCLASS (type 55) holds two 8-bit classes per 16-bit word, which were
     # returned as packed int16 words (#390)
-    with open_dataset(
-        iris0_file, engine="iris", group="sweep_0", first_dim="time"
-    ) as ds:
+    with open_dataset(iris0_file, engine="iris", group="sweep_0", ray_dim="time") as ds:
         hclass = ds.DB_HCLASS
         assert hclass.dtype == np.uint8
         assert hclass.shape == ds.DBZH.shape
@@ -911,9 +909,7 @@ def test_iris_hclass_flag_attrs(iris0_file, monkeypatch):
 def test_iris_velocity_no_data_is_nan(iris0_file):
     # DB_VEL raw 0 is "velocity data not available" (IRIS Programming Guide
     # 4.4.44), raw 128 is zero velocity; no-data bins must be NaN, not 0 (#462)
-    with open_dataset(
-        iris0_file, engine="iris", group="sweep_0", first_dim="time"
-    ) as ds:
+    with open_dataset(iris0_file, engine="iris", group="sweep_0", ray_dim="time") as ds:
         vel = ds.VRADH.values
     raw = iris.IrisRawFile(iris0_file, loaddata=False, rawdata=True)
     words = _raw_words(raw, 1, "DB_VEL", vel.shape[1])
