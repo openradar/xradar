@@ -1251,6 +1251,20 @@ def test_shear_is_unsigned():
     )
 
 
+@pytest.mark.parametrize(
+    "name, raw, expected",
+    [
+        # M212927EN-B, 4.4.9: signed 16 bit scaled to 10**-7
+        ("DB_DEFORM2", [0, 1, 32766], [0.0, 0.001e-4, 32.766e-4]),
+        # M212927EN-B, 4.4.10: as 4.4.9, negative is convergence
+        ("DB_DIVERGE2", [-32768, 0, 1, 32766], [-32.768e-4, 0.0, 0.001e-4, 32.766e-4]),
+    ],
+)
+def test_deform2_diverge2_scale(name, raw, expected):
+    """Raw 1 is 1e-7, not 1e6 (#633)."""
+    np.testing.assert_allclose(_decode_raw(_ENTRIES[name], raw), expected, rtol=1e-6)
+
+
 def test_decoders_keep_a_caller_mask_and_take_scalars():
     """A mask the caller passes in is merged with the no-data words, and a
     single raw word decodes too."""
