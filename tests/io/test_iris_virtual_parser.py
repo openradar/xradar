@@ -316,7 +316,7 @@ def test_parity_all_sweeps_corozal(cor_tree, cor_truth):
         n for n in cor_truth.children if n.startswith("sweep_")
     }
     for name in cor_tree.children:
-        _assert_sweep_parity(cor_tree[name].dataset, cor_truth[name].ds)
+        _assert_sweep_parity(cor_tree[name].dataset, cor_truth[name].dataset)
 
 
 def test_parity_surgavere_16bit(s16_store, s16_truth):
@@ -332,7 +332,7 @@ def test_parity_surgavere_16bit(s16_store, s16_truth):
     assert "DBZH" in ds.data_vars  # DB_DBZ2 under iris_mapping
     assert ds["DBZH"].attrs["sigmet_data_type"] == "DB_DBZ2"
     assert ds.sizes["azimuth"] == 360 - 1  # one missing ray, compacted
-    _assert_sweep_parity(ds, truth["sweep_0"].ds)
+    _assert_sweep_parity(ds, truth["sweep_0"].dataset)
 
 
 def test_cf_scaling_matches_eager_decoders(iris1_file, local_registry):
@@ -660,7 +660,9 @@ def test_root_matches_eager(cor_tree, cor_truth):
         assert cor_tree.attrs[key] == cor_truth.attrs[key], key
     assert cor_tree.attrs["source"] == "Sigmet"
     eager_only = {"sweep_group_name", "sweep_fixed_angle"}  # documented
-    assert set(cor_tree.ds.variables) == set(cor_truth.ds.variables) - eager_only
+    assert (
+        set(cor_tree.dataset.variables) == set(cor_truth.dataset.variables) - eager_only
+    )
 
 
 def test_rhi_task_is_refused(iris0_file, local_registry, monkeypatch):
@@ -753,7 +755,7 @@ def test_decoded_times_equal_eager(store, truth, request):
     store, truth = request.getfixturevalue(store), request.getfixturevalue(truth)
     tree = _open_tree(store, mask_and_scale=True, decode_times=True)
     for name in [n for n in truth.children if n.startswith("sweep_")]:
-        ours, theirs = tree[name].ds, truth[name].ds
+        ours, theirs = tree[name].dataset, truth[name].dataset
         order = azimuth_sort_order(ours["azimuth"].values)
         xorder = np.argsort(theirs["azimuth"].values, kind="stable")
         np.testing.assert_array_equal(
@@ -1066,7 +1068,7 @@ def test_nyquist_follows_product_end_like_eager(
     store = IrisParser()(f"file://{iris0_file}", local_registry)
     ds = xr.open_datatree(store, engine="zarr", consolidated=False, zarr_format=3)[
         "sweep_0"
-    ].ds
+    ].dataset
     # 10.66 cm * 1000 Hz / 4, no multi-PRF on this task
     assert float(ds["nyquist_velocity"]) == pytest.approx(0.1066 * 1000 / 4)
     _assert_vradh_matches_eager(ds, iris0_file)
@@ -1092,7 +1094,9 @@ def test_multi_prf_nyquist_like_eager(
     )
     with warns:
         store = IrisParser()(f"file://{iris0_file}", local_registry)
-        ds = _open_tree(store, mask_and_scale=True, decode_times=True)["sweep_0"].ds
+        ds = _open_tree(store, mask_and_scale=True, decode_times=True)[
+            "sweep_0"
+        ].dataset
         _assert_vradh_matches_eager(ds, iris0_file)
     assert float(ds["nyquist_velocity"]) == pytest.approx(factor * 0.1066 * 1000 / 4)
 
@@ -1188,9 +1192,9 @@ def test_ray_with_zero_rbins_is_missing(
     """A ray whose header declares 0 bins is dropped, as the eager reader
     drops every ray with rbins == 0."""
     path = _rbins0_file(iris0_file, tmp_path)
-    ds = _open_tree(IrisParser()(f"file://{path}", local_registry))["sweep_0"].ds
-    eager = closing(open_iris_datatree(str(path), sweep=[0]))["sweep_0"].ds
-    full = cor_truth["sweep_0"].ds
+    ds = _open_tree(IrisParser()(f"file://{path}", local_registry))["sweep_0"].dataset
+    eager = closing(open_iris_datatree(str(path), sweep=[0]))["sweep_0"].dataset
+    full = cor_truth["sweep_0"].dataset
     assert ds.sizes["azimuth"] == full.sizes["azimuth"] - 1
     _assert_sweep_parity(ds, eager)
 
@@ -1201,10 +1205,10 @@ def test_zero_rbins_ray_keeps_its_slot_when_padded(
     path = _rbins0_file(iris0_file, tmp_path)
     ds = _open_tree(
         IrisParser(pad_missing_rays=True)(f"file://{path}", local_registry)
-    )["sweep_0"].ds
+    )["sweep_0"].dataset
     full = _open_tree(IrisParser()(f"file://{iris0_file}", local_registry))[
         "sweep_0"
-    ].ds
+    ].dataset
     assert ds.sizes["azimuth"] == full.sizes["azimuth"]
     assert np.isnan(ds["azimuth"].values[10])
     assert (ds["DBZH"].values[10] == 0).all()  # raw fill row
