@@ -15,6 +15,8 @@ XRadar Util
 
 __all__ = [
     "has_import",
+    "get_primary_angle",
+    "get_secondary_angle",
     "get_first_angle",
     "get_second_angle",
     "remove_duplicate_rays",
@@ -56,18 +58,35 @@ def has_import(pkg_name):
     return importlib.util.find_spec(pkg_name)
 
 
-def get_first_angle(ds):
-    """Return name of first angle dimension from given dataset.
+def _time_swap_hint(ds):
+    """Tell how to put the angle of a ``time``-first sweep first."""
+    if "sweep_mode" not in ds.variables:
+        return (
+            'swap it first: ds.swap_dims({"time": "azimuth"}) for a PPI, '
+            'ds.swap_dims({"time": "elevation"}) for an RHI'
+        )
+    mode = ds["sweep_mode"].values.item()
+    if isinstance(mode, bytes):
+        mode = mode.decode()
+    angle = "elevation" if mode in ["rhi", "manual_rhi"] else "azimuth"
+    return f'swap it first: ds.swap_dims({{"time": "{angle}"}})'
+
+
+def get_primary_angle(ds):
+    """Return name of the primary angle dimension from given dataset.
+
+    The primary angle is the one the antenna moves along: ``azimuth`` for a PPI
+    and ``elevation`` for an RHI.
 
     Parameters
     ----------
     ds : xarray.Dataset
-        Dateset to get first angle name from.
+        Dataset to get the primary angle name from.
 
     Returns
     -------
-    first_angle : str
-        Name of first angle dimension, ``azimuth`` or ``elevation``.
+    primary_angle : str
+        Name of the primary angle dimension, ``azimuth`` or ``elevation``.
 
     Raises
     ------
@@ -87,7 +106,7 @@ def get_first_angle(ds):
     if ray_dim == "time":
         raise ValueError(
             "first dimension is ``time``, but needed ``azimuth`` or ``elevation`` "
-            f"(dimensions: {dims})"
+            f"(dimensions: {dims}); {_time_swap_hint(ds)}"
         )
     if ray_dim not in ds.coords:
         raise ValueError(
@@ -96,22 +115,55 @@ def get_first_angle(ds):
     return ray_dim
 
 
-def get_second_angle(ds):
-    """Return name of second angle coordinate from given dataset.
+def get_secondary_angle(ds):
+    """Return name of the secondary angle coordinate from given dataset.
+
+    The secondary angle is the other one of the primary angle: ``elevation``
+    for a PPI and ``azimuth`` for an RHI.
 
     Parameters
     ----------
     ds : xarray.Dataset
-        Dateset to get second angle name from.
+        Dataset to get the secondary angle name from.
 
     Returns
     -------
-    out : str
-        Name of second angle coordinate.
+    secondary_angle : str
+        Name of the secondary angle coordinate.
+
+    Raises
+    ------
+    ValueError
+        As :py:func:`get_primary_angle`, or if the dataset has no secondary
+        angle.
     """
-    return list(
-        ((set(ds.coords) | set(ds.variables)) ^ set(ds.dims)) & {"azimuth", "elevation"}
-    )[0]
+    primary = get_primary_angle(ds)
+    secondary = "elevation" if primary == "azimuth" else "azimuth"
+    if secondary not in ds.variables:
+        raise ValueError(f"no ``{secondary}`` coordinate in the dataset")
+    return secondary
+
+
+def _renamed_warning(old_name, new_name):
+    warnings.warn(
+        f"`{old_name}` is deprecated and will be removed in a future release. "
+        f"Use `{new_name}` instead.",
+        FutureWarning,
+        # user code -> deprecated function -> _renamed_warning -> warn
+        stacklevel=3,
+    )
+
+
+def get_first_angle(ds):
+    """Deprecated, use :py:func:`get_primary_angle`."""
+    _renamed_warning("get_first_angle", "get_primary_angle")
+    return get_primary_angle(ds)
+
+
+def get_second_angle(ds):
+    """Deprecated, use :py:func:`get_secondary_angle`."""
+    _renamed_warning("get_second_angle", "get_secondary_angle")
+    return get_secondary_angle(ds)
 
 
 def remove_duplicate_rays(ds):
@@ -128,7 +180,7 @@ def remove_duplicate_rays(ds):
         Dataset with duplicate rays removed. The first ray of each angle is kept
         and the rays stay in their order. Rays with a NaN angle are kept.
     """
-    first_angle = get_first_angle(ds)
+    first_angle = get_primary_angle(ds)
 
     # np.unique counts all NaN angles as one value by default (equal_nan=True),
     # which would drop every ray with a NaN angle but the first; keep them all
@@ -167,7 +219,7 @@ def _reindex_angle(ds, array, tolerance, method="nearest"):
     ds : xarray.Dataset
         Reindexed dataset
     """
-    return _reindex_dim(ds, get_first_angle(ds), array, tolerance, method=method)
+    return _reindex_dim(ds, get_primary_angle(ds), array, tolerance, method=method)
 
 
 def _reindex_dim(ds, dim, array, tolerance, method="nearest"):
@@ -240,8 +292,8 @@ def reindex_angle(
         tolerance = angle_res / 2.0
 
     # handle angle order, angle dimension
-    first_angle = get_first_angle(ds)
-    second_angle = get_second_angle(ds)
+    first_angle = get_primary_angle(ds)
+    second_angle = get_secondary_angle(ds)
 
     expected_angle_span = _angle_span(start_angle, stop_angle)
     expected_number_rays = int(np.round(expected_angle_span / angle_res, decimals=0))
@@ -404,10 +456,16 @@ def extract_angle_parameters(ds):
     """
     angle_dict = {}
 
-    # 1. get first and second angle (az/el)
-    first_angle = get_first_angle(ds)
-    second_angle = get_second_angle(ds)
-    angle_dict.update(first_angle=first_angle, second_angle=second_angle)
+    # 1. get primary and secondary angle (az/el)
+    first_angle = get_primary_angle(ds)
+    second_angle = get_secondary_angle(ds)
+    # ``first_angle`` and ``second_angle`` are the old names of the keys
+    angle_dict.update(
+        primary_angle=first_angle,
+        secondary_angle=second_angle,
+        first_angle=first_angle,
+        second_angle=second_angle,
+    )
 
     # 2. keep min/max angle and time
     min_angle = ds[first_angle].min(skipna=True)
@@ -626,7 +684,7 @@ def ipol_time(ds, *, a1gate_idx=None, direction=None, **kwargs):
         Dataset with interpolated/extrapolated timesteps.
     """
     # get first dim and sort to get common state
-    dim0 = get_first_angle(ds)
+    dim0 = get_primary_angle(ds)
     ds = ds.sortby(dim0)
 
     # return early, if nothing to do
@@ -1018,7 +1076,7 @@ def _range_res(sweep):
 
 def _angle_res(sweep):
     """Current angle resolution of *sweep*."""
-    values = sweep[get_first_angle(sweep)].values
+    values = sweep[get_primary_angle(sweep)].values
     return float(abs(values[1] - values[0]))
 
 
@@ -1121,7 +1179,7 @@ def resample_coord(sweep, angle_res=None, range_res=None, keep_start=True):
             "select_sweep_dataset_vars(sweep, ['DBZH'])"
         )
 
-    ray_dim = get_first_angle(sweep)
+    ray_dim = get_primary_angle(sweep)
     angle_step = _angle_res(sweep)
     range_step = _range_res(sweep)
     # an unchanged resolution counts as None

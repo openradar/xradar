@@ -33,25 +33,25 @@ def sweep(request):
     return request.param
 
 
-def test_get_first_angle(sweep):
+def test_get_primary_angle(sweep):
     ds = model.create_sweep_dataset(sweep=sweep[0])
     with pytest.raises(ValueError):
-        util.get_first_angle(ds)
+        util.get_primary_angle(ds)
     ds = ds.swap_dims({"time": sweep[1]})
-    assert util.get_first_angle(ds) == sweep[1]
+    assert util.get_primary_angle(ds) == sweep[1]
 
 
-def test_get_first_angle_ignores_other_dimensions(sweep):
+def test_get_primary_angle_ignores_other_dimensions(sweep):
     # a dimension with a coordinate which is no angle, e.g. frequency, must not
     # be returned (#581)
     ds = model.create_sweep_dataset(sweep=sweep[0]).swap_dims({"time": sweep[1]})
     ds = ds.assign_coords(frequency=("frequency", [5.6e9]))
     assert "frequency" in ds.dims
-    assert util.get_first_angle(ds) == sweep[1]
+    assert util.get_primary_angle(ds) == sweep[1]
 
 
 @pytest.mark.parametrize("seed", ["0", "1", "2", "3", "4"])
-def test_get_first_angle_does_not_depend_on_the_hash_seed(seed):
+def test_get_primary_angle_does_not_depend_on_the_hash_seed(seed):
     # the first of a set was returned: the order of strings follows the seed
     code = (
         "import numpy as np, xarray as xr\n"
@@ -59,7 +59,7 @@ def test_get_first_angle_does_not_depend_on_the_hash_seed(seed):
         "ds = xr.Dataset(coords={'azimuth': ('azimuth', np.arange(0.5, 360.0)),"
         " 'range': ('range', np.arange(3.0)),"
         " 'frequency': ('frequency', [5.6e9])})\n"
-        "print(util.get_first_angle(ds))\n"
+        "print(util.get_primary_angle(ds))\n"
     )
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = os.environ.copy()
@@ -72,11 +72,11 @@ def test_get_first_angle_does_not_depend_on_the_hash_seed(seed):
     assert out.stdout.strip() == "azimuth"
 
 
-def test_get_first_angle_errors():
+def test_get_primary_angle_errors():
     rng = ("range", np.arange(3.0))
     # no angle dimension
     with pytest.raises(ValueError, match="dimension"):
-        util.get_first_angle(xr.Dataset(coords={"range": rng}))
+        util.get_primary_angle(xr.Dataset(coords={"range": rng}))
     # both angles
     both = xr.Dataset(
         coords={
@@ -86,24 +86,63 @@ def test_get_first_angle_errors():
         }
     )
     with pytest.raises(ValueError, match="both"):
-        util.get_first_angle(both)
+        util.get_primary_angle(both)
     # no range dimension, not a sweep
     with pytest.raises(ValueError, match="range"):
-        util.get_first_angle(xr.Dataset(coords={"azimuth": ("azimuth", [1.0, 2.0])}))
+        util.get_primary_angle(xr.Dataset(coords={"azimuth": ("azimuth", [1.0, 2.0])}))
     # an angle dimension without a coordinate
     no_coord = xr.Dataset({"DBZH": (("azimuth", "range"), np.zeros((3, 3)))})
     no_coord = no_coord.assign_coords(range=rng)
     with pytest.raises(ValueError, match="without a coordinate") as err:
-        util.get_first_angle(no_coord)
+        util.get_primary_angle(no_coord)
     # the message names the dimensions of the dataset
     assert "'azimuth': 3" in str(err.value)
     assert "'range': 3" in str(err.value)
 
 
-def test_get_second_angle(sweep):
+def test_get_secondary_angle(sweep):
     ds = model.create_sweep_dataset(sweep=sweep[0])
     ds = ds.swap_dims({"time": sweep[1]})
-    assert util.get_second_angle(ds) == sweep[2]
+    assert util.get_secondary_angle(ds) == sweep[2]
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ("get_first_angle", "get_primary_angle"),
+        ("get_second_angle", "get_secondary_angle"),
+    ],
+)
+def test_deprecated_angle_names(old, new):
+    ds = model.create_sweep_dataset(sweep="PPI").swap_dims({"time": "azimuth"})
+    with pytest.warns(FutureWarning, match=new) as record:
+        assert getattr(util, old)(ds) == getattr(util, new)(ds)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+
+
+@pytest.mark.parametrize(
+    "mode, angle",
+    [
+        ("azimuth_surveillance", "azimuth"),
+        ("rhi", "elevation"),
+        (b"manual_rhi", "elevation"),
+    ],
+)
+@pytest.mark.parametrize("func", ["get_primary_angle", "get_secondary_angle"])
+def test_angle_names_time_first(func, mode, angle):
+    ds = model.create_sweep_dataset(sweep="PPI").assign(sweep_mode=mode)
+    with pytest.raises(ValueError, match=f'"time": "{angle}"'):
+        getattr(util, func)(ds)
+    # without sweep_mode both swaps are named
+    with pytest.raises(ValueError, match="for an RHI"):
+        getattr(util, func)(ds.drop_vars("sweep_mode"))
+
+
+def test_get_secondary_angle_missing():
+    ds = model.create_sweep_dataset(sweep="PPI").swap_dims({"time": "azimuth"})
+    with pytest.raises(ValueError, match="no ``elevation``"):
+        util.get_secondary_angle(ds.drop_vars("elevation"))
 
 
 def test_remove_duplicate_rays(gamic_file, closing):
@@ -357,12 +396,14 @@ def test_extract_angle_parameters(gamic_file, closing):
         "excess_rays": np.array(False),
         "expected_angle_span": 360,
         "expected_number_rays": 360,
+        "primary_angle": "azimuth",
         "first_angle": "azimuth",
         "max_angle": np.array(359.5111083984375),
         "max_time": np.datetime64("2018-06-01T05:43:08.042000000"),
         "min_angle": np.array(0.52459716796875),
         "min_time": np.datetime64("2018-06-01T05:42:44.042000000"),
         "missing_rays": np.array(False),
+        "secondary_angle": "elevation",
         "second_angle": "elevation",
         "start_angle": 0,
         "stop_angle": 360,
@@ -478,7 +519,7 @@ def test_extract_angle_parameters_compares_ray_counts():
 
 
 def _with_duplicate_ray(ds, idx=100):
-    dim = util.get_first_angle(ds)
+    dim = util.get_primary_angle(ds)
     return xr.concat(
         [ds.isel({dim: slice(None, idx + 1)}), ds.isel({dim: slice(idx, None)})], dim
     )
@@ -756,7 +797,9 @@ def test_extract_angle_parameters2(low, high):
     )
     angle_dict = util.extract_angle_parameters(ds_in)
     expected_dict = {
+        "primary_angle": "azimuth",
         "first_angle": "azimuth",
+        "secondary_angle": "elevation",
         "second_angle": "elevation",
         "min_angle": np.array(0.36366801123358483),
         "max_angle": np.array(359.6511639563352),
