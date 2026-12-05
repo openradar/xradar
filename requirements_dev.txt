@@ -17,7 +17,7 @@ boto3
 cartopy
 s3fs
 zarr>=3.3
-virtualizarr>=2.7.1,<2.8; python_version >= "3.12"
+virtualizarr>=2.7.1,<2.8
 pytest-xdist
 pytest-cov>=7.1.0
 pre-commit
