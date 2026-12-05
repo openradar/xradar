@@ -2722,7 +2722,8 @@ HCLASS_CLASSIFIERS = {
             4: ("PRE_CLASS_LARGE_DROPS", "large_drops"),
             5: ("PRE_CLASS_LIGHT_PRECIP", "light_precipitation"),
             6: ("PRE_CLASS_MODERATE_PRECIP", "moderate_precipitation"),
-            # named, but described as "Unused" in Table 11
+            # named, but described as "Unused" in Table 11; the note below
+            # the table lists the classes up to heavy precipitation
             7: ("PRE_CLASS_HEAVY_PRECIP", "heavy_precipitation"),
         },
     ),
@@ -2748,6 +2749,12 @@ def hclass_flag_attrs(identifiers, nbytes=1):
     The classifier of each segment is given by ``identifiers``, the classes
     are described with CF ``flag_masks``, ``flag_values`` and
     ``flag_meanings``, so that the data can be kept as stored.
+
+    The all-ones word (255 for 1 byte, 65535 for 2 bytes) is reserved for
+    "area not scanned". It gets the first flag, ``area_not_scanned``, which
+    masks the whole word. CF flags with masks are evaluated independently,
+    so this word also matches PrecipClassifier value 7
+    (``precip_heavy_precipitation``). Check ``area_not_scanned`` first.
 
     Parameters
     ----------
@@ -2782,6 +2789,12 @@ def hclass_flag_attrs(identifiers, nbytes=1):
             meanings.append(f"{prefix}_{meaning}")
     if not meanings:
         return {}
+    # reserved word for "area not scanned", whole word as mask and value
+    # 4.4.14 and 4.4.15 (IRIS Programming Guide M212927EN-B)
+    not_scanned = 2 ** (8 * nbytes) - 1
+    masks.insert(0, not_scanned)
+    values.insert(0, not_scanned)
+    meanings.insert(0, "area_not_scanned")
     return {
         "flag_masks": np.array(masks, dtype=dtype),
         "flag_values": np.array(values, dtype=dtype),
