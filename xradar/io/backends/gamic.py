@@ -71,6 +71,7 @@ from .common import (
     _apply_site_as_coords,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _fix_angle,
     _get_h5group_names,
@@ -83,6 +84,7 @@ from .common import (
     _prepare_backend_ds,
     _read_nc_header,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 from .odim import H5NetCDFArrayWrapper, _get_h5netcdf_encoding, _H5NetCDFMetadata
 
@@ -453,9 +455,9 @@ class GamicBackendEntrypoint(BackendEntrypoint):
 
     Keyword Arguments
     -----------------
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     reindex_coord : dict, optional
         Defaults to None, no reindexing. Nested dict with optional keys
@@ -502,12 +504,16 @@ class GamicBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         if isinstance(filename_or_obj, io.IOBase):
             filename_or_obj.seek(0)
 
@@ -550,7 +556,7 @@ class GamicBackendEntrypoint(BackendEntrypoint):
         # handling first dimension
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
 
-        if first_dim == "auto":
+        if ray_dim == "auto":
             if "time" in ds.dims:
                 ds = ds.swap_dims({"time": dim0})
             ds = ds.sortby(dim0)
@@ -560,7 +566,7 @@ class GamicBackendEntrypoint(BackendEntrypoint):
             ds = ds.sortby("time")
 
         # fix second angle
-        if fix_second_angle and first_dim == "auto":
+        if fix_second_angle and ray_dim == "auto":
             dim1 = {"azimuth": "elevation", "elevation": "azimuth"}[dim0]
             ds = ds.assign_coords({dim1: ds[dim1].pipe(_fix_angle)})
 
@@ -589,7 +595,8 @@ class GamicBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -598,6 +605,9 @@ class GamicBackendEntrypoint(BackendEntrypoint):
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         sweeps = _resolve_sweeps(
             sweep, lambda: _get_h5group_names(filename_or_obj, "gamic")
         )
@@ -614,7 +624,7 @@ class GamicBackendEntrypoint(BackendEntrypoint):
             invalid_netcdf=invalid_netcdf,
             phony_dims=phony_dims,
             decode_vlen_strings=decode_vlen_strings,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             fix_second_angle=fix_second_angle,
             site_as_coords=site_coords,

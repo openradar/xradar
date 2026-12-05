@@ -49,6 +49,7 @@ from .common import (
     SITE_COORDS_PARAM_DOC,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _fspath,
     _input_kind,
@@ -57,6 +58,7 @@ from .common import (
     _open_sweeps,
     _read_head,
     _resolve_single_sweep,
+    _validate_ray_dim,
 )
 
 __all__ = [
@@ -596,9 +598,9 @@ class MRRBackendEntrypoint(BackendEntrypoint):
 
     Keyword Arguments
     -----------------
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     site_as_coords : bool
         Attach radar site-coordinates to Dataset, defaults to ``True``.
@@ -633,10 +635,14 @@ class MRRBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store_entrypoint = StoreBackendEntrypoint()
 
         store = MRR2DataStore.open(
@@ -684,12 +690,16 @@ class MRRBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         site_coords=True,
         sweep=None,
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         sweeps = _resolve_single_sweep(sweep, "Metek MRR")
 
         ds_kwargs = dict(
@@ -704,7 +714,7 @@ class MRRBackendEntrypoint(BackendEntrypoint):
             invalid_netcdf=invalid_netcdf,
             phony_dims=phony_dims,
             decode_vlen_strings=decode_vlen_strings,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             site_as_coords=site_coords,
         )
 

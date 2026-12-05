@@ -72,6 +72,7 @@ from .common import (
     _call_all,
     _close_all,
     _compose_docstring,
+    _deprecate_first_dim,
     _external_stacklevel,
     _get_reindex_coord,
     _get_subgroup,
@@ -79,6 +80,7 @@ from .common import (
     _keep_close,
     _read_nc_header,
     _resolve_single_sweep,
+    _validate_ray_dim,
 )
 
 #: IMD moment codes to CfRadial2 names. IMD's published NetCDF format ships
@@ -160,15 +162,15 @@ def _build_imd_calibration(sweep_ds):
     return sweep_ds[sorted(present)].reset_coords(drop=True)
 
 
-def _conform_imd_sweep(ds, first_dim="auto", site_as_coords=True):
+def _conform_imd_sweep(ds, ray_dim="auto", site_as_coords=True):
     """Transform a raw IMD NetCDF Dataset into a CfRadial2 sweep Dataset.
 
     Parameters
     ----------
     ds : xarray.Dataset
         Dataset as produced by opening an IMD NetCDF file directly.
-    first_dim : str
-        ``"auto"`` (default) sets the first dimension to ``azimuth`` for PPI
+    ray_dim : str
+        ``"auto"`` (default) sets the ray dimension to ``azimuth`` for PPI
         and ``elevation`` for RHI. ``"time"`` keeps the CfRadial2 time
         dimension.
     site_as_coords : bool
@@ -387,7 +389,7 @@ def _conform_imd_sweep(ds, first_dim="auto", site_as_coords=True):
     )
     if "azimuth" in ds.dims and "time" in ds.variables and "time" not in ds.dims:
         ds = ds.swap_dims({"azimuth": "time"})
-    if first_dim == "auto":
+    if ray_dim == "auto":
         if "time" in ds.dims and dim0 in ds.variables:
             ds = ds.swap_dims({"time": dim0})
         if dim0 in ds.dims:
@@ -420,9 +422,9 @@ class IMDBackendEntrypoint(BackendEntrypoint):
 
     Keyword Arguments
     -----------------
-    first_dim : str
+    ray_dim : str
         Can be ``time`` or ``auto`` (default). ``auto`` selects ``azimuth``
-        (PPI) or ``elevation`` (RHI) as the first dimension.
+        (PPI) or ``elevation`` (RHI) as the ray dimension.
     reindex_coord : dict, optional
         Nested dict with optional keys ``angle`` and ``range`` holding the kwargs
         for :func:`xradar.util.reindex_angle` and :func:`xradar.util.reindex_range`.
@@ -465,11 +467,15 @@ class IMDBackendEntrypoint(BackendEntrypoint):
         decode_timedelta=None,
         format=None,
         group=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         site_as_coords=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store = NetCDF4DataStore.open(filename_or_obj, format=format, group=group)
         store_entrypoint = StoreBackendEntrypoint()
         ds = store_entrypoint.open_dataset(
@@ -482,7 +488,7 @@ class IMDBackendEntrypoint(BackendEntrypoint):
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
         )
-        ds = _conform_imd_sweep(ds, first_dim=first_dim, site_as_coords=site_as_coords)
+        ds = _conform_imd_sweep(ds, ray_dim=ray_dim, site_as_coords=site_as_coords)
 
         reindex_coord = _get_reindex_coord(reindex_coord, reindex_angle)
         if decode_coords and reindex_coord:
@@ -503,7 +509,8 @@ class IMDBackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=False,
         sweep=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         site_coords=True,
@@ -514,6 +521,9 @@ class IMDBackendEntrypoint(BackendEntrypoint):
         Single-file only. For multi-file IMD volumes (one sweep per file),
         use :func:`open_imd_datatree` with a list of paths.
         """
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         # one IMD file holds exactly one sweep
         _resolve_single_sweep(
             sweep,
@@ -529,7 +539,7 @@ class IMDBackendEntrypoint(BackendEntrypoint):
             drop_variables=drop_variables,
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             site_as_coords=site_coords,
             optional_groups=optional_groups,
@@ -562,7 +572,7 @@ IMDBackendEntrypoint.open_datatree.__doc__ = (
 
 
 def _read_imd_sweep(
-    filename, first_dim="auto", reindex_coord=None, reindex_angle=False, **kwargs
+    filename, ray_dim="auto", reindex_coord=None, reindex_angle=False, **kwargs
 ):
     """Open one IMD file and return a CfRadial2 sweep Dataset.
 
@@ -578,7 +588,7 @@ def _read_imd_sweep(
     # Preserve the file-handle closer across the rename/assign chain so the
     # returned dataset can be closed by the caller.
     close = raw._close
-    ds = _conform_imd_sweep(raw, first_dim=first_dim, site_as_coords=False)
+    ds = _conform_imd_sweep(raw, ray_dim=ray_dim, site_as_coords=False)
     reindex_coord = _get_reindex_coord(reindex_coord, reindex_angle)
     if reindex_coord:
         ds = _apply_reindex_coord(ds, reindex_coord)
@@ -647,7 +657,7 @@ def _build_imd_root(sweeps):
 
 def _build_single_imd_dtree_dict(
     filename,
-    first_dim="auto",
+    ray_dim="auto",
     reindex_coord=None,
     reindex_angle=False,
     site_as_coords=True,
@@ -657,7 +667,7 @@ def _build_single_imd_dtree_dict(
     """Build the dict[str, Dataset] for a single-sweep IMD volume."""
     sweep_ds = _read_imd_sweep(
         filename,
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         reindex_coord=reindex_coord,
         reindex_angle=reindex_angle,
         **kwargs,
@@ -762,7 +772,7 @@ def open_imd_datatree(filename_or_obj, **kwargs):
 
     Keyword Arguments
     -----------------
-    first_dim : str
+    ray_dim : str
         ``"auto"`` (default) or ``"time"``.
     reindex_coord : dict, optional
         Nested dict with optional keys ``angle`` and ``range`` holding the kwargs
@@ -786,6 +796,13 @@ def open_imd_datatree(filename_or_obj, **kwargs):
     dtree : xarray.DataTree
         CfRadial2-style DataTree with ``/`` root and ``sweep_N`` children.
     """
+
+    ray_dim = _deprecate_first_dim(
+        kwargs.pop("first_dim", None), kwargs.pop("ray_dim", None), kwargs
+    )
+    if ray_dim is not None:
+        kwargs["ray_dim"] = _validate_ray_dim(ray_dim)
+
     # Accept the `site_coords` spelling used by `xd.open_datatree`.
     if "site_coords" in kwargs:
         if "site_as_coords" in kwargs:
@@ -860,7 +877,7 @@ def open_imd_volumes(paths, **kwargs):
     Keyword Arguments
     -----------------
     All kwargs are forwarded to :func:`open_imd_datatree` (applied per
-    volume). Typical: ``first_dim``, ``reindex_coord``, ``site_as_coords``,
+    volume). Typical: ``ray_dim``, ``reindex_coord``, ``site_as_coords``,
     ``optional_groups``, ``min_angle``, ``max_angle``.
 
     Returns

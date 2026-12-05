@@ -85,7 +85,7 @@ def open_datatree(filename_or_obj, *, engine=None, **kwargs):
     **kwargs
         Keyword arguments for :py:func:`xarray.open_datatree`: xarray options
         such as ``chunks`` or ``cache``, and the backend options documented on
-        the engine's ``open_groups_as_dict`` (``sweep``, ``first_dim``, ...).
+        the engine's ``open_groups_as_dict`` (``sweep``, ``ray_dim``, ...).
 
     Returns
     -------

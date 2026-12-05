@@ -98,7 +98,7 @@ institutional variations onto the FM301 layout.
 # Round-trip a CfRadial1 file to CfRadial2 so we have a demo input.
 tmp_cfradial2 = _tmpdir / "demo_cfradial2.nc"
 xd.io.to_cfradial2(
-    xr.open_datatree(cfradial1_file, engine="cfradial1", first_dim="time").copy(),
+    xr.open_datatree(cfradial1_file, engine="cfradial1", ray_dim="time").copy(),
     tmp_cfradial2,
     engine="netcdf4",
 )
@@ -208,7 +208,7 @@ display(dtree)
 
 ## Common parameters
 
-Every backend accepts a `sweep` selector (int, str, or list), `first_dim`
+Every backend accepts a `sweep` selector (int, str, or list), `ray_dim`
 (`"auto"` or `"time"`), `optional`, and `optional_groups`. They behave
 uniformly across all engines:
 
@@ -337,7 +337,7 @@ assert len([child for child in volume.children if child.startswith("sweep_")]) =
 The keyword arguments `time_coverage_start`, `time_coverage_end`, `min_angle`,
 `max_angle` and `volume_number` of {func}`xradar.util.create_volume` select the
 sweeps of the volume, e.g. `xd.open_datatree(files, max_angle=2.0)`. All other
-arguments (`sweep`, `first_dim`, ...) are used for every file.
+arguments (`sweep`, `ray_dim`, ...) are used for every file.
 
 ## Unknown engine
 

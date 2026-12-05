@@ -84,7 +84,7 @@ def test_open_datamet_datatree(datamet_file):
     # Define kwargs to pass into the function
     kwargs = {
         "sweep": [0, 1],  # Test with specific sweeps
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_coord": {
             "angle": {
                 "start_angle": 0.0,
