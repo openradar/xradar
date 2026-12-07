@@ -787,6 +787,10 @@ def open_imd_datatree(filename_or_obj, **kwargs):
         ``/radar_calibration`` subgroups. Defaults to ``False``. With multiple
         files the values the files disagree about are left out of the groups,
         with a ``UserWarning``.
+    sweep : int, str or list, optional
+        IMD files hold one sweep, so only ``None``, ``0`` or ``"sweep_0"``
+        are accepted, for one file and for a list. A list of files is not
+        indexed by ``sweep``. Defaults to ``None``.
     time_coverage_start, time_coverage_end, min_angle, max_angle, volume_number
         Forwarded to :func:`xradar.util.create_volume` when multi-file
         input is provided.
@@ -808,6 +812,9 @@ def open_imd_datatree(filename_or_obj, **kwargs):
         if "site_as_coords" in kwargs:
             raise TypeError("Pass either `site_coords` or `site_as_coords`, not both.")
         kwargs["site_as_coords"] = kwargs.pop("site_coords")
+    # Each file holds one sweep. Accept the same selectors as ``engine="imd"``
+    # and do not pass ``sweep`` through to the netCDF4 backend.
+    _resolve_single_sweep(kwargs.pop("sweep", None), "IMD")
     # Multi-file kwargs go to create_volume; everything else is per-sweep.
     cv_kwargs = {
         k: kwargs.pop(k)
