@@ -418,6 +418,65 @@ def test_open_dataset_imd_moment_attrs(imd_file, closing):
     ds.close()
 
 
+def _write_tiny_imd(path, elevation, times):
+    """One local IMD-shaped NetCDF file. No download."""
+    xr.Dataset(
+        {
+            "radialAzim": ("radial", np.asarray([10.0, 20.0], dtype="float32")),
+            "elevationAngle": np.float32(elevation),
+            "radialTime": ("radial", np.asarray(times, dtype="datetime64[ns]")),
+            "Z": (("radial", "bin"), np.zeros((2, 2), dtype="float32")),
+            "scanType": np.int32(4),
+            "firstGateRange": np.float32(0.0),
+            "gateSize": np.float32(250.0),
+        }
+    ).to_netcdf(path)
+    return path
+
+
+def test_open_imd_datatree_sweep_not_passed_to_netcdf(tmp_path, closing):
+    """``sweep`` is accepted as ``engine="imd"`` does, and netCDF4 never sees it."""
+    import xradar as xd
+
+    first = _write_tiny_imd(
+        tmp_path / "sweep_a.nc",
+        0.5,
+        ["2022-08-22T13:52:53", "2022-08-22T13:52:54"],
+    )
+    second = _write_tiny_imd(
+        tmp_path / "sweep_b.nc",
+        1.5,
+        ["2022-08-22T13:53:53", "2022-08-22T13:53:54"],
+    )
+
+    plain = closing(open_imd_datatree(first))
+    assert "sweep_0" in plain.children
+
+    single = closing(open_imd_datatree(first, sweep=0))
+    assert list(single.children) == ["sweep_0"]
+
+    named = closing(open_imd_datatree(first, sweep="sweep_0"))
+    assert "sweep_0" in named.children
+
+    listed = closing(open_imd_datatree(first, sweep=[0]))
+    assert "sweep_0" in listed.children
+
+    one_list = closing(open_imd_datatree([first], sweep=0))
+    assert "sweep_0" in one_list.children
+
+    via_open = closing(xd.open_datatree([str(first)], engine="imd", sweep=0))
+    assert list(via_open.children) == ["sweep_0"]
+
+    # sweep=0 is per file, so a list still opens every file
+    volume = closing(open_imd_datatree([first, second], sweep=0))
+    assert list(volume.children) == ["sweep_0", "sweep_1"]
+
+    with pytest.raises(ValueError, match="single sweep"):
+        open_imd_datatree(first, sweep=1)
+    with pytest.raises(ValueError, match="single sweep"):
+        xd.open_datatree([first, second], engine="imd", sweep=1)
+
+
 def test_open_imd_datatree_empty_list_raises():
     with pytest.raises(ValueError, match="requires at least one file"):
         open_imd_datatree([])
