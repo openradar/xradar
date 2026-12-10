@@ -3542,10 +3542,10 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
     """Iris Raw File class.
 
     With ``rawdata=True``, ``ele_start`` and ``ele_stop`` are the BIN2 counts
-    as stored (int16, negative below 0 degrees) and ``elevation`` is their
-    mean. Degrees are ``360 * count / 2**16`` (IRIS Programming Guide
-    M212927EN-B, 4.2). Cast int16 counts to a wider type first: the product
-    overflows.
+    read as int16 (the guide types BIN2 as uint16), so elevations below 0
+    degrees are negative counts. ``elevation`` is their mean. Degrees are
+    ``360 * count / 2**16`` (IRIS Programming Guide M212927EN-B, 4.2). Cast
+    int16 counts to a wider type first: the product overflows.
     """
 
     product_identifier = ["RAW"]

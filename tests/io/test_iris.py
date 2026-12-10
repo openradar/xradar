@@ -855,7 +855,7 @@ def test_rawdata_elevation_is_the_bin2_count(
     file_fixture, sweep, ray, start, stop, request
 ):
     """With ``rawdata=True`` the elevations are the BIN2 counts as stored
-    (int16 words), degrees = 360 * count / 2**16 (IRIS Programming Guide
+    (int16 words), degrees = 360 * count / 2**16, cast first (IRIS Programming Guide
     M212927EN-B, 4.2), not shifted by 360 like decoded degrees above 180
     (#635). The decoded elevations, negative ones included, are unchanged.
     The pinned counts are the ray-header words of the file."""
@@ -879,6 +879,8 @@ def test_rawdata_elevation_is_the_bin2_count(
             )
         r = raw.data[sweep]["sweep_data"]
         assert (r["ele_start"][ray], r["ele_stop"][ray]) == (start, stop)
+        assert r["ele_start"].dtype == r["ele_stop"].dtype == np.int16
+        assert r["elevation"].dtype == np.float64
         assert r["elevation"][ray] == (start + stop) / 2
         d = decoded.data[sweep]["sweep_data"]
         assert d["ele_start"][ray] == start * 360 / 2**16
