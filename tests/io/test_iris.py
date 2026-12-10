@@ -843,14 +843,17 @@ def test_iris_8bit_without_decoding(iris0_file):
 @pytest.mark.parametrize("nbins", [5, 6])
 @pytest.mark.parametrize(
     "name",
-    # DB_XHDR is a structure, DB_HCLASS is tested on a file above
-    [
-        e["name"]
-        for e in iris.SIGMET_DATA_TYPES.values()
-        if e["func"] is None
-        and e["name"] not in ("DB_XHDR", "DB_HCLASS")
-        and iris.get_dtype_size(e.get("dtype", "int16")) == 1
-    ],
+    # DB_XHDR is a structure, DB_HCLASS is tested on a file above; pin the #628 types
+    sorted(
+        {
+            e["name"]
+            for e in iris.SIGMET_DATA_TYPES.values()
+            if e["func"] is None
+            and e["name"] not in ("DB_XHDR", "DB_HCLASS")
+            and iris.get_dtype_size(e.get("dtype", "int16")) == 1
+        }
+        | {"DB_USER", "DB_OTHER"}
+    ),
 )
 def test_iris_8bit_types_without_decoding(name, nbins):
     # 1-byte types without decoding function, DB_USER and DB_OTHER were
