@@ -3,9 +3,13 @@
 ## Development (unreleased)
 
 * FIX: IRIS ``DB_USER`` and ``DB_OTHER`` (1-byte types without a decoding function) are unpacked to one ``uint8`` value per range bin instead of packed ``int16`` words ({issue}`628`, {pull}`631`) by [@aladinor](https://github.com/aladinor)
+* DOC: NEXRAD Level II docstrings explain that ``sweep=`` selects recorded cuts and ``group=`` output groups ({issue}`616`, {pull}`620`) by [@aladinor](https://github.com/aladinor)
+* TST: NEXRAD Level 2 native range groups: tests for closing the file when an open creates no sweep group, for ``nexrad_elevation_number`` staying off the root, and for the nominal angle resolution of a split cut in pad mode ({issue}`617`, {pull}`621`) by [@aladinor](https://github.com/aladinor)
 * ENH: the NEXRAD Level II split-cut warning is a ``NexradSplitCutWarning`` (a ``UserWarning`` subclass) that can be filtered by category ({issue}`615`, {pull}`619`) by [@aladinor](https://github.com/aladinor)
 * FIX: NEXRAD Level II ``open_datatree`` gives the same root for a volume without sweeps to return in ``incomplete_sweep="drop"`` and ``"pad"`` mode: ``actual_elevation_cuts`` is set, also in ``drop`` mode when all recorded cuts are incomplete; a volume without sweeps warns "The volume contains no sweeps" in both modes, and the warnings end with "No sweeps are returned." instead of "Returning empty dict." ({issue}`614`, {pull}`618`) by [@aladinor](https://github.com/aladinor)
 * API: Deprecate first_dim in favour of ray_dim, add deprecation helper and tests, add ray_dim validator and tests ({issue}`456`, {pull}`622`) by [@kmuehlbauer](https://github.com/kmuehlbauer)
+* FIX: IRIS ``DB_DEFORM2`` and ``DB_DIVERGE2`` decode with the 10**-7 scale of the IRIS Programming Guide (4.4.9, 4.4.10): raw 1 is 1e-7, it was 1e6 ({issue}`633`, {pull}`636`) by [@aladinor](https://github.com/aladinor)
+* FIX: ``IrisRawFile(rawdata=True)`` returns the ray elevations (``ele_start``, ``ele_stop`` and their mean ``elevation``) as the BIN2 counts stored in the file; every count above 180 (elevations above about 1 degree) was shifted by 360, as if it were degrees, and the mean ``elevation`` of rays above about 92 degrees wrapped to negative counts (int16 sum). Decoded elevations are unchanged ({issue}`635`, {pull}`637`) by [@aladinor](https://github.com/aladinor)
 
 ## 0.14.0 (2026-12-02)
 
