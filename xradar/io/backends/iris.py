@@ -3539,7 +3539,14 @@ class IrisRecordFile(IrisFile, IrisProductHeader):
 
 
 class IrisRawFile(IrisRecordFile, IrisIngestHeader):
-    """Iris Raw File class."""
+    """Iris Raw File class.
+
+    With ``rawdata=True``, ``ele_start`` and ``ele_stop`` are the BIN2 counts
+    as stored (int16, negative below 0 degrees) and ``elevation`` is their
+    mean. Degrees are ``360 * count / 2**16`` (IRIS Programming Guide
+    M212927EN-B, 4.2). Cast int16 counts to a wider type first: the product
+    overflows.
+    """
 
     product_identifier = ["RAW"]
 
@@ -3873,12 +3880,6 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
             azi_stop = dec_data[:, 2]
             ele_start = dec_data[:, 1]
             ele_stop = dec_data[:, 3]
-            if not self.rawdata:
-                # correct elevation for negative angles
-                # see https://github.com/wradlib/wradlib/issues/560
-                # (raw BIN2 counts are kept as stored, #635)
-                ele_start[ele_start > 180] -= 360
-                ele_stop[ele_stop > 180] -= 360
 
             if self.rawdata:
                 # raw BIN2 counts, not degrees: keep the previous arithmetic
@@ -3890,7 +3891,13 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
                 az[az >= 360] -= 360
             else:
                 az = _azimuth_centers(azi_start, azi_stop)
-            el = (ele_start + ele_stop) / 2.0
+                # correct elevation for negative angles
+                # see https://github.com/wradlib/wradlib/issues/560
+                # (raw BIN2 counts are kept as stored, #635)
+                ele_start[ele_start > 180] -= 360
+                ele_stop[ele_stop > 180] -= 360
+            # raw BIN2 counts are int16: their sum wraps from 16384 (90 deg)
+            el = (ele_start.astype(np.float64) + ele_stop) / 2.0
 
             sweep_data["azi_start"] = azi_start
             sweep_data["azi_stop"] = azi_stop
