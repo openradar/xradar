@@ -841,10 +841,20 @@ def test_iris_8bit_without_decoding(iris0_file):
 
 
 @pytest.mark.parametrize("nbins", [5, 6])
-@pytest.mark.parametrize("name", ["DB_USER", "DB_OTHER"])
-def test_iris_8bit_user_types_without_decoding(name, nbins):
-    # 1-byte types (IRIS Programming Guide, Table 18) were returned as
-    # packed int16 words (#628)
+@pytest.mark.parametrize(
+    "name",
+    # DB_XHDR is a structure, DB_HCLASS is tested on a file above
+    [
+        e["name"]
+        for e in iris.SIGMET_DATA_TYPES.values()
+        if e["func"] is None
+        and e["name"] not in ("DB_XHDR", "DB_HCLASS")
+        and iris.get_dtype_size(e.get("dtype", "int16")) == 1
+    ],
+)
+def test_iris_8bit_types_without_decoding(name, nbins):
+    # 1-byte types without decoding function, DB_USER and DB_OTHER were
+    # returned as packed int16 words (#628)
     values = np.array(
         [[1, 2, 0x7F, 0x80, 0xFF, 3], [0xFE, 0x81, 0, 4, 5, 0x90]], dtype="uint8"
     )[:, :nbins]
@@ -865,17 +875,6 @@ def test_iris_8bit_user_types_without_decoding(name, nbins):
     wrapper = iris.IrisArrayWrapper(SimpleNamespace(_group=1, root=root), name, var)
     assert wrapper.dtype == data.dtype
     assert wrapper.shape == data.shape
-
-
-#: types without a declared dtype: Table 18 of the IRIS Programming Guide
-#: gives no size for them
-_SIZE_NOT_IN_MANUAL = frozenset({"DB_FLAGS", "DB_FLAGS2", "DB_FLOAT32", "DB_RAW"})
-
-
-def test_types_with_a_size_in_the_manual_declare_a_dtype():
-    # DB_USER and DB_OTHER (1 byte) had none and loaded as int16 words (#628)
-    undeclared = {n for n, e in _ENTRIES.items() if "dtype" not in e}
-    assert undeclared == _SIZE_NOT_IN_MANUAL
 
 
 @pytest.mark.parametrize(
@@ -1218,6 +1217,29 @@ MANUAL_ZERO_UNDEFINED = frozenset({"DB_HVEL2"})
 #: ``decode_kdp`` NaNs raw 0 (and 255) itself
 NAN_AT_ZERO = MANUAL_ZERO_IS_NO_DATA | {"DB_KDP"}
 
+#: Size in bytes of the data types (IRIS Programming Guide M212927EN-B,
+#: Table 18). Types the table lists without a size or leaves out are not here.
+MANUAL_SIZE_IN_BYTES = {
+    # 1 to 28
+    "DB_DBT": 1, "DB_DBZ": 1, "DB_VEL": 1, "DB_WIDTH": 1, "DB_ZDR": 1,
+    "DB_DBZC": 1, "DB_DBT2": 2, "DB_DBZ2": 2, "DB_VEL2": 2, "DB_WIDTH2": 2,
+    "DB_ZDR2": 2, "DB_RAINRATE2": 2, "DB_KDP": 1, "DB_KDP2": 2, "DB_PHIDP": 1,
+    "DB_VELC": 1, "DB_SQI": 1, "DB_RHOHV": 1, "DB_RHOHV2": 2, "DB_DBZC2": 2,
+    "DB_VELC2": 2, "DB_SQI2": 2, "DB_PHIDP2": 2, "DB_LDRH": 1, "DB_LDRH2": 2,
+    "DB_LDRV": 1, "DB_LDRV2": 2,
+    # 32 to 58
+    "DB_HEIGHT": 1, "DB_VIL2": 2, "DB_SHEAR": 1, "DB_DIVERGE2": 2,
+    "DB_FLIQUID2": 2, "DB_USER": 1, "DB_OTHER": 1, "DB_DEFORM2": 2,
+    "DB_VVEL2": 2, "DB_HVEL2": 2, "DB_HDIR2": 2, "DB_AXDIL2": 2, "DB_TIME2": 2,
+    "DB_RHOH": 1, "DB_RHOH2": 2, "DB_RHOV": 1, "DB_RHOV2": 2, "DB_PHIH": 1,
+    "DB_PHIH2": 2, "DB_PHIV": 1, "DB_PHIV2": 2, "DB_USER2": 2, "DB_HCLASS": 1,
+    "DB_HCLASS2": 2, "DB_ZDRC": 1, "DB_ZDRC2": 2,
+    # 75 to 88
+    "DB_PMI8": 1, "DB_PMI16": 2, "DB_LOG8": 1, "DB_LOG16": 2, "DB_CSP8": 1,
+    "DB_CSP16": 2, "DB_CCOR8": 1, "DB_CCOR16": 2, "DB_AH8": 1, "DB_AH16": 2,
+    "DB_AV8": 1, "DB_AV16": 2, "DB_AZDR8": 1, "DB_AZDR16": 2,
+}  # fmt: skip
+
 #: Sigmet type name -> its SIGMET_DATA_TYPES entry
 _ENTRIES = {e["name"]: e for e in iris.SIGMET_DATA_TYPES.values()}
 
@@ -1264,6 +1286,16 @@ def test_no_data_masks_follow_the_manual():
     groups = (MANUAL_ZERO_IS_NO_DATA, MANUAL_ZERO_IS_DATA, MANUAL_ZERO_UNDEFINED)
     assert decoded == set().union(*groups) | {"DB_KDP"}
     assert sum(map(len, groups)) == len(set().union(*groups))
+
+
+def test_dtype_size_follows_the_manual():
+    """Without a dtype the reader takes int16 words: DB_USER and DB_OTHER
+    (1 byte) were returned as packed words (#628)."""
+    declared = {
+        n: iris.get_dtype_size(_ENTRIES[n].get("dtype", "int16"))
+        for n in MANUAL_SIZE_IN_BYTES
+    }
+    assert declared == MANUAL_SIZE_IN_BYTES
 
 
 @pytest.mark.parametrize(
