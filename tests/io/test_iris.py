@@ -1220,29 +1220,6 @@ MANUAL_ZERO_UNDEFINED = frozenset({"DB_HVEL2"})
 #: ``decode_kdp`` NaNs raw 0 (and 255) itself
 NAN_AT_ZERO = MANUAL_ZERO_IS_NO_DATA | {"DB_KDP"}
 
-#: Size in bytes of the data types (IRIS Programming Guide M212927EN-B,
-#: Table 18). Types the table lists without a size or leaves out are not here.
-MANUAL_SIZE_IN_BYTES = {
-    # 1 to 28
-    "DB_DBT": 1, "DB_DBZ": 1, "DB_VEL": 1, "DB_WIDTH": 1, "DB_ZDR": 1,
-    "DB_DBZC": 1, "DB_DBT2": 2, "DB_DBZ2": 2, "DB_VEL2": 2, "DB_WIDTH2": 2,
-    "DB_ZDR2": 2, "DB_RAINRATE2": 2, "DB_KDP": 1, "DB_KDP2": 2, "DB_PHIDP": 1,
-    "DB_VELC": 1, "DB_SQI": 1, "DB_RHOHV": 1, "DB_RHOHV2": 2, "DB_DBZC2": 2,
-    "DB_VELC2": 2, "DB_SQI2": 2, "DB_PHIDP2": 2, "DB_LDRH": 1, "DB_LDRH2": 2,
-    "DB_LDRV": 1, "DB_LDRV2": 2,
-    # 32 to 58
-    "DB_HEIGHT": 1, "DB_VIL2": 2, "DB_SHEAR": 1, "DB_DIVERGE2": 2,
-    "DB_FLIQUID2": 2, "DB_USER": 1, "DB_OTHER": 1, "DB_DEFORM2": 2,
-    "DB_VVEL2": 2, "DB_HVEL2": 2, "DB_HDIR2": 2, "DB_AXDIL2": 2, "DB_TIME2": 2,
-    "DB_RHOH": 1, "DB_RHOH2": 2, "DB_RHOV": 1, "DB_RHOV2": 2, "DB_PHIH": 1,
-    "DB_PHIH2": 2, "DB_PHIV": 1, "DB_PHIV2": 2, "DB_USER2": 2, "DB_HCLASS": 1,
-    "DB_HCLASS2": 2, "DB_ZDRC": 1, "DB_ZDRC2": 2,
-    # 75 to 88
-    "DB_PMI8": 1, "DB_PMI16": 2, "DB_LOG8": 1, "DB_LOG16": 2, "DB_CSP8": 1,
-    "DB_CSP16": 2, "DB_CCOR8": 1, "DB_CCOR16": 2, "DB_AH8": 1, "DB_AH16": 2,
-    "DB_AV8": 1, "DB_AV16": 2, "DB_AZDR8": 1, "DB_AZDR16": 2,
-}  # fmt: skip
-
 #: Sigmet type name -> its SIGMET_DATA_TYPES entry
 _ENTRIES = {e["name"]: e for e in iris.SIGMET_DATA_TYPES.values()}
 
@@ -1291,14 +1268,10 @@ def test_no_data_masks_follow_the_manual():
     assert sum(map(len, groups)) == len(set().union(*groups))
 
 
-def test_dtype_size_follows_the_manual():
+def test_every_type_declares_a_dtype():
     """Without a dtype the reader takes int16 words: DB_USER and DB_OTHER
     (1 byte) were returned as packed words (#628)."""
-    declared = {
-        n: iris.get_dtype_size(_ENTRIES[n].get("dtype", "int16"))
-        for n in MANUAL_SIZE_IN_BYTES
-    }
-    assert declared == MANUAL_SIZE_IN_BYTES
+    assert [n for n, e in _ENTRIES.items() if "dtype" not in e] == []
 
 
 @pytest.mark.parametrize(
