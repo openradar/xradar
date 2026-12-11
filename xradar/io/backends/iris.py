@@ -2194,12 +2194,13 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "fkw": {"scale": 100.0, "offset": -32768.0, "mask": 0.0},
             },
         ),
+        # M212927EN-B Table 18 gives no size for 29 to 31 and 34: read as 16-bit words
         # Individual flag bits for each bin
-        (29, {"name": "DB_FLAGS", "func": None}),
+        (29, {"name": "DB_FLAGS", "dtype": "int16", "func": None}),
         # (See bit definitions below)
-        (30, {"name": "DB_FLAGS2", "func": None}),
+        (30, {"name": "DB_FLAGS2", "dtype": "int16", "func": None}),
         # Test of floating format
-        (31, {"name": "DB_FLOAT32", "func": None}),
+        (31, {"name": "DB_FLOAT32", "dtype": "int16", "func": None}),
         # Height (1/10 km) (1 byte)
         (
             32,
@@ -2221,7 +2222,7 @@ SIGMET_DATA_TYPES = OrderedDict(
             },
         ),
         # Data type is not applicable
-        (34, {"name": "DB_RAW", "func": None}),
+        (34, {"name": "DB_RAW", "dtype": "int16", "func": None}),
         # Wind Shear (1 byte)
         (
             35,
@@ -2253,9 +2254,9 @@ SIGMET_DATA_TYPES = OrderedDict(
             },
         ),
         # User type, unspecified data (1 byte)
-        (38, {"name": "DB_USER", "func": None}),
-        # Unspecified data, no color legend
-        (39, {"name": "DB_OTHER", "func": None}),
+        (38, {"name": "DB_USER", "dtype": "uint8", "func": None}),
+        # Unspecified data, no color legend (1 byte)
+        (39, {"name": "DB_OTHER", "dtype": "uint8", "func": None}),
         # Deformation (.001 10**-4) (2-byte)
         (
             40,
