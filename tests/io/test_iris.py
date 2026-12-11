@@ -808,13 +808,14 @@ def test_site_coords_fold(lon, lat, expected):
     # BIN4 angles are decoded to [0, 360), southern latitudes must fold
     # by latitude, not longitude (#391)
     obj = SimpleNamespace(
+        rawdata=False,
         ingest_header={
             "ingest_configuration": {
                 "longitude_radar": lon,
                 "latitude_radar": lat,
                 "altitude_radar": 12300,
             }
-        }
+        },
     )
     lon_out, lat_out, alt = iris.IrisRawFile.site_coords.fget(obj)
     np.testing.assert_allclose((lon_out, lat_out), expected)
@@ -865,8 +866,8 @@ def test_rawdata_elevation_is_the_bin2_count(
         iris.IrisRawFile(path, loaddata=False) as decoded,
     ):
         for num, sweep_info in raw.data.items():
-            # any type reads the ray headers (DB_XHDR does not load with rawdata)
-            name = next(n for n in sweep_info["ingest_data_hdrs"] if n != "DB_XHDR")
+            # any type reads the ray headers
+            name = next(iter(sweep_info["ingest_data_hdrs"]))
             raw.get_moment(num, name)
             decoded.get_moment(num, name)
             r = raw.data[num]["sweep_data"]
@@ -905,6 +906,99 @@ def test_rawdata_elevation_mean_past_zenith(iris0_file, monkeypatch):
         raw.get_moment(1, "DB_DBZ")
         elevation = raw.data[1]["sweep_data"]["elevation"][:2]
     np.testing.assert_array_equal(elevation, [16384.0, 16700.5])
+
+
+@pytest.mark.parametrize(
+    "file_fixture, sweep, ray, start, stop, azimuth",
+    [
+        ("iris0_file", 5, 200, -29191, -29035, -29113.0),
+        # across north (count 0)
+        ("iris0_file", 5, 0, -56, 91, 17.5),
+        # across the int16 wrap (180 deg)
+        ("iris0_file", 5, 180, 32706, -32674, -32752.0),
+        # counter-clockwise
+        ("iris1_file", 1, 82, 15047, 14949, 14998.0),
+    ],
+)
+def test_rawdata_azimuth_is_the_bin2_mean(
+    file_fixture, sweep, ray, start, stop, azimuth, request
+):
+    """With ``rawdata=True`` the mean ``azimuth`` is in BIN2 counts, signed
+    like ``azi_start`` and ``azi_stop``, and takes the wrap at 2**16 counts
+    the shorter way round: ``360 * azimuth / 2**16`` is the decoded azimuth
+    (#639). The pinned counts are the ray-header words of the file."""
+    path = request.getfixturevalue(file_fixture)
+    with (
+        iris.IrisRawFile(path, loaddata=False, rawdata=True) as raw,
+        iris.IrisRawFile(path, loaddata=False) as decoded,
+    ):
+        for num, sweep_info in raw.data.items():
+            name = next(iter(sweep_info["ingest_data_hdrs"]))
+            raw.get_moment(num, name)
+            decoded.get_moment(num, name)
+            az = raw.data[num]["sweep_data"]["azimuth"]
+            assert az.dtype == np.float64
+            assert np.all((az >= -(2**15)) & (az < 2**15))
+            diff = (az * 360 / 2**16 - decoded.data[num]["sweep_data"]["azimuth"]) % 360
+            np.testing.assert_allclose(np.minimum(diff, 360 - diff), 0, atol=1e-9)
+        r = raw.data[sweep]["sweep_data"]
+        assert (r["azi_start"][ray], r["azi_stop"][ray]) == (start, stop)
+        assert r["azimuth"][ray] == azimuth
+
+
+@pytest.mark.parametrize(
+    "file_fixture, lon, lat",
+    [
+        ("iris0_file", 3396806122, 111323166),
+        ("iris1_file", 304449474, 697721136),
+        ("iris_arouca_file", 4196186362, 487300070),
+    ],
+)
+def test_rawdata_site_coords_are_the_bin4_counts(file_fixture, lon, lat, request):
+    """With ``rawdata=True`` longitude and latitude are the BIN4 counts as
+    stored, not shifted by 360 like decoded degrees above 180 (#639)."""
+    path = request.getfixturevalue(file_fixture)
+    # ingest_header is record 2: 12-byte structure_header, then
+    # ingest_configuration with latitude and longitude at 168 (4.3.14)
+    with open(path, "rb") as fh:
+        fh.seek(6144 + 12 + 168)
+        assert struct.unpack("<II", fh.read(8)) == (lat, lon)
+    with (
+        iris.IrisRawFile(path, loaddata=False, rawdata=True) as raw,
+        iris.IrisRawFile(path, loaddata=False) as decoded,
+    ):
+        assert raw.site_coords[:2] == (lon, lat)
+        lon_deg, lat_deg, _ = decoded.site_coords
+    folded = [(360 * c / 2**32 + 180) % 360 - 180 for c in (lon, lat)]
+    np.testing.assert_allclose((lon_deg, lat_deg), folded)
+
+
+@pytest.mark.parametrize(
+    "file_fixture, dtime_ms",
+    [
+        ("iris1_file", [3672, 3730, 3790]),
+        ("iris_arouca_file", [14624, 14664, 14706]),
+    ],
+)
+def test_rawdata_opens_extended_header(file_fixture, dtime_ms, request):
+    """With ``rawdata=True`` files with ``DB_XHDR`` open (#639): the moment
+    keeps the stored words, ``dtime_ms`` (SINT4, 4.3.8) is read from them.
+    The pinned times are the extended-header words of the file."""
+    path = request.getfixturevalue(file_fixture)
+    with (
+        iris.IrisRawFile(path, rawdata=True) as raw,
+        iris.IrisRawFile(path) as decoded,
+    ):
+        r = raw.data[1]["sweep_data"]
+        d = decoded.data[1]["sweep_data"]
+        assert r.keys() == d.keys()
+        xhdr = r["DB_XHDR"]
+        assert xhdr.dtype == np.int16
+        assert xhdr.shape == (d["DB_XHDR"].shape[0], raw.nbins)
+        np.testing.assert_array_equal(r["dtime_ms"], d["dtime_ms"])
+        np.testing.assert_array_equal(r["dtime_ms"][:3], dtime_ms)
+        # the first stored word is the low word of dtime_ms
+        np.testing.assert_array_equal(xhdr[:3, 0], dtime_ms)
 
 
 @pytest.mark.parametrize(

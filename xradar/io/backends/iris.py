@@ -180,30 +180,34 @@ def decode_bin_angle(bin_angle, mode=None):
     return 360.0 * bin_angle / 2 ** (mode * 8)
 
 
-def _azimuth_centers(start, stop):
+def _azimuth_centers(start, stop, period=360):
     """Beam center azimuth of each ray from its start and stop azimuth.
 
     Works for either rotation direction (sector sweeps alternate): a ray
     across north is unwrapped the shorter way round.
-    A ray exactly 180 degrees wide is ambiguous and is not unwrapped.
+    A ray exactly half a period wide is ambiguous and is not unwrapped.
 
     Parameters
     ----------
     start, stop : :class:`numpy:numpy.ndarray`
-        Start and stop azimuth of each ray in degrees, [0, 360).
+        Start and stop azimuth of each ray in degrees, [0, 360), or in
+        ``[0, period)``.
+    period : int or float
+        Full circle in the unit of ``start`` and ``stop``. Defaults to 360
+        (degrees). Use 2**16 for BIN2 counts.
 
     Returns
     -------
     az : :class:`numpy:numpy.ndarray`
-        Beam center azimuth in degrees, [0, 360).
+        Beam center azimuth, [0, period).
     """
     # at most one applies: a clockwise or a counter-clockwise ray across north
-    stop = np.where(start - stop > 180, stop + 360, stop)
-    stop = np.where(stop - start > 180, stop - 360, stop)
+    stop = np.where(start - stop > period / 2, stop + period, stop)
+    stop = np.where(stop - start > period / 2, stop - period, stop)
     az = (start + stop) / 2.0
-    # negatives first: one closer to 0 than half an ulp rounds up to 360
-    az[az < 0] += 360
-    az[az >= 360] -= 360
+    # negatives first: one closer to 0 than half an ulp rounds up to period
+    az[az < 0] += period
+    az[az >= period] -= period
     return az
 
 
@@ -3541,11 +3545,16 @@ class IrisRecordFile(IrisFile, IrisProductHeader):
 class IrisRawFile(IrisRecordFile, IrisIngestHeader):
     """Iris Raw File class.
 
-    With ``rawdata=True``, ``ele_start`` and ``ele_stop`` are the BIN2 counts
-    read as int16 (the guide types BIN2 as uint16), so elevations below 0
-    degrees are negative counts. ``elevation`` is their mean. Degrees are
-    ``360 * count / 2**16`` (IRIS Programming Guide M212927EN-B, 4.2). Cast
-    int16 counts to a wider type first: the product overflows.
+    With ``rawdata=True``, ``azi_start``, ``azi_stop``, ``ele_start`` and
+    ``ele_stop`` are the BIN2 counts read as int16 (the guide types BIN2 as
+    uint16), so angles of 180 degrees and more (elevations below 0 degrees)
+    are negative counts. ``azimuth`` and ``elevation`` are their float64
+    means, ``azimuth`` across the wrap of the counts too, in
+    ``[-2**15, 2**15)``. Degrees are ``360 * count / 2**16`` (IRIS
+    Programming Guide M212927EN-B, 4.2). Cast int16 counts to a wider type
+    first: the product overflows. ``site_coords`` gives longitude and
+    latitude as the stored BIN4 counts (4.3.14). ``DB_XHDR`` keeps the
+    stored words, ``dtime_ms`` is read from them (4.3.8).
     """
 
     product_identifier = ["RAW"]
@@ -3872,6 +3881,9 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
 
         # get millisecond times if available
         if moment == "DB_XHDR":
+            if self.rawdata:
+                # the moment keeps the stored words, read the times from them
+                data = data[:, : len_ext_hdr // 2].copy().view(dtype)
             sweep_data["dtime_ms"] = np.squeeze(data.T["dtime_ms"])
 
         if sweep_data.get("azimuth", False) is False:
@@ -3882,13 +3894,14 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
             ele_stop = dec_data[:, 3]
 
             if self.rawdata:
-                # raw BIN2 counts, not degrees: keep the previous arithmetic
-                # (counter-clockwise rays are not handled)
-                zero_index = np.where(azi_start - azi_stop > 5)
-                azi_stop2 = azi_stop.copy()
-                azi_stop2[zero_index[0]] += 360
-                az = (azi_start + azi_stop2) / 2.0
-                az[az >= 360] -= 360
+                # BIN2 counts: the period is 2**16 counts, not 360 (#639)
+                az = _azimuth_centers(
+                    azi_start.view(np.uint16).astype(np.float64),
+                    azi_stop.view(np.uint16).astype(np.float64),
+                    period=2**16,
+                )
+                # signed, like the int16 words azi_start and azi_stop
+                az[az >= 2**15] -= 2**16
             else:
                 az = _azimuth_centers(azi_start, azi_stop)
                 # correct elevation for negative angles
@@ -4043,8 +4056,10 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
         lon = ing_conf["longitude_radar"]
         lat = ing_conf["latitude_radar"]
         # BIN4 binary angles are decoded to [0, 360), fold into [-180, 180]
-        lon = lon if lon <= 180 else lon - 360
-        lat = lat if lat <= 180 else lat - 360
+        # (raw BIN4 counts are kept as stored, #639)
+        if not self.rawdata:
+            lon = lon if lon <= 180 else lon - 360
+            lat = lat if lat <= 180 else lat - 360
 
         return (
             lon,

@@ -9,6 +9,7 @@
 * API: Deprecate first_dim in favour of ray_dim, add deprecation helper and tests, add ray_dim validator and tests ({issue}`456`, {pull}`622`) by [@kmuehlbauer](https://github.com/kmuehlbauer)
 * FIX: IRIS ``DB_DEFORM2`` and ``DB_DIVERGE2`` decode with the 10**-7 scale of the IRIS Programming Guide (4.4.9, 4.4.10): raw 1 is 1e-7, it was 1e6 ({issue}`633`, {pull}`636`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``IrisRawFile(rawdata=True)`` returns the ray elevations (``ele_start``, ``ele_stop`` and their mean ``elevation``) as the BIN2 counts stored in the file; every count above 180 (elevations above about 1 degree) was shifted by 360, as if it were degrees, and the mean ``elevation`` of rays above about 92 degrees wrapped to negative counts (int16 sum). Decoded elevations are unchanged ({issue}`635`, {pull}`637`) by [@aladinor](https://github.com/aladinor)
+* FIX: ``IrisRawFile(rawdata=True)``: the mean ``azimuth`` is in BIN2 counts, signed like ``azi_start`` and ``azi_stop``, and takes the wrap at 2**16 counts the shorter way round; degree thresholds on the counts made 268 of 360 rays wrong in a sample sweep. ``site_coords`` returns longitude and latitude as the stored BIN4 counts, they were shifted by 360. Files with ``DB_XHDR`` open: the moment keeps the stored words and ``dtime_ms`` is read from them, it raised ``IndexError``. Decoded output is unchanged ({issue}`639`, {pull}`TBD`) by [@aladinor](https://github.com/aladinor)
 
 ## 0.14.0 (2026-12-02)
 
