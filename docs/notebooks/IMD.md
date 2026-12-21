@@ -64,7 +64,7 @@ help(xd.io.IMDBackendEntrypoint)
 ```
 
 ```{code-cell}
-ds = xr.open_dataset(filename_sweep_0, engine="imd", first_dim="time")
+ds = xr.open_dataset(filename_sweep_0, engine="imd", ray_dim="time")
 display(ds)
 ```
 
@@ -158,7 +158,7 @@ pattern*). The padding width is chosen so the child names sort lexically:
 └── ...
 ```
 
-All `open_imd_datatree` kwargs (`first_dim`, `reindex_coord`,
+All `open_imd_datatree` kwargs (`ray_dim`, `reindex_coord`,
 `optional_groups`, `min_angle`/`max_angle`, ...) are forwarded and applied
 per volume.
 

@@ -107,8 +107,7 @@ def test_get_range(range_step, range_samples):
 
 def test_GamicH5NetCDFMetadata(gamic_file):
     store = gamic.GamicStore.open(gamic_file, group="sweep_0")
-    with pytest.warns(DeprecationWarning):
-        assert store.root.first_dim == "azimuth"
+    assert store.root.dim0 == "azimuth"
 
 
 def test_gamic_open_mfdataset_context_manager(gamic_file):
@@ -134,7 +133,7 @@ def test_open_gamic_datatree(gamic_file, closing):
     # Define kwargs to pass into the function
     kwargs = {
         "sweep": [0, 1],  # Test with specific sweeps
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_coord": {
             "angle": {
                 "start_angle": 0.0,

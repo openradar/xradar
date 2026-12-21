@@ -116,10 +116,9 @@ def get_primary_angle(ds):
 
 
 def get_secondary_angle(ds):
-    """Return name of the secondary angle coordinate from given dataset.
+    """Return the name of the secondary angular coordinate for the scan type.
 
-    The secondary angle is the other one of the primary angle: ``elevation``
-    for a PPI and ``azimuth`` for an RHI.
+    Returns ``"elevation"`` for a PPI scan and ``"azimuth"`` for an RHI scan.
 
     Parameters
     ----------

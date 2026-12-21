@@ -68,13 +68,13 @@ The cfradial1 backend can be parameterized via kwargs. Please observe the possib
 ```
 
 ```{code-cell}
-ds = xr.open_dataset(filename, group="sweep_0", engine="cfradial1", first_dim="time")
+ds = xr.open_dataset(filename, group="sweep_0", engine="cfradial1", ray_dim="time")
 display(ds)
 ```
 
 ```{code-cell}
 ds = xr.open_dataset(
-    filename, group="sweep_1", engine="cfradial1", backend_kwargs=dict(first_dim="time")
+    filename, group="sweep_1", engine="cfradial1", backend_kwargs=dict(ray_dim="time")
 )
 display(ds)
 ```
@@ -89,7 +89,7 @@ The same works analoguous with the datatree loader. But additionally we can prov
 
 ```{code-cell}
 dtree = xd.open_datatree(filename, engine="cfradial1",
-    first_dim="time",
+    ray_dim="time",
     optional=False,
 )
 display(dtree)

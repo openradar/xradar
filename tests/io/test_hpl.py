@@ -95,7 +95,7 @@ def test_open_hpl_datatree(hpl_file2):
     # Define the kwargs to pass into the function
     kwargs = {
         "sweep": [0, 1, 2, 3, 4, 5, 6, 7, 8],
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "site_as_coords": True,
         "backend_kwargs": {
             "latitude": 41.24276244459537,

@@ -79,7 +79,7 @@ def minimal_dtree():
 
 def test_open_cfradial2_roundtrip(cfradial1_file, temp_file, closing):
     outfile = temp_file.with_suffix(".nc")
-    with xd.io.open_cfradial1_datatree(cfradial1_file, first_dim="time") as dtree:
+    with xd.io.open_cfradial1_datatree(cfradial1_file, ray_dim="time") as dtree:
         xd.io.to_cfradial2(dtree.copy(), outfile, engine="netcdf4")
         expected = (
             dtree["sweep_0"]
@@ -106,16 +106,14 @@ def test_open_cfradial2_roundtrip(cfradial1_file, temp_file, closing):
     dtree2.close()
 
 
-def test_open_cfradial2_sweep_selection_and_first_dim(
-    cfradial1_file, temp_file, closing
-):
+def test_open_cfradial2_sweep_selection_and_ray_dim(cfradial1_file, temp_file, closing):
     outfile = temp_file.with_suffix(".nc")
-    with xd.io.open_cfradial1_datatree(cfradial1_file, first_dim="time") as dtree:
+    with xd.io.open_cfradial1_datatree(cfradial1_file, ray_dim="time") as dtree:
         xd.io.to_cfradial2(dtree.copy(), outfile, engine="netcdf4")
 
     dtree2 = closing(
         xd.io.open_cfradial2_datatree(
-            outfile, engine="netcdf4", sweep=1, first_dim="auto"
+            outfile, engine="netcdf4", sweep=1, ray_dim="auto"
         )
     )
 
@@ -394,7 +392,7 @@ def test_cfradial2_helper_sweep_normalization_branches():
         attrs={"sweep_mode": "rhi"},
     )
 
-    out = cf2._normalize_sweep_dataset(ds, "sweep_3", first_dim="time", optional=False)
+    out = cf2._normalize_sweep_dataset(ds, "sweep_3", ray_dim="time", optional=False)
     assert "time" in out.dims
     assert out["sweep_mode"].item() == "rhi"
     assert out["sweep_fixed_angle"].item() == pytest.approx(2.0)
@@ -653,7 +651,7 @@ def test_open_cfradial2_sweep_group_name(cfradial1_file, tmp_path):
     root_fixed = xr.open_dataset(path, engine="h5netcdf").sweep_fixed_angle.values
 
     with pytest.warns(UserWarning, match="renumbered"):
-        dtree = xd.io.open_cfradial2_datatree(path, engine="h5netcdf", first_dim="auto")
+        dtree = xd.io.open_cfradial2_datatree(path, engine="h5netcdf", ray_dim="auto")
     sweeps = [k for k in dtree.children if k.startswith("sweep_")]
     assert sweeps == [f"sweep_{i}" for i in range(len(root_fixed))]
     for i, sweep in enumerate(sweeps):
