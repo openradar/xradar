@@ -11,6 +11,8 @@
 * FIX: ``IrisRawFile(rawdata=True)`` returns the ray elevations (``ele_start``, ``ele_stop`` and their mean ``elevation``) as the BIN2 counts stored in the file; every count above 180 (elevations above about 1 degree) was shifted by 360, as if it were degrees, and the mean ``elevation`` of rays above about 92 degrees wrapped to negative counts (int16 sum). Decoded elevations are unchanged ({issue}`635`, {pull}`637`) by [@aladinor](https://github.com/aladinor)
 * FIX: IRIS ``DB_USER`` and ``DB_OTHER`` (1-byte types without a decoding function) are unpacked to one ``uint8`` value per range bin instead of packed ``int16`` words ({issue}`628`, {pull}`631`) by [@aladinor](https://github.com/aladinor)
 * API: ``util.get_primary_angle`` and ``util.get_secondary_angle`` replace ``get_first_angle`` and ``get_second_angle``, which still work but give a ``FutureWarning``. ``extract_angle_parameters`` returns ``primary_angle`` and ``secondary_angle`` too, next to the old keys. For a sweep with ``time`` as ray dimension the error now says which ``swap_dims`` is needed, and the secondary angle raises like the primary one instead of returning ``azimuth`` or ``elevation`` depending on the hash seed ({issue}`590`, {pull}`624`) by [@syedhamidali](https://github.com/syedhamidali)
+* FIX: the CfRadial1 reader decodes all string variables of the root and the sweeps; only ``sweep_mode`` was decoded, the others (``follow_mode``, ``prt_mode``, ``platform_type``, ``time_coverage_start``, ...) came back as bytes ({issue}`554`, {pull}`625`) by [@syedhamidali](https://github.com/syedhamidali)
+
 
 ## 0.14.0 (2026-12-02)
 
