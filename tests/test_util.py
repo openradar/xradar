@@ -108,7 +108,7 @@ def test_get_second_angle(sweep):
 
 def test_remove_duplicate_rays(gamic_file, closing):
     ds = closing(
-        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", first_dim="auto")
+        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", ray_dim="auto")
     )
     ds_out = util.remove_duplicate_rays(ds)
     assert ds.sizes["azimuth"] == 361
@@ -117,7 +117,7 @@ def test_remove_duplicate_rays(gamic_file, closing):
 
 def test_reindex_angle(gamic_file, closing):
     ds = closing(
-        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", first_dim="auto")
+        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", ray_dim="auto")
     )
     ds_out = util.reindex_angle(
         ds, start_angle=0, stop_angle=360, angle_res=1.0, direction=1
@@ -343,7 +343,7 @@ def test_reindex_range_defaults_and_fill(dtype):
 
 def test_extract_angle_parameters(gamic_file, closing):
     ds = closing(
-        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", first_dim="auto")
+        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", ray_dim="auto")
     )
     # the ray at 243.52 degrees is stored twice, it is not an excess ray
     angle_dict = util.extract_angle_parameters(ds)
@@ -428,7 +428,7 @@ def test_extract_angle_parameters_descending_rhi():
 def test_extract_angle_parameters_reversed_real_sweep(gamic_file, closing):
     # the GAMIC sweep turns clockwise, reversed it is a counter-clockwise sweep
     ds = closing(
-        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", first_dim="auto")
+        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", ray_dim="auto")
     )
     cw = util.remove_duplicate_rays(ds)
     ccw = cw.isel(azimuth=slice(None, None, -1))
@@ -538,7 +538,7 @@ def test_nan_angles_are_not_duplicate_rays(nan_rays):
 def test_reindex_angle_removes_duplicate_rays(gamic_file, closing, direction):
     # sweep_7 holds 361 rays, the ray at 243.52 degrees is stored twice
     ds = closing(
-        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", first_dim="auto")
+        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", ray_dim="auto")
     )
     ds = ds.isel(azimuth=slice(None, None, direction))
     assert ds.sizes["azimuth"] == 361
@@ -833,7 +833,7 @@ def test_extract_angle_parameters2(low, high):
 
 def test_ipol_time(gamic_file, closing):
     ds = closing(
-        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", first_dim="auto")
+        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", ray_dim="auto")
     )
 
     # remove block of rays (100-150)

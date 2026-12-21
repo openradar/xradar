@@ -79,6 +79,7 @@ from .common import (
     _apply_site_as_coords,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _fspath,
     _get_reindex_coord,
@@ -88,6 +89,7 @@ from .common import (
     _open_sweeps,
     _read_head,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 IRIS_LOCK = SerializableLock()
@@ -2192,12 +2194,13 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "fkw": {"scale": 100.0, "offset": -32768.0, "mask": 0.0},
             },
         ),
+        # M212927EN-B Table 18 gives no size for 29 to 31 and 34: read as 16-bit words
         # Individual flag bits for each bin
-        (29, {"name": "DB_FLAGS", "func": None}),
+        (29, {"name": "DB_FLAGS", "dtype": "int16", "func": None}),
         # (See bit definitions below)
-        (30, {"name": "DB_FLAGS2", "func": None}),
+        (30, {"name": "DB_FLAGS2", "dtype": "int16", "func": None}),
         # Test of floating format
-        (31, {"name": "DB_FLOAT32", "func": None}),
+        (31, {"name": "DB_FLOAT32", "dtype": "int16", "func": None}),
         # Height (1/10 km) (1 byte)
         (
             32,
@@ -2219,7 +2222,7 @@ SIGMET_DATA_TYPES = OrderedDict(
             },
         ),
         # Data type is not applicable
-        (34, {"name": "DB_RAW", "func": None}),
+        (34, {"name": "DB_RAW", "dtype": "int16", "func": None}),
         # Wind Shear (1 byte)
         (
             35,
@@ -2237,7 +2240,7 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "name": "DB_DIVERGE2",
                 "dtype": "int16",
                 "func": decode_array,
-                "fkw": {"scale": 10e-7},
+                "fkw": {"scale": 1e7},
             },
         ),
         # Floated liquid (2 byte)
@@ -2251,9 +2254,9 @@ SIGMET_DATA_TYPES = OrderedDict(
             },
         ),
         # User type, unspecified data (1 byte)
-        (38, {"name": "DB_USER", "func": None}),
-        # Unspecified data, no color legend
-        (39, {"name": "DB_OTHER", "func": None}),
+        (38, {"name": "DB_USER", "dtype": "uint8", "func": None}),
+        # Unspecified data, no color legend (1 byte)
+        (39, {"name": "DB_OTHER", "dtype": "uint8", "func": None}),
         # Deformation (.001 10**-4) (2-byte)
         (
             40,
@@ -2261,7 +2264,7 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "name": "DB_DEFORM2",
                 "dtype": "int16",
                 "func": decode_array,
-                "fkw": {"scale": 10e-7},
+                "fkw": {"scale": 1e7},
             },
         ),
         # Vertical velocity (.01 m/s) (2-byte)
@@ -3537,7 +3540,14 @@ class IrisRecordFile(IrisFile, IrisProductHeader):
 
 
 class IrisRawFile(IrisRecordFile, IrisIngestHeader):
-    """Iris Raw File class."""
+    """Iris Raw File class.
+
+    With ``rawdata=True``, ``ele_start`` and ``ele_stop`` are the BIN2 counts
+    read as int16 (the guide types BIN2 as uint16), so elevations below 0
+    degrees are negative counts. ``elevation`` is their mean. Degrees are
+    ``360 * count / 2**16`` (IRIS Programming Guide M212927EN-B, 4.2). Cast
+    int16 counts to a wider type first: the product overflows.
+    """
 
     product_identifier = ["RAW"]
 
@@ -3869,12 +3879,8 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
             dec_data = self.decode_data(raw_data[:, :4], BIN2)
             azi_start = dec_data[:, 0]
             azi_stop = dec_data[:, 2]
-            # correct elevation for negative angles
-            # see https://github.com/wradlib/wradlib/issues/560
             ele_start = dec_data[:, 1]
-            ele_start[ele_start > 180] -= 360
             ele_stop = dec_data[:, 3]
-            ele_stop[ele_stop > 180] -= 360
 
             if self.rawdata:
                 # raw BIN2 counts, not degrees: keep the previous arithmetic
@@ -3886,7 +3892,13 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
                 az[az >= 360] -= 360
             else:
                 az = _azimuth_centers(azi_start, azi_stop)
-            el = (ele_start + ele_stop) / 2.0
+                # correct elevation for negative angles
+                # see https://github.com/wradlib/wradlib/issues/560
+                # (raw BIN2 counts are kept as stored, #635)
+                ele_start[ele_start > 180] -= 360
+                ele_stop[ele_stop > 180] -= 360
+            # raw BIN2 counts are int16: their sum wraps from 16384 (90 deg)
+            el = (ele_start.astype(np.float64) + ele_stop) / 2.0
 
             sweep_data["azi_start"] = azi_start
             sweep_data["azi_stop"] = azi_stop
@@ -4398,13 +4410,17 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         decode_timedelta=None,
         group=None,
         lock=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store = IrisStore.open(
             filename_or_obj,
             group=group,
@@ -4447,7 +4463,7 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
 
         # todo: could be optimized
-        if first_dim == "time":
+        if ray_dim == "time":
             ds = ds.swap_dims({dim0: "time"})
             ds = ds.sortby("time")
         else:
@@ -4475,7 +4491,8 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         lock=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -4484,6 +4501,9 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         sweeps = _resolve_sweeps(sweep, lambda: _get_iris_group_names(filename_or_obj))
 
         ds_kwargs = dict(
@@ -4495,7 +4515,7 @@ class IrisBackendEntrypoint(BackendEntrypoint):
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
             lock=lock,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             fix_second_angle=fix_second_angle,
             site_as_coords=site_coords,

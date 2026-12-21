@@ -76,7 +76,7 @@ def fix_angle(ds):
 ### Read example data with one additional ray
 
 ```{code-cell}
-ds0 = xr.open_dataset(filename, group="sweep_7", engine="gamic", first_dim="auto")
+ds0 = xr.open_dataset(filename, group="sweep_7", engine="gamic", ray_dim="auto")
 display(ds0.load())
 ```
 
