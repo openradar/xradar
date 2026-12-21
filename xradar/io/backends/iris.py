@@ -67,6 +67,8 @@ from ...model import (
     get_longitude_attrs,
     get_range_attrs,
     moment_attrs,
+    radar_calibration_subgroup,
+    radar_parameters_subgroup,
     sweep_vars_mapping,
 )
 from .common import (
@@ -77,6 +79,7 @@ from .common import (
     _apply_site_as_coords,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _fspath,
     _get_reindex_coord,
@@ -86,6 +89,7 @@ from .common import (
     _open_sweeps,
     _read_head,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 IRIS_LOCK = SerializableLock()
@@ -176,6 +180,33 @@ def decode_bin_angle(bin_angle, mode=None):
     return 360.0 * bin_angle / 2 ** (mode * 8)
 
 
+def _azimuth_centers(start, stop):
+    """Beam center azimuth of each ray from its start and stop azimuth.
+
+    Works for either rotation direction (sector sweeps alternate): a ray
+    across north is unwrapped the shorter way round.
+    A ray exactly 180 degrees wide is ambiguous and is not unwrapped.
+
+    Parameters
+    ----------
+    start, stop : :class:`numpy:numpy.ndarray`
+        Start and stop azimuth of each ray in degrees, [0, 360).
+
+    Returns
+    -------
+    az : :class:`numpy:numpy.ndarray`
+        Beam center azimuth in degrees, [0, 360).
+    """
+    # at most one applies: a clockwise or a counter-clockwise ray across north
+    stop = np.where(start - stop > 180, stop + 360, stop)
+    stop = np.where(stop - start > 180, stop - 360, stop)
+    az = (start + stop) / 2.0
+    # negatives first: one closer to 0 than half an ulp rounds up to 360
+    az[az < 0] += 360
+    az[az >= 360] -= 360
+    return az
+
+
 def decode_array(data, scale=1.0, offset=0, offset2=0, tofloat=False, mask=None):
     """Decode data array.
 
@@ -218,9 +249,8 @@ def _decode_linear(data, scale=1.0, offset=0, offset2=0, tofloat=False, mask=Non
         no_data = caller_mask if no_data is None else no_data | caller_mask
     if tofloat:
         data = to_float(data)
-    # numpy 2 changed casting rules
-    # so we need to cast to float beforehand
-    values = np.asarray((data.astype(np.float64) + offset) / scale + offset2)
+    # numpy 2 changed casting rules: cast to float first, float32 as declared
+    values = np.asarray((data.astype(np.float32) + offset) / scale + offset2)
     if no_data is not None:
         values[no_data] = np.nan
     return values, no_data
@@ -294,7 +324,7 @@ def decode_kdp(data, **kwargs):
     wavelength = kwargs.pop("wavelength")
     zero = data == -128
     not_available = (data == 0) | (data == -1)
-    data = data.astype(np.float64)
+    data = data.astype(np.float32)
     data[not_available] = np.nan
     data = -0.25 * np.sign(data) * 600 ** ((127 - np.abs(data)) / 126.0)
     data /= wavelength
@@ -325,6 +355,7 @@ def decode_sqi(data, **kwargs):
 
     See 4.4.39 p.84
     """
+    kwargs.setdefault("mask", 0)
     values, no_data = _decode_linear(data, **kwargs)
     return _masked(np.sqrt(values), no_data)
 
@@ -507,18 +538,61 @@ def _moment_names(type_names):
 
     Types map through ``iris_mapping``. When two types of one sweep map to
     the same name (e.g. the 1- and 2-byte flavors ``DB_DBZ`` and
-    ``DB_DBZ2`` both map to ``DBZH``), the first keeps the CfRadial name and
-    each later one keeps its Sigmet name, so no moment is lost.
+    ``DB_DBZ2`` both map to ``DBZH``), the last one keeps the CfRadial name
+    and each earlier one its Sigmet name, so no moment is lost. Types come in
+    ascending order, where the finer 2-byte flavor is the later one.
     """
+    type_names = list(type_names)
     names = []
-    for type_name in type_names:
+    for type_name in reversed(type_names):
         name = iris_mapping.get(type_name, type_name)
         if name in names:
             name = type_name
-        if name in names:
+        if name in names or type_names.count(type_name) > 1:
             raise ValueError(f"data type {type_name!r} appears twice in one sweep")
         names.append(name)
-    return names
+    return names[::-1]
+
+
+def _sweep_mode(scan_mode):
+    """FM301 ``sweep_mode`` of an IRIS ``antenna_scan_mode``: 1 (PPI sector) is
+    ``sector``, 2 (RHI) is ``rhi``, anything else ``azimuth_surveillance``."""
+    return {1: "sector", 2: "rhi"}.get(scan_mode, "azimuth_surveillance")
+
+
+def _first_bin_cm(task_range_info):
+    """Range of the first gate center in cm: a first bin of 0 is the start
+    of the first gate, its center half a step out."""
+    first = task_range_info["range_first_bin"]
+    return first if first else task_range_info["step_output_bins"] / 2
+
+
+def _range_centers(task_range_info):
+    """Range gate centers (m, float32) from an IRIS ``task_range_info``.
+
+    One center per output bin up to ``range_last_bin``, computed in float64
+    and rounded to float32 once: float32 centimetres step by 2 cm beyond
+    2**24 cm (about 168 km).
+    """
+    step = task_range_info["step_output_bins"]
+    last = task_range_info["range_last_bin"]
+    if not task_range_info["range_first_bin"]:
+        last += step
+    rng = np.arange(_first_bin_cm(task_range_info), last + step, step, "float64")
+    return (rng[: task_range_info["number_output_bins"]] / 1e2).astype("float32")
+
+
+def _range_attrs(task_range_info):
+    """CF ``range`` attributes in metres from an IRIS ``task_range_info``,
+    whose range fields are in cm (#525)."""
+    attrs = get_range_attrs()
+    if task_range_info["variable_range_bin_spacing_flag"]:
+        attrs["spacing_is_constant"] = "false"
+    else:
+        attrs["meters_between_gates"] = task_range_info["step_output_bins"] / 1e2
+        attrs["spacing_is_constant"] = "true"
+    attrs["meters_to_center_of_first_gate"] = _first_bin_cm(task_range_info) / 1e2
+    return attrs
 
 
 def _data_types_from_dsp_mask(words):
@@ -552,7 +626,9 @@ def _check_identifier(identifier):
 @contextlib.contextmanager
 def _get_iris_memmap_handle(filename):
     if isinstance(filename, str):
-        yield np.memmap(open(filename, "rb"), mode="r")
+        # the memmap keeps its own mapping, the file object can be closed
+        with open(filename, "rb") as fp:
+            yield np.memmap(fp, mode="r")
     elif isinstance(filename, io.BytesIO):
         # only read first record
         yield np.frombuffer(filename.read(RECORD_BYTES), dtype=np.uint8)
@@ -1552,7 +1628,7 @@ TASK_CALIB_INFO = OrderedDict(
         ("vertical_noise_calibration", SINT2),
         ("horizontal_radar_constant", SINT2),
         ("vertical_radar_constant", SINT2),
-        ("receiver_bandwidth", SINT2),
+        ("receiver_bandwidth", UINT2),
         ("flags_2", UINT16_T),
         ("spare_3", {"fmt": "256s"}),
     ]
@@ -2118,12 +2194,13 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "fkw": {"scale": 100.0, "offset": -32768.0, "mask": 0.0},
             },
         ),
+        # M212927EN-B Table 18 gives no size for 29 to 31 and 34: read as 16-bit words
         # Individual flag bits for each bin
-        (29, {"name": "DB_FLAGS", "func": None}),
+        (29, {"name": "DB_FLAGS", "dtype": "int16", "func": None}),
         # (See bit definitions below)
-        (30, {"name": "DB_FLAGS2", "func": None}),
+        (30, {"name": "DB_FLAGS2", "dtype": "int16", "func": None}),
         # Test of floating format
-        (31, {"name": "DB_FLOAT32", "func": None}),
+        (31, {"name": "DB_FLOAT32", "dtype": "int16", "func": None}),
         # Height (1/10 km) (1 byte)
         (
             32,
@@ -2145,7 +2222,7 @@ SIGMET_DATA_TYPES = OrderedDict(
             },
         ),
         # Data type is not applicable
-        (34, {"name": "DB_RAW", "func": None}),
+        (34, {"name": "DB_RAW", "dtype": "int16", "func": None}),
         # Wind Shear (1 byte)
         (
             35,
@@ -2163,7 +2240,7 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "name": "DB_DIVERGE2",
                 "dtype": "int16",
                 "func": decode_array,
-                "fkw": {"scale": 10e-7},
+                "fkw": {"scale": 1e7},
             },
         ),
         # Floated liquid (2 byte)
@@ -2177,9 +2254,9 @@ SIGMET_DATA_TYPES = OrderedDict(
             },
         ),
         # User type, unspecified data (1 byte)
-        (38, {"name": "DB_USER", "func": None}),
-        # Unspecified data, no color legend
-        (39, {"name": "DB_OTHER", "func": None}),
+        (38, {"name": "DB_USER", "dtype": "uint8", "func": None}),
+        # Unspecified data, no color legend (1 byte)
+        (39, {"name": "DB_OTHER", "dtype": "uint8", "func": None}),
         # Deformation (.001 10**-4) (2-byte)
         (
             40,
@@ -2187,7 +2264,7 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "name": "DB_DEFORM2",
                 "dtype": "int16",
                 "func": decode_array,
-                "fkw": {"scale": 10e-7},
+                "fkw": {"scale": 1e7},
             },
         ),
         # Vertical velocity (.01 m/s) (2-byte)
@@ -3463,7 +3540,14 @@ class IrisRecordFile(IrisFile, IrisProductHeader):
 
 
 class IrisRawFile(IrisRecordFile, IrisIngestHeader):
-    """Iris Raw File class."""
+    """Iris Raw File class.
+
+    With ``rawdata=True``, ``ele_start`` and ``ele_stop`` are the BIN2 counts
+    read as int16 (the guide types BIN2 as uint16), so elevations below 0
+    degrees are negative counts. ``elevation`` is their mean. Degrees are
+    ``360 * count / 2**16`` (IRIS Programming Guide M212927EN-B, 4.2). Cast
+    int16 counts to a wider type first: the product overflows.
+    """
 
     product_identifier = ["RAW"]
 
@@ -3795,21 +3879,26 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
             dec_data = self.decode_data(raw_data[:, :4], BIN2)
             azi_start = dec_data[:, 0]
             azi_stop = dec_data[:, 2]
-            # correct elevation for negative angles
-            # see https://github.com/wradlib/wradlib/issues/560
             ele_start = dec_data[:, 1]
-            ele_start[ele_start > 180] -= 360
             ele_stop = dec_data[:, 3]
-            ele_stop[ele_stop > 180] -= 360
 
-            # calculate beam center values
-            # find locations with reasonable difference
-            zero_index = np.where(azi_start - azi_stop > 5)
-            azi_stop2 = azi_stop.copy()
-            azi_stop2[zero_index[0]] += 360
-            az = (azi_start + azi_stop2) / 2.0
-            az[az >= 360] -= 360
-            el = (ele_start + ele_stop) / 2.0
+            if self.rawdata:
+                # raw BIN2 counts, not degrees: keep the previous arithmetic
+                # (counter-clockwise rays are not handled)
+                zero_index = np.where(azi_start - azi_stop > 5)
+                azi_stop2 = azi_stop.copy()
+                azi_stop2[zero_index[0]] += 360
+                az = (azi_start + azi_stop2) / 2.0
+                az[az >= 360] -= 360
+            else:
+                az = _azimuth_centers(azi_start, azi_stop)
+                # correct elevation for negative angles
+                # see https://github.com/wradlib/wradlib/issues/560
+                # (raw BIN2 counts are kept as stored, #635)
+                ele_start[ele_start > 180] -= 360
+                ele_stop[ele_stop > 180] -= 360
+            # raw BIN2 counts are int16: their sum wraps from 16384 (90 deg)
+            el = (ele_start.astype(np.float64) + ele_stop) / 2.0
 
             sweep_data["azi_start"] = azi_start
             sweep_data["azi_stop"] = azi_stop
@@ -4026,7 +4115,12 @@ class IrisArrayWrapper(BackendArray):
             data = self.datastore.ds["sweep_data"][self.name][key]
         # decoders mask no-data bins with NaN under the mask (#467); filling
         # keeps them NaN even for a decoder that leaves something else (#462)
-        return np.ma.filled(data, np.nan)
+        data = np.ma.filled(data, np.nan)
+        # return the declared dtype, also where a decoder (decode_bin_angle for
+        # elevation) computes in float64
+        if self.dtype.kind == "f":
+            data = data.astype(self.dtype, copy=False)
+        return data
 
     def __getitem__(self, key):
         return indexing.explicit_indexing_adapter(
@@ -4035,6 +4129,43 @@ class IrisArrayWrapper(BackendArray):
             indexing.IndexingSupport.BASIC,
             self._getitem,
         )
+
+
+# IRIS Programming Guide M212927EN-B, 4.3.50 (task_calib_info) and 4.3.57
+# (task_misc_info), mapped to the CfRadial 2.1 names of radar_calibration
+# (Section 7.3) and radar_parameters (Section 7.1).
+# (block, field) of the task configuration: (xradar name, multiplier, divisor).
+# A value of 0 is an unset configuration (the manual's summary of such a task
+# prints "Radar constant: 0.00/0.00 dB, Receiver bandwidth 0 kHz") and is left
+# out. The I0 cal values of task_calib_info are not mapped: they are not the
+# calibrated noise of CfRadial's ``i0_dbm_hc`` (for cor-main the I0 cal value is
+# -108.66 dBm, the noise at calibration -81.40 dBm).
+_IRIS_METADATA = {
+    # 1/100 dB
+    ("task_calib_info", "horizontal_radar_constant"): ("radar_constant_h", 1, 100),
+    ("task_calib_info", "vertical_radar_constant"): ("radar_constant_v", 1, 100),
+    # noise at calibration, 1/100 dBm
+    ("task_calib_info", "horizontal_noise_calibration"): ("noise_hc", 1, 100),
+    ("task_calib_info", "vertical_noise_calibration"): ("noise_vc", 1, 100),
+    # degrees
+    ("task_misc_info", "horizontal_beam_width"): ("radar_beam_width_h", 1, 1),
+    ("task_misc_info", "vertical_beam_width"): ("radar_beam_width_v", 1, 1),
+    # kHz, as s-1
+    ("task_calib_info", "receiver_bandwidth"): ("radar_receiver_bandwidth", 1000, 1),
+    # pulse width of the task (4.3.52, task_dsp_info), 1/100 us as s: the radar
+    # constant and the noise belong to it
+    ("task_dsp_info", "pulse_width"): ("pulse_width", 1, 100_000_000),
+}
+_IRIS_UNITS = {
+    "radar_constant_h": "dB",
+    "radar_constant_v": "dB",
+    "noise_hc": "dBm",
+    "noise_vc": "dBm",
+    "radar_beam_width_h": "degrees",
+    "radar_beam_width_v": "degrees",
+    "radar_receiver_bandwidth": "s-1",
+    "pulse_width": "s",
+}
 
 
 class IrisStore(_ManagedStoreMixin, AbstractDataStore):
@@ -4085,7 +4216,7 @@ class IrisStore(_ManagedStoreMixin, AbstractDataStore):
         if mname is None:
             mname = iris_mapping.get(name, name)
         # CF attrs of the mapped moment, also when a colliding type keeps its
-        # Sigmet name (DB_DBZ2 next to DB_DBZ is still reflectivity)
+        # Sigmet name (DB_DBZ next to DB_DBZ2 is still reflectivity)
         mapping = sweep_vars_mapping.get(iris_mapping.get(name, name), {})
         attrs = {key: mapping[key] for key in moment_attrs if key in mapping}
         if name in ["DB_HCLASS", "DB_HCLASS2"]:
@@ -4127,7 +4258,7 @@ class IrisStore(_ManagedStoreMixin, AbstractDataStore):
         dim = self.root.first_dimension
 
         # get coordinates from IrisFile
-        sweep_mode = "azimuth_surveillance" if dim == "azimuth" else "rhi"
+        sweep_mode = _sweep_mode(self.root.scan_mode)
         # align with CfRadial2 convention
         sweep_number = self._group - 1
         prt_mode = "not_set"
@@ -4136,26 +4267,8 @@ class IrisStore(_ManagedStoreMixin, AbstractDataStore):
         lon, lat, alt = self.root.site_coords
 
         task = self.root.ingest_header["task_configuration"]["task_range_info"]
-        range_first_bin = task["range_first_bin"]
-        range_last_bin = task["range_last_bin"]
-        if range_first_bin == 0:
-            range_first_bin = task["step_output_bins"] / 2
-            range_last_bin += task["step_output_bins"]
-        rng = (
-            np.arange(
-                range_first_bin,
-                range_last_bin + task["step_output_bins"],
-                task["step_output_bins"],
-                dtype="float32",
-            )[: task["number_output_bins"]]
-            / 1e2
-        )
-        range_attrs = get_range_attrs()
-        range_attrs["meters_between_gates"] = task["step_output_bins"] / 2
-        range_attrs["spacing_is_constant"] = (
-            "false" if task["variable_range_bin_spacing_flag"] else "true"
-        )
-        range_attrs["meters_to_center_of_first_gate"] = task["range_first_bin"]
+        rng = _range_centers(task)
+        range_attrs = _range_attrs(task)
 
         rtime = Variable((dim,), rtime, rtime_attrs, encoding)
 
@@ -4212,7 +4325,7 @@ class IrisStore(_ManagedStoreMixin, AbstractDataStore):
         attributes["source"] = "Sigmet"
         attributes["scan_name"] = self.root.product_hdr["product_configuration"][
             "task_name"
-        ]
+        ].strip()
         attributes["instrument_name"] = self.root.ingest_header["ingest_configuration"][
             "site_name"
         ].strip()
@@ -4220,6 +4333,37 @@ class IrisStore(_ManagedStoreMixin, AbstractDataStore):
             "task_end_info"
         ]["task_description"]
         return FrozenDict(attributes)
+
+    def _task_metadata(self):
+        """Values of the task configuration with their xradar names; 0 is an
+        unset configuration."""
+        task = self.root.ingest_header["task_configuration"]
+        return {
+            name: value * multiplier / divisor
+            for (block, field), (name, multiplier, divisor) in _IRIS_METADATA.items()
+            if (value := task.get(block, {}).get(field))
+        }
+
+    def get_calibration_parameters(self):
+        """Calibration values of the task configuration, with their xradar names."""
+        return FrozenDict(
+            {
+                name: value
+                for name, value in self._task_metadata().items()
+                if name in radar_calibration_subgroup
+            }
+        )
+
+    def get_radar_parameters(self):
+        """Beam widths and receiver bandwidth of the task configuration, with
+        their xradar names."""
+        return FrozenDict(
+            {
+                name: value
+                for name, value in self._task_metadata().items()
+                if name in radar_parameters_subgroup
+            }
+        )
 
 
 def _get_iris_group_names(filename):
@@ -4266,13 +4410,17 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         decode_timedelta=None,
         group=None,
         lock=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store = IrisStore.open(
             filename_or_obj,
             group=group,
@@ -4315,7 +4463,7 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
 
         # todo: could be optimized
-        if first_dim == "time":
+        if ray_dim == "time":
             ds = ds.swap_dims({dim0: "time"})
             ds = ds.sortby("time")
         else:
@@ -4323,6 +4471,8 @@ class IrisBackendEntrypoint(BackendEntrypoint):
 
         # assign geo-coords
         ds = _apply_site_as_coords(ds, site_as_coords)
+        ds.attrs.update(store.get_calibration_parameters())
+        ds.attrs.update(store.get_radar_parameters())
 
         # ensure close works
         ds._close = store.close
@@ -4341,7 +4491,8 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         lock=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -4350,6 +4501,9 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         sweeps = _resolve_sweeps(sweep, lambda: _get_iris_group_names(filename_or_obj))
 
         ds_kwargs = dict(
@@ -4361,7 +4515,7 @@ class IrisBackendEntrypoint(BackendEntrypoint):
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
             lock=lock,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             fix_second_angle=fix_second_angle,
             site_as_coords=site_coords,
@@ -4372,7 +4526,7 @@ class IrisBackendEntrypoint(BackendEntrypoint):
             sweeps,
         )
         return _build_groups_dict(
-            ls_ds, optional=optional, optional_groups=optional_groups
+            ls_ds, optional=optional, optional_groups=optional_groups, units=_IRIS_UNITS
         )
 
     def open_datatree(self, filename_or_obj, **kwargs):

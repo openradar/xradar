@@ -49,6 +49,7 @@ from .common import (
     SITE_COORDS_PARAM_DOC,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _fspath,
     _input_kind,
@@ -57,6 +58,7 @@ from .common import (
     _open_sweeps,
     _read_head,
     _resolve_single_sweep,
+    _validate_ray_dim,
 )
 
 __all__ = [
@@ -185,6 +187,11 @@ variable_attr_dict["velocity"]["dims"] = ("time", "range")
 variable_attr_dict["latitude"]["dims"] = ()
 variable_attr_dict["longitude"]["dims"] = ()
 variable_attr_dict["altitude"]["dims"] = ()
+variable_attr_dict["sweep_mode"] = {"dims": ()}
+variable_attr_dict["sweep_number"] = {"dims": ()}
+variable_attr_dict["sweep_fixed_angle"] = {"dims": ()}
+variable_attr_dict["follow_mode"] = {"dims": ()}
+variable_attr_dict["prt_mode"] = {"dims": ()}
 
 
 def _parse_spectra_line(input_str, num_gates):
@@ -462,6 +469,13 @@ class MRR2File:
 
         self._data["azimuth"] = np.zeros_like(self._data["time"])
         self._data["elevation"] = 90 * np.ones_like(self._data["time"])
+        # mandatory sweep metadata of the single vertically pointing sweep,
+        # follow_mode and prt_mode are not in the file, "not_set" as for the other readers
+        self._data["sweep_mode"] = np.array("vertical_pointing", dtype="|S32")
+        self._data["sweep_number"] = np.array(0)
+        self._data["sweep_fixed_angle"] = np.array(90.0, dtype="float32")
+        self._data["follow_mode"] = np.array("not_set")
+        self._data["prt_mode"] = np.array("not_set")
         self._data["time"] = np.array(self._data["time"])
         temp_drops = None
         temp_number = None
@@ -499,7 +513,11 @@ class MRR2ArrayWrapper(BackendArray):
     ):
         self.data = data
         self.shape = data.shape
-        self.dtype = np.dtype("float64")
+        # scalars (sweep metadata) and strings keep their dtype
+        if data.ndim == 0 or data.dtype.kind == "S":
+            self.dtype = data.dtype
+        else:
+            self.dtype = np.dtype("float64")
 
     def __getitem__(self, key: tuple):
         return indexing.explicit_indexing_adapter(
@@ -580,9 +598,9 @@ class MRRBackendEntrypoint(BackendEntrypoint):
 
     Keyword Arguments
     -----------------
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     site_as_coords : bool
         Attach radar site-coordinates to Dataset, defaults to ``True``.
@@ -617,10 +635,14 @@ class MRRBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store_entrypoint = StoreBackendEntrypoint()
 
         store = MRR2DataStore.open(
@@ -668,12 +690,16 @@ class MRRBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         site_coords=True,
         sweep=None,
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         sweeps = _resolve_single_sweep(sweep, "Metek MRR")
 
         ds_kwargs = dict(
@@ -688,7 +714,7 @@ class MRRBackendEntrypoint(BackendEntrypoint):
             invalid_netcdf=invalid_netcdf,
             phony_dims=phony_dims,
             decode_vlen_strings=decode_vlen_strings,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             site_as_coords=site_coords,
         )
 

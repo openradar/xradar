@@ -9,7 +9,6 @@ import h5py
 import numpy as np
 import pytest
 import xarray as xr
-from open_radar_data import DATASETS
 
 import xradar.io
 from tests import skip_import
@@ -32,7 +31,7 @@ from xradar.model import (
 
 def test_open_cfradial1_datatree(cfradial1_file, closing):
     dtree = closing(
-        open_cfradial1_datatree(cfradial1_file, first_dim="time", site_as_coords=False)
+        open_cfradial1_datatree(cfradial1_file, ray_dim="time", site_as_coords=False)
     )
     attrs = dtree.attrs
 
@@ -54,7 +53,7 @@ def test_open_cfradial1_datatree(cfradial1_file, closing):
     assert rvars["time_coverage_start"] == b"2008-06-04T00:15:03Z"
     assert rvars["time_coverage_end"] == b"2008-06-04T00:22:17Z"
     # station coords are now coordinates on root, not data_vars
-    rcoords = dtree.ds.coords
+    rcoords = dtree.dataset.coords
     np.testing.assert_almost_equal(rcoords["latitude"].values, np.array(22.526699))
     np.testing.assert_almost_equal(rcoords["longitude"].values, np.array(120.4335022))
     np.testing.assert_almost_equal(rcoords["altitude"].values, np.array(45.0000018))
@@ -68,7 +67,7 @@ def test_open_cfradial1_datatree(cfradial1_file, closing):
         # only iterate sweep groups
         if "sweep" not in grp:
             continue
-        ds = dtree[grp].ds
+        ds = dtree[grp].dataset
         i = ds.sweep_number.values
         assert i == int(grp[7:])
         assert dict(ds.sizes) == {"time": azimuths[i], "range": ranges[i]}
@@ -130,7 +129,7 @@ def test_open_odim_datatree(odim_file, closing):
     assert rvars["time_coverage_start"] == "2018-12-20T06:06:28Z"
     assert rvars["time_coverage_end"] == "2018-12-20T06:10:42Z"
     # station coords are now coordinates on root, not data_vars
-    rcoords = dtree.ds.coords
+    rcoords = dtree.dataset.coords
     np.testing.assert_almost_equal(rcoords["latitude"].values, np.array(-33.7008018))
     np.testing.assert_almost_equal(rcoords["longitude"].values, np.array(151.2089996))
     np.testing.assert_almost_equal(rcoords["altitude"].values, np.array(195.0))
@@ -171,7 +170,7 @@ def test_open_odim_datatree(odim_file, closing):
         200,
     ]
     for i, grp in enumerate(dtree.match("sweep_*")):
-        ds = dtree[grp].ds
+        ds = dtree[grp].dataset
         assert dict(ds.sizes) == {"azimuth": azimuths[i], "range": ranges[i]}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -189,18 +188,18 @@ def test_open_odim_datatree(odim_file, closing):
         assert ds.sweep_number.values == int(grp[6:])
 
 
-@pytest.mark.parametrize("first_dim", ["auto", "time"])
+@pytest.mark.parametrize("ray_dim", ["auto", "time"])
 @pytest.mark.parametrize("fix_second_angle", [False, True])
-def test_open_odim_dataset(odim_file, first_dim, fix_second_angle):
+def test_open_odim_dataset(odim_file, ray_dim, fix_second_angle):
     # open first sweep group
     with xr.open_dataset(
         odim_file,
         group="sweep_0",
         engine="odim",
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         fix_second_angle=fix_second_angle,
     ) as ds:
-        dim0 = "time" if first_dim == "time" else "azimuth"
+        dim0 = "time" if ray_dim == "time" else "azimuth"
         assert dict(ds.sizes) == {dim0: 360, "range": 1200}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -212,7 +211,7 @@ def test_open_odim_dataset(odim_file, first_dim, fix_second_angle):
         odim_file,
         group="sweep_11",
         engine="odim",
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         fix_second_angle=fix_second_angle,
     ) as ds:
         assert dict(ds.sizes) == {dim0: 360, "range": 280}
@@ -278,7 +277,7 @@ def test_open_gamic_datatree(gamic_file, closing):
     assert rvars["time_coverage_start"] == "2018-06-01T05:40:47Z"
     assert rvars["time_coverage_end"] == "2018-06-01T05:44:16Z"
     # station coords are now coordinates on root, not data_vars
-    rcoords = dtree.ds.coords
+    rcoords = dtree.dataset.coords
     np.testing.assert_almost_equal(rcoords["latitude"].values, np.array(50.9287272))
     np.testing.assert_almost_equal(rcoords["longitude"].values, np.array(6.4569489))
     np.testing.assert_almost_equal(rcoords["altitude"].values, np.array(310.0))
@@ -324,7 +323,7 @@ def test_open_gamic_datatree(gamic_file, closing):
         1000,
     ]
     for i, grp in enumerate(dtree.match("sweep_*")):
-        ds = dtree[grp].ds
+        ds = dtree[grp].dataset
         assert dict(ds.sizes) == {"azimuth": azimuths[i], "range": ranges[i]}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -342,18 +341,18 @@ def test_open_gamic_datatree(gamic_file, closing):
         assert ds.sweep_number == i
 
 
-@pytest.mark.parametrize("first_dim", ["auto", "time"])
+@pytest.mark.parametrize("ray_dim", ["auto", "time"])
 @pytest.mark.parametrize("fix_second_angle", [False, True])
-def test_open_gamic_dataset(gamic_file, first_dim, fix_second_angle):
+def test_open_gamic_dataset(gamic_file, ray_dim, fix_second_angle):
     # open first sweep group
     with xr.open_dataset(
         gamic_file,
         group="sweep_0",
         engine="gamic",
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         fix_second_angle=fix_second_angle,
     ) as ds:
-        dim0 = "time" if first_dim == "time" else "azimuth"
+        dim0 = "time" if ray_dim == "time" else "azimuth"
         assert dict(ds.sizes) == {dim0: 361, "range": 360}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -378,7 +377,7 @@ def test_open_gamic_dataset(gamic_file, first_dim, fix_second_angle):
         gamic_file,
         group="sweep_9",
         engine="gamic",
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         fix_second_angle=fix_second_angle,
     ) as ds:
         assert dict(ds.sizes) == {dim0: 360, "range": 1000}
@@ -437,7 +436,7 @@ def test_open_gamic_dataset_reindex(gamic_file):
 
 def test_open_furuno_scn_dataset(furuno_scn_file):
     # open sweep group
-    with xr.open_dataset(furuno_scn_file, first_dim="time", engine="furuno") as ds:
+    with xr.open_dataset(furuno_scn_file, ray_dim="time", engine="furuno") as ds:
         assert dict(ds.sizes) == {"time": 1376, "range": 602}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -473,7 +472,7 @@ def test_open_furuno_scn_dataset(furuno_scn_file):
 
 def test_open_furuno_scnx_dataset(furuno_scnx_file):
     # open sweep group
-    with xr.open_dataset(furuno_scnx_file, first_dim="time", engine="furuno") as ds:
+    with xr.open_dataset(furuno_scnx_file, ray_dim="time", engine="furuno") as ds:
         assert dict(ds.sizes) == {"time": 722, "range": 936}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -523,7 +522,7 @@ def test_open_rainbow_datatree(rainbow_file):
     assert rvars["time_coverage_start"] == "2013-05-10T00:00:06Z"
     assert rvars["time_coverage_end"] == "2013-05-10T00:03:14Z"
     # station coords are now coordinates on root, not data_vars
-    rcoords = dtree.ds.coords
+    rcoords = dtree.dataset.coords
     np.testing.assert_almost_equal(rcoords["latitude"].values, np.array(50.856633))
     np.testing.assert_almost_equal(rcoords["longitude"].values, np.array(6.379967))
     np.testing.assert_almost_equal(rcoords["altitude"].values, np.array(116.7))
@@ -551,7 +550,7 @@ def test_open_rainbow_datatree(rainbow_file):
     azimuths = [361] * 14
     ranges = [400] * 14
     for i, grp in enumerate(dtree.match("sweep_*")):
-        ds = dtree[grp].ds
+        ds = dtree[grp].dataset
         assert dict(ds.sizes) == {"azimuth": azimuths[i], "range": ranges[i]}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -595,7 +594,7 @@ def test_open_rainbow_dataset(rainbow_file):
         rainbow_file,
         group="sweep_13",
         engine="rainbow",
-        backend_kwargs=dict(first_dim="time"),
+        backend_kwargs=dict(ray_dim="time"),
     ) as ds:
         assert dict(ds.sizes) == {"time": 361, "range": 400}
         assert ds.sweep_number == 13
@@ -616,7 +615,7 @@ def test_open_iris_datatree(iris0_file):
     assert rvars["time_coverage_start"] == "2013-11-25T10:55:04Z"
     assert rvars["time_coverage_end"] == "2013-11-25T10:59:24Z"
     # station coords are now coordinates on root, not data_vars
-    rcoords = dtree.ds.coords
+    rcoords = dtree.dataset.coords
     np.testing.assert_almost_equal(rcoords["latitude"].values, np.array(9.331))
     np.testing.assert_almost_equal(rcoords["longitude"].values, np.array(-75.2829999))
     np.testing.assert_almost_equal(rcoords["altitude"].values, np.array(143.0))
@@ -646,7 +645,7 @@ def test_open_iris_datatree(iris0_file):
     ranges = [664] * 10
     i = 0
     for grp in dtree.match("sweep_*"):
-        ds = dtree[grp].ds
+        ds = dtree[grp].dataset
         assert dict(ds.sizes) == {"azimuth": azimuths[i], "range": ranges[i]}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -701,7 +700,7 @@ def test_open_iris0_dataset(iris0_file):
         iris0_file,
         group="sweep_9",
         engine="iris",
-        backend_kwargs=dict(first_dim="time"),
+        backend_kwargs=dict(ray_dim="time"),
     ) as ds:
         assert dict(ds.sizes) == {"time": 360, "range": 664}
         assert ds.sweep_number == 9
@@ -730,7 +729,7 @@ def test_open_iris1_dataset(iris1_file):
         iris1_file,
         group="sweep_0",
         engine="iris",
-        backend_kwargs=dict(first_dim="time"),
+        backend_kwargs=dict(ray_dim="time"),
     ) as ds:
         assert dict(ds.sizes) == {"time": 359, "range": 833}
         assert ds.sweep_number == 0
@@ -750,7 +749,7 @@ def test_odim_roundtrip(odim_file2, temp_file, compression, compression_opts, cl
     )
     dtree2 = closing(open_odim_datatree(temp_file, reindex_angle=False))
     for d0, d1 in zip(dtree.groups, dtree2.groups):
-        xr.testing.assert_equal(dtree[d0].ds, dtree2[d1].ds)
+        xr.testing.assert_equal(dtree[d0].dataset, dtree2[d1].dataset)
 
 
 def test_odim_optional_how(odim_file2, make_temp_file, closing):
@@ -819,8 +818,8 @@ def test_write_odim_source_from_attrs(odim_file, odim_file2, make_temp_file, clo
         xradar.io.to_odim(dtree, make_temp_file())
 
 
-def test_write_odim_source_all_identifiers(make_temp_file, closing):
-    dtree = closing(open_odim_datatree(DATASETS.fetch("202506090955_fianj_PVOL.h5")))
+def test_write_odim_source_all_identifiers(odim_file4, make_temp_file, closing):
+    dtree = closing(open_odim_datatree(odim_file4))
     temp_file = make_temp_file()
     xradar.io.to_odim(dtree, temp_file)
     with h5py.File(temp_file) as f:
@@ -886,7 +885,9 @@ def test_odim_total_power_roundtrip(odim_file, tmp_path):
         ]
     assert "TH" in quantities and "DBTH" not in quantities
     dtree2 = open_odim_datatree(path)
-    xr.testing.assert_equal(dtree2["sweep_0"].ds.DBTH, dtree["sweep_0"].ds.DBTH)
+    xr.testing.assert_equal(
+        dtree2["sweep_0"].dataset.DBTH, dtree["sweep_0"].dataset.DBTH
+    )
 
 
 def test_write_odim_source(rainbow_file2, temp_file):
@@ -964,7 +965,7 @@ def test_open_datamet_datatree(datamet_file):
     assert rvars["time_coverage_start"] == "2019-07-10T07:00:00Z"
     assert rvars["time_coverage_end"] == "2019-07-10T07:00:00Z"
     # station coords are now coordinates on root, not data_vars
-    rcoords = dtree.ds.coords
+    rcoords = dtree.dataset.coords
     np.testing.assert_almost_equal(rcoords["latitude"].values, np.array(41.9394))
     np.testing.assert_almost_equal(rcoords["longitude"].values, np.array(14.6208))
     np.testing.assert_almost_equal(rcoords["altitude"].values, np.array(710))
@@ -976,7 +977,7 @@ def test_open_datamet_datatree(datamet_file):
     ranges = [493, 493, 493, 664, 832, 832, 1000, 1000, 1332, 1332, 1332]
     i = 0
     for grp in dtree.match("sweep_*"):
-        ds = dtree[grp].ds
+        ds = dtree[grp].dataset
         assert dict(ds.sizes) == {"azimuth": azimuths[i], "range": ranges[i]}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -1003,9 +1004,9 @@ def test_open_datamet_datatree(datamet_file):
     assert len(dtree.groups) == 3
 
 
-@pytest.mark.parametrize("first_dim", ["time", "auto"])
-def test_cfradfial2_roundtrip(cfradial1_file, make_temp_file, first_dim, closing):
-    dtree0 = closing(open_cfradial1_datatree(cfradial1_file, first_dim=first_dim))
+@pytest.mark.parametrize("ray_dim", ["time", "auto"])
+def test_cfradfial2_roundtrip(cfradial1_file, make_temp_file, ray_dim, closing):
+    dtree0 = closing(open_cfradial1_datatree(cfradial1_file, ray_dim=ray_dim))
     # first write to cfradial2
     outfile = make_temp_file()
     xradar.io.to_cfradial2(dtree0.copy(), outfile)
@@ -1019,17 +1020,17 @@ def test_cfradfial2_roundtrip(cfradial1_file, make_temp_file, first_dim, closing
             # check equality
             for d0, d1, d2 in zip(dtree0.groups, dtree1.groups, dtree2.groups):
                 if "sweep" in d0:
-                    if first_dim == "auto":
-                        first_dim = "azimuth"
-                    assert first_dim in dtree0[d0].dims
+                    if ray_dim == "auto":
+                        ray_dim = "azimuth"
+                    assert ray_dim in dtree0[d0].dims
                     assert "time" in dtree1[d1].dims
                     assert "time" in dtree2[d2].dims
-                xr.testing.assert_equal(dtree1[d1].ds, dtree2[d2].ds)
+                xr.testing.assert_equal(dtree1[d1].dataset, dtree2[d2].dataset)
 
 
 def test_cfradial_n_points_file(cfradial1n_file, closing):
     dtree = closing(
-        open_cfradial1_datatree(cfradial1n_file, first_dim="auto", site_as_coords=False)
+        open_cfradial1_datatree(cfradial1n_file, ray_dim="auto", site_as_coords=False)
     )
     attrs = dtree.attrs
 
@@ -1048,7 +1049,7 @@ def test_cfradial_n_points_file(cfradial1n_file, closing):
     assert rvars["time_coverage_start"] == b"2024-05-22T16:00:47Z"
     assert rvars["time_coverage_end"] == b"2024-05-22T16:03:20Z"
     # station coords are now coordinates on root, not data_vars
-    rcoords = dtree.ds.coords
+    rcoords = dtree.dataset.coords
     np.testing.assert_almost_equal(rcoords["latitude"].values, np.array(45.6272661))
     np.testing.assert_almost_equal(rcoords["longitude"].values, np.array(9.1963181))
     np.testing.assert_almost_equal(rcoords["altitude"].values, np.array(241.0))
@@ -1062,7 +1063,7 @@ def test_cfradial_n_points_file(cfradial1n_file, closing):
         # only iterate sweep groups
         if "sweep" not in grp:
             continue
-        ds = dtree[grp].ds
+        ds = dtree[grp].dataset
         i = int(ds.sweep_number.values)
         assert i == int(grp[7:])
         assert dict(ds.sizes) == {
@@ -1089,10 +1090,12 @@ def test_cfradial_n_points_file(cfradial1n_file, closing):
 
 @pytest.mark.parametrize("sweep", ["sweep_0", 0, [0, 1], ["sweep_0", "sweep_1"]])
 @pytest.mark.parametrize(
-    "nexradlevel2_files", ["nexradlevel2_gzfile", "nexradlevel2_bzfile"], indirect=True
+    "file_fixture",
+    ["nexradlevel2_gzfile", "nexradlevel2_bzfile"],
 )
-def test_open_nexradlevel2_datatree_sweep(nexradlevel2_files, sweep):
-    dtree = open_nexradlevel2_datatree(nexradlevel2_files, sweep=sweep)
+def test_open_nexradlevel2_datatree_sweep(file_fixture, request, sweep):
+    nexradlevel2_file = request.getfixturevalue(file_fixture)
+    dtree = open_nexradlevel2_datatree(nexradlevel2_file, sweep=sweep)
     if isinstance(sweep, (str, int)):
         lswp = len([sweep])
     else:
@@ -1101,10 +1104,13 @@ def test_open_nexradlevel2_datatree_sweep(nexradlevel2_files, sweep):
 
 
 @pytest.mark.parametrize(
-    "nexradlevel2_files", ["nexradlevel2_gzfile", "nexradlevel2_bzfile"], indirect=True
+    "file_fixture",
+    ["nexradlevel2_gzfile", "nexradlevel2_bzfile"],
 )
-def test_open_nexradlevel2_datatree(nexradlevel2_files):
-    dtree = open_nexradlevel2_datatree(nexradlevel2_files)
+@pytest.mark.file
+def test_open_nexradlevel2_datatree(file_fixture, request):
+    nexradlevel2_file = request.getfixturevalue(file_fixture)
+    dtree = open_nexradlevel2_datatree(nexradlevel2_file)
     # root_attrs
     attrs = dtree.attrs
     assert attrs["Conventions"] == "None"
@@ -1118,7 +1124,7 @@ def test_open_nexradlevel2_datatree(nexradlevel2_files):
     assert rvars["time_coverage_start"] == "2016-06-01T15:00:25Z"
     assert rvars["time_coverage_end"] == "2016-06-01T15:06:06Z"
     # station coords are now coordinates on root, not data_vars
-    rcoords = dtree.ds.coords
+    rcoords = dtree.dataset.coords
     np.testing.assert_almost_equal(rcoords["latitude"].values, np.array(33.65414047))
     np.testing.assert_almost_equal(rcoords["longitude"].values, np.array(-101.81416321))
     np.testing.assert_almost_equal(rcoords["altitude"].values, np.array(1029))
@@ -1179,7 +1185,7 @@ def test_open_nexradlevel2_datatree(nexradlevel2_files):
     assert len(dtree.groups[1:]) == 11
     for i, grp in enumerate(dtree.match("sweep_*")):
         print(i)
-        ds = dtree[grp].ds
+        ds = dtree[grp].dataset
         assert dict(ds.sizes) == {"azimuth": azimuths[i], "range": ranges[i]}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -1199,10 +1205,13 @@ def test_open_nexradlevel2_datatree(nexradlevel2_files):
 
 @skip_import("dask")
 @pytest.mark.parametrize(
-    "nexradlevel2_files", ["nexradlevel2_gzfile", "nexradlevel2_bzfile"], indirect=True
+    "file_fixture",
+    ["nexradlevel2_gzfile", "nexradlevel2_bzfile"],
 )
-def test_nexradlevel2_dask_load(nexradlevel2_files):
-    ds = xr.open_dataset(nexradlevel2_files, group="sweep_0", engine="nexradlevel2")
+@pytest.mark.file
+def test_nexradlevel2_dask_load(file_fixture, request):
+    nexradlevel2_file = request.getfixturevalue(file_fixture)
+    ds = xr.open_dataset(nexradlevel2_file, group="sweep_0", engine="nexradlevel2")
     dsc = ds.chunk()
     dsc.load()
 
@@ -1216,10 +1225,12 @@ def test_iris_dask_load(iris0_file):
 
 @pytest.mark.parametrize("sweep", ["sweep_0", 0, [0, 1], ["sweep_0", "sweep_1"]])
 @pytest.mark.parametrize(
-    "uf_files", ["uf_file_1", "uf_file_2", "uf_file_3"], indirect=True
+    "file_fixture",
+    ["uf_file_1", "uf_file_2", "uf_file_3"],
 )
-def test_open_uf_datatree_sweep(uf_files, sweep):
-    dtree = open_uf_datatree(uf_files, sweep=sweep)
+def test_open_uf_datatree_sweep(file_fixture, request, sweep):
+    uf_file = request.getfixturevalue(file_fixture)
+    dtree = open_uf_datatree(uf_file, sweep=sweep)
     if isinstance(sweep, (str, int)):
         lswp = len([sweep])
     else:
@@ -1242,7 +1253,7 @@ def test_open_uf_datatree(uf_file_1):
     assert rvars["time_coverage_start"] == "2011-04-27T16:42:32Z"
     assert rvars["time_coverage_end"] == "2011-04-27T16:46:50Z"
     # station coords are now coordinates on root, not data_vars
-    rcoords = dtree.ds.coords
+    rcoords = dtree.dataset.coords
     np.testing.assert_almost_equal(rcoords["latitude"].values, np.array(34.9318099))
     np.testing.assert_almost_equal(rcoords["longitude"].values, np.array(-86.4658203))
     np.testing.assert_almost_equal(rcoords["altitude"].values, np.array(226))
@@ -1315,7 +1326,7 @@ def test_open_uf_datatree(uf_file_1):
     assert len(dtree.groups[1:]) == 14
     for i, grp in enumerate(dtree.match("sweep_*")):
         print(i)
-        ds = dtree[grp].ds
+        ds = dtree[grp].dataset
         assert dict(ds.sizes) == {"azimuth": azimuths[i], "range": ranges[i]}
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
@@ -1335,10 +1346,13 @@ def test_open_uf_datatree(uf_file_1):
 
 @skip_import("dask")
 @pytest.mark.parametrize(
-    "uf_files", ["uf_file_1", "uf_file_2", "uf_file_3"], indirect=True
+    "file_fixture",
+    ["uf_file_1", "uf_file_2", "uf_file_3"],
 )
-def test_uf_dask_load(uf_files):
-    ds = xr.open_dataset(uf_files, group="sweep_0", engine="uf", chunks={})
+@pytest.mark.file
+def test_uf_dask_load(file_fixture, request):
+    uf_file = request.getfixturevalue(file_fixture)
+    ds = xr.open_dataset(uf_file, group="sweep_0", engine="uf", chunks={})
     ds.load()
 
 
@@ -1350,50 +1364,139 @@ class TestStationCoordsOnRoot:
 
     def test_odim_station_coords_on_root(self, odim_file, closing):
         dtree = closing(open_odim_datatree(odim_file))
-        assert STATION_VARS <= set(dtree.ds.coords)
+        assert STATION_VARS <= set(dtree.dataset.coords)
         for name in [k for k in dtree.children if k.startswith("sweep_")]:
-            sweep_ds = dtree[name].ds
+            sweep_ds = dtree[name].dataset
             assert not (STATION_VARS & set(sweep_ds.coords))
             assert not (STATION_VARS & set(sweep_ds.data_vars))
 
     def test_nexrad_station_coords_on_root(self, nexradlevel2_file):
         dtree = open_nexradlevel2_datatree(nexradlevel2_file)
-        assert STATION_VARS <= set(dtree.ds.coords)
+        assert STATION_VARS <= set(dtree.dataset.coords)
         for name in [k for k in dtree.children if k.startswith("sweep_")]:
-            sweep_ds = dtree[name].ds
+            sweep_ds = dtree[name].dataset
             assert not (STATION_VARS & set(sweep_ds.coords))
             assert not (STATION_VARS & set(sweep_ds.data_vars))
 
     def test_gamic_station_coords_on_root(self, gamic_file, closing):
         dtree = closing(open_gamic_datatree(gamic_file))
-        assert STATION_VARS <= set(dtree.ds.coords)
+        assert STATION_VARS <= set(dtree.dataset.coords)
         for name in [k for k in dtree.children if k.startswith("sweep_")]:
-            sweep_ds = dtree[name].ds
+            sweep_ds = dtree[name].dataset
             assert not (STATION_VARS & set(sweep_ds.coords))
             assert not (STATION_VARS & set(sweep_ds.data_vars))
 
     def test_cfradial1_station_coords_on_root(self, cfradial1_file, closing):
         dtree = closing(open_cfradial1_datatree(cfradial1_file))
-        assert STATION_VARS <= set(dtree.ds.coords)
+        assert STATION_VARS <= set(dtree.dataset.coords)
         for name in [k for k in dtree.children if k.startswith("sweep_")]:
-            sweep_ds = dtree[name].ds
+            sweep_ds = dtree[name].dataset
             assert not (STATION_VARS & set(sweep_ds.coords))
             assert not (STATION_VARS & set(sweep_ds.data_vars))
 
 
 @pytest.mark.parametrize(
-    "fixture, opener",
+    "file_fixture, opener",
     [
         ("odim_file", "open_odim_datatree"),
         ("rainbow_file", "open_rainbow_datatree"),
-        ("hpl_file", "open_hpl_datatree"),
+        ("hpl_file1", "open_hpl_datatree"),
     ],
 )
-def test_sweep_list_matches_sweep_int(request, fixture, opener, closing):
+def test_sweep_list_matches_sweep_int(request, file_fixture, opener, closing):
     # sweep=[0] must select the same sweep as sweep=0 and "sweep_0" (#412)
-    filename = request.getfixturevalue(fixture)
+    filename = request.getfixturevalue(file_fixture)
     open_datatree = getattr(xradar.io, opener)
-    expected = closing(open_datatree(filename, sweep=0))["sweep_0"].ds
+    expected = closing(open_datatree(filename, sweep=0))["sweep_0"].dataset
     for sweep in ([0], ["sweep_0"]):
         dtree = closing(open_datatree(filename, sweep=sweep))
-        xr.testing.assert_identical(dtree["sweep_0"].ds, expected)
+        xr.testing.assert_identical(dtree["sweep_0"].dataset, expected)
+
+
+@pytest.mark.parametrize(
+    ("engine", "file_fixture_name"),
+    [
+        ("odim", "odim_file"),
+        ("gamic", "gamic_file"),
+        ("iris", "iris0_file"),
+        ("nexradlevel2", "nexradlevel2_file"),
+        ("cfradial1", "cfradial1_file"),
+        ("cfradial2", "cfradial2_file"),
+        ("furuno", "furuno_scn_file"),
+        ("rainbow", "rainbow_file"),
+        ("datamet", "datamet_file"),
+        ("metek", "metek_pro_gz_file"),
+        ("imd", "imd_file"),
+        ("hpl", "hpl_file1"),
+        ("uf", "uf_file_1"),
+    ],
+)
+@pytest.mark.file
+def test_deprecation_first_dim(engine, file_fixture_name, request):
+    if engine not in xr.backends.list_engines():
+        pytest.skip(f"xarray engine {engine!r} is not registered")
+
+    # normal kwargs
+    kwargs = {"first_dim": "auto"}
+    if engine != "imd":
+        kwargs["group"] = "sweep_0"
+    file_path = request.getfixturevalue(file_fixture_name)
+    with pytest.warns(FutureWarning, match="use of 'first_dim' is deprecated"):
+        xr.open_dataset(file_path, engine=engine, **kwargs)
+
+    kwargs["ray_dim"] = "auto"
+    with pytest.warns(
+        FutureWarning,
+        match="use of 'first_dim' is deprecated",
+    ):
+        with pytest.raises(TypeError, match="Pass only 'ray_dim'"):
+            xr.open_dataset(file_path, engine=engine, **kwargs)
+
+    # via backend-kwargs
+    kwargs = {"backend_kwargs": {"first_dim": "auto"}}
+    if engine != "imd":
+        kwargs["group"] = "sweep_0"
+    file_path = request.getfixturevalue(file_fixture_name)
+    with pytest.warns(FutureWarning, match="use of 'first_dim' is deprecated"):
+        xr.open_dataset(file_path, engine=engine, **kwargs)
+
+    kwargs["backend_kwargs"].update({"ray_dim": "auto"})
+    with pytest.warns(
+        FutureWarning,
+        match="use of 'first_dim' is deprecated",
+    ):
+        with pytest.raises(TypeError, match="Pass only 'ray_dim'"):
+            xr.open_dataset(file_path, engine=engine, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("engine", "file_fixture_name"),
+    [
+        ("odim", "odim_file"),
+        ("gamic", "gamic_file"),
+        ("iris", "iris0_file"),
+        ("nexradlevel2", "nexradlevel2_file"),
+        ("cfradial1", "cfradial1_file"),
+        ("cfradial2", "cfradial2_file"),
+        ("furuno", "furuno_scn_file"),
+        ("rainbow", "rainbow_file"),
+        ("datamet", "datamet_file"),
+        ("metek", "metek_pro_gz_file"),
+        ("imd", "imd_file"),
+        ("hpl", "hpl_file1"),
+        ("uf", "uf_file_1"),
+    ],
+)
+@pytest.mark.file
+def test_open_dataset_validate_ray_dim(engine, file_fixture_name, request):
+    if engine not in xr.backends.list_engines():
+        pytest.skip(f"xarray engine {engine!r} is not registered")
+
+    kwargs = {"ray_dim": "broken"}
+    if engine != "imd":
+        kwargs["group"] = "sweep_0"
+    file_path = request.getfixturevalue(file_fixture_name)
+    with pytest.raises(
+        ValueError, match="Expected None, 'time', or 'auto'; got 'broken'"
+    ):
+        xr.open_dataset(file_path, engine=engine, **kwargs)

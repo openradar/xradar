@@ -66,7 +66,11 @@ from ..io.backends.cfradial1 import (
     _get_sweep_groups,
     open_cfradial1_datatree,
 )
-from ..io.backends.common import _attach_sweep_groups
+from ..io.backends.common import (
+    _attach_sweep_groups,
+    _deprecate_first_dim,
+    _validate_ray_dim,
+)
 from ..io.export.cfradial1 import _build_cfradial1_dataset
 from ..model import (
     georeferencing_correction_subgroup,
@@ -75,7 +79,7 @@ from ..model import (
 
 
 # to_cfradial1 function implementation
-def to_cfradial1(dtree=None, calibs=True):
+def to_cfradial1(dtree=None, calibs=True, range_geometry="common"):
     """
     Convert a radar xarray.DataTree to a CfRadial1 ``xarray.Dataset``.
 
@@ -85,19 +89,26 @@ def to_cfradial1(dtree=None, calibs=True):
         Radar xarray.DataTree object.
     calibs: bool, optional
         Whether to include calibration parameters.
+    range_geometry: {"common", "per_sweep"}, optional
+        ``"per_sweep"`` keeps different gate geometries of the sweeps in a 2-D
+        ``range(sweep, range)``, see :func:`xradar.io.to_cfradial1`.
 
     Returns
     -------
     xarray.Dataset
         The assembled CfRadial1 dataset.
     """
-    return _build_cfradial1_dataset(dtree, calibs=calibs)
+    return _build_cfradial1_dataset(dtree, calibs=calibs, range_geometry=range_geometry)
 
 
 # to_cfradial2 function implementation
 def to_cfradial2(ds, **kwargs):
     """Convert a CfRadial1 Dataset to CfRadial2 DataTree."""
-    first_dim = kwargs.pop("first_dim", "auto")
+    ray_dim = kwargs.pop("ray_dim", None)
+    first_dim = kwargs.pop("first_dim", None)
+    ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+    ray_dim = _validate_ray_dim(ray_dim)
+
     optional = kwargs.pop("optional", True)
     kwargs.pop("site_as_coords", True)
     sweep = kwargs.pop("sweep", None)
@@ -112,7 +123,7 @@ def to_cfradial2(ds, **kwargs):
                 return open_cfradial1_datatree(
                     source,
                     sweep=sweep,
-                    first_dim=first_dim,
+                    ray_dim=ray_dim,
                     optional=optional,
                     optional_groups=True,
                 )
@@ -148,7 +159,7 @@ def to_cfradial2(ds, **kwargs):
         _get_sweep_groups(
             ds,
             sweep=sweep,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             optional=optional,
             site_as_coords=True,
         ).values()

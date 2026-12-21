@@ -79,6 +79,7 @@ from .common import (
     _input_kind,
     _read_nc_header,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 #: WindCube sweep modes which have another name in CfRadial 2.1
@@ -361,7 +362,7 @@ def _site(root):
     return site
 
 
-def _build_sweep(sweep, root, site, number, first_dim, drop_variables):
+def _build_sweep(sweep, root, site, number, ray_dim, drop_variables):
     """Make the xradar sweep Dataset of a sweep of the file."""
     ds = sweep.ds.drop_vars(["sweep_mode"])
     ds = ds.isel(time=sweep.rays)
@@ -401,7 +402,7 @@ def _build_sweep(sweep, root, site, number, first_dim, drop_variables):
 
     # angles don't change along pointing/DBS sweeps, keep time there
     dim0 = _DIM0.get(cf_mode, "time")
-    if first_dim == "auto" and dim0 != "time":
+    if ray_dim == "auto" and dim0 != "time":
         ds = ds.swap_dims({"time": dim0}).sortby(dim0)
     else:
         ds = ds.sortby("time")
@@ -460,8 +461,8 @@ class WindCubeBackendEntrypoint(BackendEntrypoint):
     group : str
         Sweep to read, ``sweep_<n>`` with ``n`` counting the sweeps after
         splitting DBS/VAD gate geometries. Defaults to ``sweep_0``.
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
         first dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     site_as_coords : bool
@@ -494,9 +495,10 @@ class WindCubeBackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         group="sweep_0",
-        first_dim="auto",
+        ray_dim=None,
         site_as_coords=True,
     ):
+        ray_dim = _validate_ray_dim(ray_dim)
         decoders = _decoders(
             mask_and_scale,
             decode_times,
@@ -520,7 +522,7 @@ class WindCubeBackendEntrypoint(BackendEntrypoint):
                 root,
                 _site(root),
                 index,
-                first_dim,
+                ray_dim,
                 drop_variables,
             )
             ds = _apply_site_as_coords(ds, site_as_coords)
@@ -542,12 +544,13 @@ class WindCubeBackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=None,
-        first_dim="auto",
+        ray_dim=None,
         site_coords=True,
         sweep=None,
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _validate_ray_dim(ray_dim)
         decoders = _decoders(
             mask_and_scale,
             decode_times,
@@ -569,7 +572,7 @@ class WindCubeBackendEntrypoint(BackendEntrypoint):
             ls_ds = []
             for number, index in enumerate(indices):
                 ds = _build_sweep(
-                    sweeps[index], root, site, number, first_dim, drop_variables
+                    sweeps[index], root, site, number, ray_dim, drop_variables
                 )
                 ds = _apply_site_as_coords(ds, site_coords)
                 # the file is closed with the tree (once, whichever node closes)

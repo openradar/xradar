@@ -115,8 +115,8 @@ def test_open_windcube_rhi(windcube_file):
         assert rws.attrs["long_name"] == "radial_wind_speed"
 
 
-def test_open_windcube_first_dim_time(windcube_file):
-    with xd.open_datatree(windcube_file, engine="windcube", first_dim="time") as dtree:
+def test_open_windcube_ray_dim_time(windcube_file):
+    with xd.open_datatree(windcube_file, engine="windcube", ray_dim="time") as dtree:
         ds = dtree["sweep_0"].ds
         assert "time" in ds.dims and "elevation" not in ds.dims
         # the elevations are unfolded in any case
@@ -519,6 +519,7 @@ REAL = {
 
 
 @pytest.mark.parametrize("name", REAL)
+@pytest.mark.file
 def test_open_windcube_real_file(name, closing):
     mode, sweeps = REAL[name]
     path = DATASETS.fetch(name)

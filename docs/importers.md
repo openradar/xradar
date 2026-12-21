@@ -2,6 +2,8 @@
 
 The backends use different approaches to ingest the data.
 
+How the names of moments and metadata of each format are mapped to the data model is shown in the {doc}`notebooks/Name_Mapping` notebook.
+
 ## Engine discovery
 
 Each backend implements ``guess_can_open``, based on the format's signature
@@ -14,11 +16,22 @@ engine = xd.io.discover_engine(filename)
 ds = xr.open_dataset(filename, engine=engine, group="sweep_0")
 ```
 
+``xd.open_datatree(filename)`` without ``engine`` uses ``discover_engine`` and
+works for all formats. A list of files with one sweep each (e.g. IMD, IRIS/Sigmet
+files of single sweeps) is stacked into one volume with
+{func}`xradar.util.create_volume`:
+
+```python
+dtree = xd.open_datatree(filename)
+volume = xd.open_datatree([sweep_file_1, sweep_file_2, sweep_file_3])
+```
+
 For formats which xarray's own backends don't read (e.g. NEXRAD Level II,
-IRIS, Rainbow), ``xr.open_dataset(filename, group="sweep_0")`` also picks the
-xradar engine without passing ``engine``. netCDF/HDF5 based formats (CfRadial,
-ODIM_H5, GAMIC) are claimed by xarray's netCDF backends first, so use
-``discover_engine`` or pass ``engine`` there.
+IRIS, Rainbow), ``xr.open_dataset(filename, group="sweep_0")`` and
+``xr.open_datatree(filename)`` also pick the xradar engine without passing
+``engine``. netCDF/HDF5 based formats (CfRadial, ODIM_H5, GAMIC, IMD) are claimed
+by xarray's netCDF backends first, so use ``xd.open_datatree`` or pass
+``engine`` there.
 
 ## Common DataTree behavior
 
@@ -48,6 +61,16 @@ dtree = xd.io.open_nexradlevel2_datatree(filename)
 
 # Include optional metadata subgroups
 dtree = xd.io.open_nexradlevel2_datatree(filename, optional_groups=True)
+```
+
+The groups hold one set of values. If the sweeps of a file disagree about a value
+(e.g. the calibration or the noise level of each cut), that value is left out of
+the group and a warning lists it, so the group only has values which are the same
+for all sweeps. To get the values of one sweep, select that sweep:
+
+```python
+# radar_calibration with the values of sweep_4
+dtree = xd.open_datatree(filename, sweep=4, optional_groups=True)
 ```
 
 ## CfRadial1
@@ -166,6 +189,54 @@ private helper functions are used to conveniently access data and
 metadata. Finally, the xarray machinery returns a {py:class}`xarray:xarray.Dataset`
 with wanted group (eg. ``0``). Depending on the used backend kwargs several
 more functions are applied on that {py:class}`xarray:xarray.Dataset`.
+
+Each sweep carries the ``nyquist_velocity`` (m s-1) and ``unambiguous_range``
+(meters) of the elevation cut, read from the radial data block (MSG_31) or the
+digital radar data header (MSG_1).
+
+One NEXRAD elevation cut can record reflectivity, radial velocity and spectrum
+width on different range grids. The reader puts moments with the same first
+gate center and spacing in one sweep group without interpolating the data.
+Groups are numbered in scan order: additional grids immediately follow their
+physical cut's first group, shifting the numbers of later groups. For example,
+if cut 4 is the first split cut, its grids are ``sweep_4`` and ``sweep_5``.
+Appending later cuts does not change these names. Groups with no preceding
+split keep their original cut indices, including gaps in a partial recording.
+Each split or renumbered group carries the original one-based
+``nexrad_elevation_number`` attribute. The root's ``actual_elevation_cuts``
+counts physical cuts, rather than output groups.
+
+For example, ``xd.open_datatree(filename, engine="nexradlevel2", sweep=4)``
+opens every grid belonging to the zero-based recorded cut 4. The ``sweep``
+selector, including its ``"sweep_N"`` string form, refers to recorded cuts;
+the returned output group numbers can differ after earlier cuts split. To read
+one output grid, pass its group name to ``xr.open_dataset`` using ``group``.
+A single-dataset read of a split cut's primary group warns with the names of
+its other groups and the recorded cut to select for a complete read.
+This warning is a {class}`~xradar.io.backends.nexrad_level2.NexradSplitCutWarning`,
+a subclass of ``UserWarning``. If you intentionally want just that grid,
+suppress it for the read with a scoped Python warning filter:
+
+```python
+import warnings
+
+from xradar.io.backends.nexrad_level2 import NexradSplitCutWarning
+
+with warnings.catch_warnings():
+    warnings.filterwarnings("ignore", category=NexradSplitCutWarning)
+    with xr.open_dataset(filename, engine="nexradlevel2", group="sweep_4") as ds:
+        data = ds.load()
+```
+
+The special moment codes below threshold (``0``) and range folded (``1``) are
+decoded to ``NaN`` with ``mask_and_scale=True`` (default). To tell them apart,
+open the data with ``mask_and_scale=False`` (globally or per variable, e.g.
+``mask_and_scale={"VRADH": False}``) and check the raw codes:
+
+```python
+raw = xr.open_dataset(filename, engine="nexradlevel2", group="sweep_1", mask_and_scale=False)
+range_folded = raw.VRADH == 1
+```
 
 ### open_nexradlevel2_datatree
 
@@ -363,7 +434,7 @@ for files in xd.io.group_imd_files("/data/imd"):
 
 # Or load all volumes into a single tree
 tree = xd.io.open_imd_volumes("/data/imd")
-tree["vcp_00/sweep_0"].ds["DBZH"]
+tree["vcp_00/sweep_0"].dataset["DBZH"]
 ```
 
 ## Universal Format (UF))

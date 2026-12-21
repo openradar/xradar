@@ -32,15 +32,18 @@ Code adapted from Py-ART.
 
 __all__ = [
     "NexradLevel2BackendEntrypoint",
+    "NexradSplitCutWarning",
     "open_nexradlevel2_datatree",
 ]
 __doc__ = __doc__.format("\n   ".join(__all__))
 
 import bz2
 import os
+import re
 import struct
 import warnings
 from collections import OrderedDict, defaultdict
+from collections.abc import Mapping
 
 import numpy as np
 import xarray as xr
@@ -67,6 +70,7 @@ from xradar.io.backends.common import (
     _apply_site_as_coords,
     _assign_root,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _external_stacklevel,
     _get_radar_calibration,
@@ -78,6 +82,7 @@ from xradar.io.backends.common import (
     _open_legacy_datatree,
     _read_head,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 from xradar.model import (
     georeferencing_correction_subgroup,
@@ -86,8 +91,10 @@ from xradar.model import (
     get_elevation_attrs,
     get_latitude_attrs,
     get_longitude_attrs,
+    get_nyquist_velocity_attrs,
     get_range_attrs,
     get_time_attrs,
+    get_unambiguous_range_attrs,
     moment_attrs,
     radar_calibration_subgroup,
     radar_parameters_subgroup,
@@ -103,6 +110,17 @@ from .iris import (
 )
 
 NEXRADL2_LOCK = SerializableLock()
+
+
+class NexradSplitCutWarning(UserWarning):
+    """Warning for opening one range grid of a split NEXRAD cut.
+
+    Issued when ``xr.open_dataset(..., group="sweep_N")`` opens the first
+    group of a recorded cut whose moments are on different range grids.
+    Silence it with
+    ``warnings.filterwarnings("ignore", category=NexradSplitCutWarning)``.
+    """
+
 
 #: NEXRAD volume header magic prefix
 _VOLUME_HEADER_PREFIX = b"AR2V"
@@ -185,6 +203,15 @@ nexrad_mapping = {
     "RHO": "RHOHV",
     "CFP": "CCORH",
 }
+
+#: special moment codes, ICD 2620002, Table XVII-I (Data Moment
+#: Characteristics and Conversion for Data Names), note 21; also for
+#: Message Type 1 data
+BELOW_THRESHOLD = 0
+RANGE_FOLDED = 1
+#: CFP codes 0-7 are flags (filter not applied, point filter, dual pol
+#: only, reserved), its data start at 8 (Table XVII-I, note 30)
+CFP_FIRST_DATA = 8
 
 # NEXRAD Level II file structures and sizes
 # The deails on these structures are documented in:
@@ -739,6 +766,35 @@ class NEXRADLevel2File(NEXRADRecordFile):
         for moment in selected:
             self.get_moment(sweep_number, moment, "sweep_data")
 
+    def range_groups(self):
+        """Map each physical cut to its sweep groups using moment headers only."""
+        _ = self.data_header
+        # Insert extra grids beside their physical cut, shifting later groups.
+        # Preserve existing cut labels when no earlier cut has been split.
+        extra_groups = 0
+        groups = {}
+        for cut in sorted(self.data):
+            sweep = self.data[cut]
+            # get_sweep moves selected headers into sweep_data. Use the same
+            # moment order regardless of which headers have already moved.
+            # A fragment stored without its start-of-elevation radial (chunk
+            # list with a hole) has no moment headers, hence no groups.
+            headers = {
+                **sweep.get("msg_31_data_header", {}),
+                **sweep.get("sweep_data", {}),
+            }
+            grids = defaultdict(list)
+            for name in DATA_BLOCK_VARIABLE_IDENTIFIERS:
+                if name in headers:
+                    moment = headers[name]
+                    grids[moment["first_gate"], moment["gate_spacing"]].append(name)
+            groups[cut] = {}
+            for i, moments in enumerate(grids.values()):
+                if i:
+                    extra_groups += 1
+                groups[cut][cut + extra_groups] = moments
+        return groups
+
     def get_moment(self, sweep_number, moment, mtype):
         """Retrieve Moment according sweep_number and moment."""
         sweep = self.data[sweep_number]
@@ -1246,12 +1302,14 @@ MSG_5_ELEV = OrderedDict(
 LEN_MSG_5_ELEV = struct.calcsize(_get_fmt_string(MSG_5_ELEV, byte_order=">"))
 
 
+# MSG_5 elevation cut waveform type (ICD 2620002AA, Table XI)
 _WAVEFORM_TYPES = {
     0: "not_applicable",
     1: "contiguous_surveillance",
-    2: "contiguous_doppler",
-    3: "batch",
-    4: "staggered_pulse_pair",
+    2: "contiguous_doppler_with_ambiguity_resolution",
+    3: "contiguous_doppler_without_ambiguity_resolution",
+    4: "batch",
+    5: "staggered_pulse_pair",
 }
 
 _CHANNEL_CONFIGS = {
@@ -1283,19 +1341,22 @@ def _sweep_attrs_from_msg5_elev(elev):
 _AZIMUTH_RESOLUTION = {1: 0.5, 2: 1.0}
 
 
-def _assign_sweep_attrs(dtree, elev_data):
-    """Inject per-sweep attrs from MSG_5_ELEV data onto sweep nodes.
+def _msg_5_cut(first_radial, elev_data):
+    """Return the MSG_5 elevation cut a sweep belongs to, or None.
 
-    The elev_data list index aligns with sweep_{i} naming because both
-    are ordered by elevation cut index in the VCP definition.
+    The radials carry the one-based number of their VCP cut
+    (``elevation_number``, ICD 2620002 Table XVII-A) and MSG_5 lists the cuts
+    in that order (Table XI). The sweep key cannot be used instead: it counts
+    start-of-elevation radials, so it runs ahead of the cut once the RDA
+    restarts one (#605). ``first_radial`` is None for a sweep fragment stored
+    without its start-of-elevation radial (chunk list with a hole).
     """
-    if not elev_data:
-        return
-    for i, elev in enumerate(elev_data):
-        sweep_key = f"sweep_{i}"
-        if sweep_key not in dtree.children:
-            continue
-        dtree[sweep_key].ds.attrs.update(_sweep_attrs_from_msg5_elev(elev))
+    if not elev_data or first_radial is None:
+        return None
+    elevation_number = first_radial["elevation_number"]
+    if not 0 < elevation_number <= len(elev_data):
+        return None
+    return elev_data[elevation_number - 1]
 
 
 def _get_dynamic_scan_type(supplemental):
@@ -1765,6 +1826,12 @@ class NexradLevel2ArrayWrapper(BackendArray):
         width = {8: 1, 16: 2}[word_size]
         self.dtype = np.dtype(f">u{width}")
         self.shape = (nrays, nbins)
+        mask_and_scale = datastore.mask_and_scale
+        if isinstance(mask_and_scale, Mapping):
+            mask_and_scale = mask_and_scale.get(nexrad_mapping.get(name, name), True)
+        # range folded is merged into below threshold (``_FillValue``) when
+        # masking, so both special codes decode to NaN
+        self.mask_range_folded = mask_and_scale is None or bool(mask_and_scale)
 
     def _getitem(self, key):
         with self.datastore.lock:
@@ -1784,15 +1851,18 @@ class NexradLevel2ArrayWrapper(BackendArray):
                 x = np.uint16(0x7FF)
             else:
                 x = np.uint8(0xFF)
-            if len(data[0]) < self.shape[1]:
-                return np.pad(
-                    np.vstack(data) & x,
-                    ((0, 0), (0, self.shape[1] - len(data[0]))),
+            data = np.vstack(data) & x
+            if self.mask_range_folded:
+                first_data = CFP_FIRST_DATA if self.name == "CFP" else RANGE_FOLDED + 1
+                data[data < first_data] = BELOW_THRESHOLD
+            if data.shape[1] < self.shape[1]:
+                data = np.pad(
+                    data,
+                    ((0, 0), (0, self.shape[1] - data.shape[1])),
                     mode="constant",
-                    constant_values=0,
-                )[key]
-            else:
-                return (np.vstack(data) & x)[key]
+                    constant_values=BELOW_THRESHOLD,
+                )
+            return data[key]
 
     def __getitem__(self, key):
         return indexing.explicit_indexing_adapter(
@@ -1804,29 +1874,97 @@ class NexradLevel2ArrayWrapper(BackendArray):
 
 
 class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
-    def __init__(self, manager, group=None, lock=NEXRADL2_LOCK):
+    def __init__(self, manager, cut, group, moments, lock, mask_and_scale):
         self._manager = manager
-        self._group = int(group[6:])
+        self._group = cut
+        self._sweep_number = group
+        self._moments = moments
         self._filename = self.filename
         self.lock = ensure_lock(lock)
+        self.mask_and_scale = mask_and_scale
 
     @classmethod
-    def open(cls, filename, mode="r", group=None, lock=None, **kwargs):
+    def open(
+        cls, filename, mode="r", group=None, lock=None, mask_and_scale=True, **kwargs
+    ):
+        stores = cls.open_groups(
+            filename, [group], mode, lock, mask_and_scale, single=True, **kwargs
+        )
+        return next(iter(stores.values()))
+
+    @classmethod
+    def open_groups(
+        cls,
+        filename,
+        groups,
+        mode="r",
+        lock=None,
+        mask_and_scale=True,
+        *,
+        single=False,
+        **kwargs,
+    ):
         if lock is None:
             lock = NEXRADL2_LOCK
         manager = CachingFileManager(
             NEXRADLevel2File, filename, mode=mode, kwargs=kwargs
         )
-        return cls(manager, group=group, lock=lock)
-
-    @classmethod
-    def open_groups(cls, filename, groups, mode="r", lock=None, **kwargs):
-        if lock is None:
-            lock = NEXRADL2_LOCK
-        manager = CachingFileManager(
-            NEXRADLevel2File, filename, mode=mode, kwargs=kwargs
-        )
-        return {group: cls(manager, group=group, lock=lock) for group in groups}
+        with manager.acquire_context() as root:
+            by_cut = root.range_groups()
+            lookup = {
+                group: (cut, moments if len(parts) > 1 else None)
+                for cut, parts in by_cut.items()
+                for group, moments in parts.items()
+            }
+            stores = {}
+            for path in groups:
+                match = (
+                    re.fullmatch(r"/?sweep_([0-9]+)", path)
+                    if isinstance(path, str)
+                    else None
+                )
+                if not match:
+                    raise ValueError(
+                        f"Expected a NEXRAD sweep group like 'sweep_0', got {path!r}"
+                    )
+                number = int(match[1])
+                if single:
+                    if number not in lookup:
+                        raise KeyError(f"No sweep_{number} in this NEXRAD volume")
+                    cut, _ = lookup[number]
+                    siblings = [n for n in by_cut[cut] if n != number]
+                    if siblings and number == next(iter(by_cut[cut])):
+                        names = ", ".join(f"sweep_{n}" for n in siblings)
+                        warnings.warn(
+                            f"The recorded cut for {path} contains moments "
+                            "on different range grids. "
+                            f"Open {names} for the other moments, or use "
+                            f"open_datatree(..., sweep={cut}) for the whole cut.",
+                            NexradSplitCutWarning,
+                            stacklevel=_external_stacklevel(),
+                        )
+                    selected = [number]
+                else:
+                    if number not in by_cut:
+                        raise KeyError(
+                            f"No recorded cut {number} in this NEXRAD volume"
+                        )
+                    selected = by_cut[number]
+                    if not selected:
+                        warnings.warn(
+                            f"Recorded cut {number} contains no radar moments",
+                            UserWarning,
+                            stacklevel=_external_stacklevel(),
+                        )
+                        continue
+                for group in selected:
+                    cut, moments = lookup[group]
+                    stores[f"sweep_{group}"] = cls(
+                        manager, cut, group, moments, lock, mask_and_scale
+                    )
+        if not stores:
+            manager.close()
+        return stores
 
     @property
     def filename(self):
@@ -1842,6 +1980,10 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
         with self._manager.acquire_context(needs_lock) as root:
             root.get_sweep(self._group)
             ds = root.data[self._group]
+            if self._moments is not None:
+                ds = dict(
+                    ds, sweep_data={k: ds["sweep_data"][k] for k in self._moments}
+                )
         return ds
 
     @property
@@ -1854,13 +1996,15 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
         data = indexing.LazilyOuterIndexedArray(
             NexradLevel2ArrayWrapper(self, name, var)
         )
-        encoding = {"group": self._group, "source": self._filename}
+        encoding = {"group": self._sweep_number, "source": self._filename}
 
         mname = nexrad_mapping.get(name, name)
         mapping = sweep_vars_mapping.get(mname, {})
         attrs = {key: mapping[key] for key in moment_attrs if key in mapping}
         attrs["scale_factor"] = 1.0 / var["scale"]
         attrs["add_offset"] = -var["offset"] / var["scale"]
+        # below threshold (and range folded, see NexradLevel2ArrayWrapper)
+        attrs["_FillValue"] = BELOW_THRESHOLD
         attrs["coordinates"] = (
             "elevation azimuth range latitude longitude altitude time"
         )
@@ -1895,19 +2039,21 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
         vol = self.ds["sweep_constant_data"]["VOL"]
         lon, lat, alt = vol["lon"], vol["lat"], vol["height"] + vol["feedhorn_height"]
 
-        # range
-        sweep_data = list(self.ds["sweep_data"].values())[0]
+        # All moments in this output group share the same native gate centers.
+        sweep_data = next(iter(self.ds["sweep_data"].values()))
         first_gate = sweep_data["first_gate"]
         gate_spacing = sweep_data["gate_spacing"]
         ngates = max([v["ngates"] for k, v in self.ds["sweep_data"].items()])
-        last_gate = first_gate + gate_spacing * (ngates - 0.5)
-        rng = np.arange(first_gate, last_gate, gate_spacing, "float32")
-        range_attrs = get_range_attrs(rng)
+        rng = first_gate + gate_spacing * np.arange(ngates, dtype="float32")
+        # Even a one-gate moment has a declared spacing in the header.
+        range_attrs = get_range_attrs(
+            first_gate + gate_spacing * np.arange(2, dtype="float32")
+        )
 
-        encoding = {"group": self._group}
+        encoding = {"group": self._sweep_number}
         dim = "azimuth"
         sweep_mode = "azimuth_surveillance"
-        sweep_number = self._group
+        sweep_number = self._sweep_number
         prt_mode = "not_set"
         follow_mode = "not_set"
 
@@ -1917,13 +2063,22 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
             elev_data = False
         # in some cases msg_5 doesn't contain meaningful data
         # we extract the needed values from the data header instead
-        if elev_data:
-            fixed_angle = self.root.msg_5["elevation_data"][self._group][
-                "elevation_angle"
-            ]
+        cut = _msg_5_cut(self.ds.get("msg_31_header"), elev_data)
+        if cut is not None:
+            fixed_angle = cut["elevation_angle"]
         else:
             fixed_angle = self.root.msg_31_header[header_idx][0]["elevation_angle"]
         fixed_angle *= angle_scale
+
+        # nyquist velocity and unambiguous range, constant over the sweep
+        # MSG_31 RAD block (Table XVII-H) or MSG_1 header (Table III)
+        # scaled by 0.01 m s-1 and 0.1 km
+        rad = self.ds.get("sweep_constant_data", {}).get("RAD", msg_31_header[0])
+        nyquist = rad.get("nyquist_vel", 0) / 100.0
+        unambiguous_range = rad.get("unambig_range", 0) * 100.0
+        # surveillance-only MSG_1 cuts carry zero values
+        nyquist = nyquist if nyquist > 0 else np.nan
+        unambiguous_range = unambiguous_range if unambiguous_range > 0 else np.nan
 
         coords = {
             "azimuth": Variable((dim,), azimuth, get_azimuth_attrs(), encoding),
@@ -1938,6 +2093,10 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
             "prt_mode": Variable((), prt_mode),
             "follow_mode": Variable((), follow_mode),
             "sweep_fixed_angle": Variable((), fixed_angle),
+            "nyquist_velocity": Variable((), nyquist, get_nyquist_velocity_attrs()),
+            "unambiguous_range": Variable(
+                (), unambiguous_range, get_unambiguous_range_attrs()
+            ),
         }
 
         return coords
@@ -1954,6 +2113,43 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
             }.items()
         )
 
+    def get_calibration_parameters(self):
+        """Radar calibration values of the sweep, with CfRadial 2.1 names (Section 7.3).
+
+        From the MSG_31 VOL (volume) and RAD (radial) data blocks, ICD 2620002
+        Table XVII-E and XVII-H:
+
+        - ``xmit_power_h/v``: SHV transmitter power in kW, as dBm, of the first
+          radial of the sweep (it varies between cuts and within a cut),
+        - ``noise_hc/vc``: measured noise level in dBm of the first radial of
+          the sweep (it varies between cuts, it is no system constant),
+        - ``system_phidp``: initial system differential phase in degrees.
+
+        Blocks which are missing (legacy MSG_1 files have no RAD block) and
+        values outside the ranges of the ICD (e.g. from zero-filled blocks) are
+        left out.
+        """
+        constants = self.ds["sweep_constant_data"]
+        vol = constants.get("VOL", {})
+        rad = constants.get("RAD", {})
+
+        def valid(value, low, high):
+            return value is not None and np.isfinite(value) and low <= value <= high
+
+        calibration = {}
+        for pol in ("h", "v"):
+            power = vol.get(f"power_{pol}")
+            if valid(power, 0.0, 999.9) and power > 0:
+                # kW -> dBm
+                calibration[f"xmit_power_{pol}"] = float(10 * np.log10(power * 1e6))
+            noise = rad.get(f"noise_{pol}")
+            if valid(noise, -100.0, -50.0):
+                calibration[f"noise_{pol}c"] = float(noise)
+        phase = vol.get("init_phase")
+        if valid(phase, 0.0, 360.0):
+            calibration["system_phidp"] = float(phase)
+        return FrozenDict(calibration)
+
     def get_attrs(self):
         attrs = {}
 
@@ -1967,6 +2163,15 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
         if msg_2:
             attrs.update(self._attrs_from_msg_2(msg_2))
 
+        # Preserve the wire elevation number on split grids and whenever
+        # skipped or split cuts make it differ from the output group number.
+        elevation_number = self.ds["msg_31_header"]["elevation_number"]
+        if (
+            self._moments is not None
+            or self._sweep_number != self._group
+            or elevation_number != self._group + 1
+        ):
+            attrs["nexrad_elevation_number"] = elevation_number
         return FrozenDict(attrs)
 
     @staticmethod
@@ -2032,17 +2237,37 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         decode_timedelta=None,
         group=None,
         lock=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
         optional=True,
     ):
+        """Open one sweep group of a NEXRAD Level II file as :py:class:`xarray.Dataset`.
+
+        The other keyword arguments are documented in
+        :meth:`open_groups_as_dict`, with two differences: the site keyword
+        here is ``site_as_coords``, and ``sweep``, ``optional_groups`` and
+        ``incomplete_sweep`` are not accepted.
+
+        Parameters
+        ----------
+        group : str
+            Output group to open, ``"sweep_N"`` or ``"/sweep_N"`` (required),
+            named as in the DataTree. Output groups are numbered one per range
+            grid, while ``sweep`` of :meth:`open_groups_as_dict` counts
+            recorded cuts; see there.
+        """
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store = NexradLevel2Store.open(
             filename_or_obj,
             group=group,
             lock=lock,
+            mask_and_scale=mask_and_scale,
             loaddata=False,
         )
 
@@ -2075,7 +2300,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
 
         # todo: could be optimized
-        if first_dim == "time":
+        if ray_dim == "time":
             ds = ds.swap_dims({dim0: "time"})
             ds = ds.sortby("time")
         else:
@@ -2083,6 +2308,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
 
         # assign geo-coords
         ds = _apply_site_as_coords(ds, site_as_coords)
+        ds.attrs.update(store.get_calibration_parameters())
 
         # ensure close works
         ds._close = store.close
@@ -2101,7 +2327,8 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         sweep=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -2112,6 +2339,9 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         lock=None,
         **kwargs,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         # Handle list/tuple of chunk files or bytes
         if isinstance(filename_or_obj, (list, tuple)):
             filename_or_obj = _concatenate_chunks(filename_or_obj)
@@ -2155,24 +2385,29 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
                 if incomplete:
                     warnings.warn(
                         f"Dropped {len(incomplete)} incomplete sweep(s): "
-                        f"{sorted(incomplete)}. Use incomplete_sweep='pad' "
-                        f"to include them with NaN-filled rays.",
+                        f"recorded cut(s) {sorted(incomplete)}. "
+                        "Use incomplete_sweep='pad' to include them with "
+                        "NaN-filled rays.",
                         UserWarning,
                         stacklevel=_external_stacklevel(),
                     )
-                if not sweeps:
-                    warnings.warn(
-                        "All sweeps are incomplete. Returning empty dict.",
-                        UserWarning,
-                        stacklevel=_external_stacklevel(),
-                    )
-                    return {"/": xr.Dataset()}
             elif incomplete_sweep == "pad":
                 sweeps = [f"sweep_{i}" for i in present_keys]
             else:
                 raise ValueError(
                     f"Invalid incomplete_sweep={incomplete_sweep!r}. "
                     "Expected 'drop' or 'pad'."
+                )
+            if not sweeps:
+                reason = (
+                    "All sweeps are incomplete"
+                    if present_keys
+                    else "The volume contains no sweeps"
+                )
+                warnings.warn(
+                    f"{reason}. No sweeps are returned.",
+                    UserWarning,
+                    stacklevel=_external_stacklevel(),
                 )
 
         sweep_dict = open_sweeps_as_dict(
@@ -2185,7 +2420,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
             sweeps=sweeps,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             fix_second_angle=fix_second_angle,
             site_as_coords=site_coords,
@@ -2198,11 +2433,26 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
             **kwargs,
         )
 
-        ls_ds = [sweep_dict[s] for s in sweep_dict]
+        if not sweep_dict:
+            return {"/": xr.Dataset(attrs={"actual_elevation_cuts": act_sweeps})}
+
+        ls_ds = list(sweep_dict.values())
+        # the calibration values come as attributes of the sweeps; the root
+        # takes all attributes of the first sweep, so they are taken out first
+        # (the group is only built, with its warning, for optional_groups)
+        calibration = (
+            _get_radar_calibration(ls_ds, radar_calibration_subgroup)
+            if optional_groups
+            else None
+        )
+        for ds in ls_ds:
+            for name in radar_calibration_subgroup:
+                ds.attrs.pop(name, None)
         ls_ds_with_root = [xr.Dataset()] + list(ls_ds)
         root, ls_ds_with_root = _assign_root(ls_ds_with_root)
         # Per ICD, total cuts actually recorded in the file (MSG_31 headers),
         # not user selection. Used downstream to detect AVSET truncation.
+        root.attrs.pop("nexrad_elevation_number", None)
         root.attrs["actual_elevation_cuts"] = act_sweeps
         groups_dict = {
             "/": root,
@@ -2214,16 +2464,20 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
             groups_dict["/georeferencing_correction"] = _get_subgroup(
                 ls_ds_with_root, georeferencing_correction_subgroup
             )
-            groups_dict["/radar_calibration"] = _get_radar_calibration(
-                ls_ds_with_root, radar_calibration_subgroup
-            )
-        # Inject per-sweep attrs from MSG_5_ELEV (ICD Table XI). The elev_data
-        # index aligns with sweep_{i} because both order by VCP cut index.
+            groups_dict["/radar_calibration"] = calibration
+        # Inject per-sweep attrs from the sweep's MSG_5_ELEV cut (ICD Table XI).
+        # The elevation number is kept on groups whose number differs from it,
+        # since group numbers shift after a cut with several range grids.
         for sweep_path, ds in sweep_dict.items():
             sw = ds.drop_vars(_STATION_VARS, errors="ignore").drop_attrs(deep=False)
-            sweep_idx = int(sweep_path.split("_")[-1])
-            if 0 <= sweep_idx < len(elev_data):
-                sw.attrs.update(_sweep_attrs_from_msg5_elev(elev_data[sweep_idx]))
+            number = ds.attrs.get("nexrad_elevation_number")
+            if number is None:
+                number = int(sweep_path.split("_")[-1]) + 1
+            else:
+                sw.attrs["nexrad_elevation_number"] = number
+            cut = _msg_5_cut({"elevation_number": number}, elev_data)
+            if cut is not None:
+                sw.attrs.update(_sweep_attrs_from_msg5_elev(cut))
             groups_dict[f"/{sweep_path}"] = _keep_close(sw, ds)
         return groups_dict
 
@@ -2244,18 +2498,36 @@ incomplete_sweep : {"drop", "pad"}, optional
     complete.
 """
 
+_NEXRAD_SWEEP_DOC = """
+sweep : int, str, or list of int/str, optional
+    Recorded cuts to select, counted from 0 in scan order. ``None``
+    (default) selects all cuts. Every range grid of a selected cut is
+    returned, one output group per grid, numbered in scan order. The
+    string ``"sweep_N"`` names recorded cut ``N``, not the output group
+    ``sweep_N``. After a cut with two range grids the two numbers differ,
+    so ``sweep="sweep_N"`` and ``xr.open_dataset(..., group="sweep_N")``
+    open different sweeps. The ``nexrad_elevation_number`` attribute is
+    the one-based elevation number of the cut in the radial headers. It
+    is set on the groups of cuts with several range grids, on the groups
+    that follow such a cut, and wherever the elevation number is not the
+    recorded cut number plus one (for example after a skipped cut).
+"""
+
 NexradLevel2BackendEntrypoint.open_groups_as_dict.__doc__ = _compose_docstring(
     "Open a NEXRAD Level II file as a CfRadial2-shaped dict of group datasets.\n"
     "    Accepts a single file path, a bytes buffer, or a list/tuple of LDM\n"
-    "    chunk paths (the first chunk must hold the AR2V volume header).",
+    "    chunk paths (the first chunk must hold the AR2V volume header).\n"
+    "    For NEXRAD, ``sweep`` selects recorded cuts, not output groups.",
     REINDEX_PARAMS_DOC,
     SITE_COORDS_PARAM_DOC,
     _NEXRAD_PARAMS_DOC,
     LOCK_PARAM_DOC,
+    sweep_doc=_NEXRAD_SWEEP_DOC,
 )
 NexradLevel2BackendEntrypoint.open_datatree.__doc__ = (
     "Open a NEXRAD Level II file as :py:class:`xarray.DataTree`. "
-    "See :meth:`open_groups_as_dict` for keyword arguments.\n"
+    "See :meth:`open_groups_as_dict` for keyword arguments; ``sweep`` selects "
+    "recorded cuts, not output groups.\n"
 )
 
 
@@ -2269,7 +2541,8 @@ def open_nexradlevel2_datatree(
     use_cftime=None,
     decode_timedelta=None,
     sweep=None,
-    first_dim="auto",
+    ray_dim=None,
+    first_dim=None,
     reindex_coord=None,
     reindex_angle=False,
     fix_second_angle=False,
@@ -2300,6 +2573,9 @@ def open_nexradlevel2_datatree(
     mask_and_scale : bool, optional
         If True, replaces values in the dataset that match `_FillValue` with NaN
         and applies scale and offset adjustments. Default is True.
+        The special moment codes below threshold (0) and range folded (1) are
+        both decoded to NaN. Use ``mask_and_scale=False`` to get the raw codes,
+        e.g. to keep range folded gates distinguishable.
 
     decode_times : bool, optional
         If True, decodes time variables according to CF conventions. Default is True.
@@ -2325,13 +2601,16 @@ def open_nexradlevel2_datatree(
         If True, decodes variables with units of time (e.g., seconds, minutes) into
         timedelta objects. If False, leaves them as numeric values. Default is None.
 
-    sweep : int or list of int, optional
-        Sweep numbers to extract from the dataset. If None, extracts all sweeps into
-        a list. Default is the first sweep.
+    sweep : int, str, or list of int/str, optional
+        Recorded cuts to select, counted from 0 in scan order, with every range
+        grid of each cut. ``"sweep_N"`` names recorded cut ``N``, not the output
+        group ``sweep_N``; see
+        :meth:`NexradLevel2BackendEntrypoint.open_groups_as_dict`. Default is
+        None (all cuts).
 
-    first_dim : {"time", "auto"}, optional
-        Defines the first dimension for each sweep. If "time," uses time as the
-        first dimension. If "auto," determines the first dimension based on the sweep
+    ray_dim : {"time", "auto"}, optional
+        Defines the ray dimension for each sweep. If "time," uses time as the
+        ray dimension. If "auto," determines the ray dimension based on the sweep
         type (azimuth or elevation). Default is "auto."
 
     reindex_coord : dict, optional
@@ -2374,6 +2653,9 @@ def open_nexradlevel2_datatree(
     """
     _deprecation_warning("open_nexradlevel2_datatree", "nexradlevel2")
 
+    ray_dim = _deprecate_first_dim(first_dim, ray_dim, kwargs)
+    ray_dim = _validate_ray_dim(ray_dim)
+
     kwargs.update(
         mask_and_scale=mask_and_scale,
         decode_times=decode_times,
@@ -2383,7 +2665,7 @@ def open_nexradlevel2_datatree(
         use_cftime=use_cftime,
         decode_timedelta=decode_timedelta,
         sweep=sweep,
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
         fix_second_angle=fix_second_angle,
         # legacy callers may pass the new `site_coords` spelling via kwargs
@@ -2406,7 +2688,7 @@ def open_sweeps_as_dict(
     use_cftime=None,
     decode_timedelta=None,
     sweeps=None,
-    first_dim="auto",
+    ray_dim="auto",
     reindex_coord=None,
     reindex_angle=False,
     fix_second_angle=False,
@@ -2428,11 +2710,12 @@ def open_sweeps_as_dict(
         filename=filename_or_obj,
         lock=lock,
         groups=sweeps,
+        mask_and_scale=mask_and_scale,
     )
     groups_dict = {}
     for path_group, store in stores.items():
-        # Extract sweep index from group name (e.g. "sweep_3" -> 3)
-        sweep_idx = int(path_group.split("_")[-1])
+        # Completion and angular resolution belong to the physical cut.
+        sweep_idx = store._group
 
         store_entrypoint = StoreBackendEntrypoint()
         with close_on_error(store):
@@ -2457,7 +2740,6 @@ def open_sweeps_as_dict(
             # For incomplete sweeps in pad mode, auto-detect angle parameters
             # and force angle reindex even without reindex_coord["angle"]
             if decode_coords and sweep_idx in incomplete_sweeps:
-                group_ds = group_ds.pipe(util.remove_duplicate_rays)
                 angle_params = util.extract_angle_parameters(group_ds)
                 # use the nominal azimuth spacing of the sweep (MSG_31
                 # azimuth_resolution), the measured one is jittery (#396)
@@ -2497,7 +2779,7 @@ def open_sweeps_as_dict(
             dim0 = "elevation" if group_ds.sweep_mode.load() == "rhi" else "azimuth"
 
             # todo: could be optimized
-            if first_dim == "time":
+            if ray_dim == "time":
                 group_ds = group_ds.swap_dims({dim0: "time"})
                 group_ds = group_ds.sortby("time")
             else:
@@ -2505,6 +2787,7 @@ def open_sweeps_as_dict(
 
             # assign geo-coords
             group_ds = _apply_site_as_coords(group_ds, site_as_coords)
+            group_ds.attrs.update(store.get_calibration_parameters())
 
             # ensure close works: the steps above build new datasets, and
             # xarray 2026.9.0 drops the close in some of them (#471, #502)

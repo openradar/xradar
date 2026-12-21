@@ -25,7 +25,7 @@ def test_uf_datatree_from_file_like(uf_file_1):
 
 
 @pytest.mark.parametrize(
-    "engine,fixture_name",
+    "engine,file_fixture",
     [
         ("datamet", "datamet_file"),
         ("furuno", "furuno_scn_file"),
@@ -33,8 +33,8 @@ def test_uf_datatree_from_file_like(uf_file_1):
         ("metek", "metek_ave_gz_file"),
     ],
 )
-def test_open_dataset_accepts_pathlike(engine, fixture_name, request):
-    filename = request.getfixturevalue(fixture_name)
+def test_open_dataset_accepts_pathlike(engine, file_fixture, request):
+    filename = request.getfixturevalue(file_fixture)
     kwargs = dict(engine=engine, group="sweep_0")
     with (
         xr.open_dataset(str(filename), **kwargs) as expected,
@@ -52,7 +52,7 @@ def test_iris_datatree_accepts_pathlike(iris0_file):
 
 
 def test_cfradial1_fix_second_angle(cfradial1_file):
-    kwargs = dict(engine="cfradial1", group="sweep_0", first_dim="auto")
+    kwargs = dict(engine="cfradial1", group="sweep_0", ray_dim="auto")
     with (
         xr.open_dataset(cfradial1_file, **kwargs) as raw,
         xr.open_dataset(cfradial1_file, fix_second_angle=True, **kwargs) as fixed,
@@ -78,7 +78,7 @@ def test_cfradial1_fix_second_angle_root_group(cfradial1_file):
 
 def test_cfradial1_fix_second_angle_datatree(cfradial1_file):
     # open_datatree applies the fix like open_dataset does
-    kwargs = dict(engine="cfradial1", sweep=0, first_dim="auto")
+    kwargs = dict(engine="cfradial1", sweep=0, ray_dim="auto")
     with (
         xd.open_datatree(cfradial1_file, **kwargs) as raw,
         xd.open_datatree(cfradial1_file, fix_second_angle=True, **kwargs) as fixed,

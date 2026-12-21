@@ -58,6 +58,7 @@ from xradar.io.backends.common import (
     _apply_site_as_coords,
     _assign_root,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _get_radar_calibration,
     _get_reindex_coord,
@@ -68,6 +69,7 @@ from xradar.io.backends.common import (
     _open_legacy_datatree,
     _read_head,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 from xradar.model import (
     georeferencing_correction_subgroup,
@@ -521,7 +523,11 @@ UF_FIELD_HEADER = OrderedDict(
         ("PulseWidth", SINT2),  # Pulse width in meters
         ("BeamWidthH", BIN2),  # Horizontal Beam width in 1/64 of degree
         ("BeamWidthV", BIN2),
-        ("BandWidth", BIN2),  # Receiver bandwidth in 1/64 Mhz
+        # Receiver bandwidth: the raw word. The scale depends on the writer: MHz in
+        # the UF specification, "MHz * 16" in Py-ART (uffile.py, uf_write.py) and
+        # "Mhz*64 ?" in the IRIS programming guide; none of them says why. -9999 is
+        # missing. It is not mapped to a radar parameter.
+        ("BandWidth", SINT2),
         ("Polarization", SINT2),
         ("WaveLength", BIN2),  # Wavelength in 1/64 of a cm
         ("SampleSize", SINT2),  # Sample size
@@ -753,6 +759,26 @@ class UFStore(_ManagedStoreMixin, AbstractDataStore):
             }.items()
         )
 
+    def get_radar_parameters(self):
+        """Radar parameters of the field headers of the first ray, with their xradar names.
+
+        Mapped are the horizontal and vertical beam width, UF field header words 8
+        and 9 (https://www.eol.ucar.edu/content/standard-data-formats), in degrees
+        (x 64 in the file). Each takes the first valid (> 0) value of the fields of
+        the ray; -9999 and 0 are missing. The receiver bandwidth (word 10) could be
+        added, but its scale differs between writers, see ``UF_FIELD_HEADER``.
+        """
+        parameters = {}
+        for header in self.ds["sweep_data"].values():
+            for name, key in (
+                ("radar_beam_width_h", "BeamWidthH"),
+                ("radar_beam_width_v", "BeamWidthV"),
+            ):
+                value = header.get(key)
+                if name not in parameters and value is not None and value > 0:
+                    parameters[name] = float(value)
+        return FrozenDict(parameters)
+
     def get_attrs(self):
         attributes = {}
         attributes["source"] = "Sigmet/UF"
@@ -789,13 +815,17 @@ class UFBackendEntrypoint(BackendEntrypoint):
         decode_timedelta=None,
         group=None,
         lock=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store = UFStore.open(
             filename_or_obj,
             group=group,
@@ -832,7 +862,7 @@ class UFBackendEntrypoint(BackendEntrypoint):
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
 
         # todo: could be optimized
-        if first_dim == "time":
+        if ray_dim == "time":
             ds = ds.swap_dims({dim0: "time"})
             ds = ds.sortby("time")
         else:
@@ -840,6 +870,7 @@ class UFBackendEntrypoint(BackendEntrypoint):
 
         # assign geo-coords
         ds = _apply_site_as_coords(ds, site_as_coords)
+        ds.attrs.update(store.get_radar_parameters())
 
         # swap_dims, sortby and reindex above build new datasets without the
         # store's close; set it last so ds.close() releases the file (#471)
@@ -859,7 +890,8 @@ class UFBackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         sweep=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -869,6 +901,9 @@ class UFBackendEntrypoint(BackendEntrypoint):
         lock=None,
         **kwargs,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         def _discover():
             with UFFile(filename_or_obj, loaddata=False) as ufh:
                 return [f"sweep_{i}" for i in range(ufh.nsweeps)]
@@ -885,7 +920,7 @@ class UFBackendEntrypoint(BackendEntrypoint):
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
             sweeps=sweeps,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             fix_second_angle=fix_second_angle,
             site_as_coords=site_coords,
@@ -894,13 +929,20 @@ class UFBackendEntrypoint(BackendEntrypoint):
             **kwargs,
         )
 
-        ls_ds = [xr.Dataset()] + list(sweep_dict.values())
+        sweeps = list(sweep_dict.values())
+        # the beam widths come as attributes of the sweeps, and the root takes all
+        # attributes of the first sweep: take them out first
+        radar_parameters = _get_subgroup(
+            sweeps, radar_parameters_subgroup, attrs=True
+        ).drop_vars(_STATION_VARS, errors="ignore")
+        for ds in sweeps:
+            for name in radar_parameters_subgroup:
+                ds.attrs.pop(name, None)
+        ls_ds = [xr.Dataset()] + sweeps
         root, ls_ds = _assign_root(ls_ds)
         groups_dict = {"/": root}
         if optional_groups:
-            groups_dict["/radar_parameters"] = _get_subgroup(
-                ls_ds, radar_parameters_subgroup
-            )
+            groups_dict["/radar_parameters"] = radar_parameters
             groups_dict["/georeferencing_correction"] = _get_subgroup(
                 ls_ds, georeferencing_correction_subgroup
             )
@@ -939,7 +981,8 @@ def open_uf_datatree(
     use_cftime=None,
     decode_timedelta=None,
     sweep=None,
-    first_dim="auto",
+    ray_dim=None,
+    first_dim=None,
     reindex_coord=None,
     reindex_angle=False,
     fix_second_angle=False,
@@ -996,9 +1039,9 @@ def open_uf_datatree(
         Sweep numbers to extract from the dataset. Default is None, which
         extracts all sweeps.
 
-    first_dim : {"time", "auto"}, optional
-        Defines the first dimension for each sweep. If "time," uses time as the
-        first dimension. If "auto," determines the first dimension based on the sweep
+    ray_dim : {"time", "auto"}, optional
+        Defines the ray dimension for each sweep. If "time," uses time as the
+        ray dimension. If "auto," determines the ray dimension based on the sweep
         type (azimuth or elevation). Default is "auto."
 
     reindex_coord : dict, optional
@@ -1036,6 +1079,9 @@ def open_uf_datatree(
     """
     _deprecation_warning("open_uf_datatree", "uf")
 
+    ray_dim = _deprecate_first_dim(first_dim, ray_dim, kwargs)
+    ray_dim = _validate_ray_dim(ray_dim)
+
     kwargs.update(
         mask_and_scale=mask_and_scale,
         decode_times=decode_times,
@@ -1045,7 +1091,7 @@ def open_uf_datatree(
         use_cftime=use_cftime,
         decode_timedelta=decode_timedelta,
         sweep=sweep,
-        first_dim=first_dim,
+        ray_dim=ray_dim,
         reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
         fix_second_angle=fix_second_angle,
         # legacy callers may pass the new `site_coords` spelling via kwargs
@@ -1067,7 +1113,7 @@ def open_sweeps_as_dict(
     use_cftime=None,
     decode_timedelta=None,
     sweeps=None,
-    first_dim="auto",
+    ray_dim="auto",
     reindex_coord=None,
     reindex_angle=False,
     fix_second_angle=False,
@@ -1111,7 +1157,7 @@ def open_sweeps_as_dict(
             dim0 = "elevation" if group_ds.sweep_mode.load() == "rhi" else "azimuth"
 
             # todo: could be optimized
-            if first_dim == "time":
+            if ray_dim == "time":
                 group_ds = group_ds.swap_dims({dim0: "time"})
                 group_ds = group_ds.sortby("time")
             else:
@@ -1119,6 +1165,7 @@ def open_sweeps_as_dict(
 
             # assign geo-coords
             group_ds = _apply_site_as_coords(group_ds, site_as_coords)
+            group_ds.attrs.update(store.get_radar_parameters())
 
             # ensure close works: the steps above build new datasets, and
             # xarray 2026.9.0 drops the close in some of them (#471, #502)

@@ -73,7 +73,9 @@ from .common import (
     _apply_site_as_coords,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
+    _external_stacklevel,
     _fix_angle,
     _get_h5group_names,
     _get_reindex_coord,
@@ -86,6 +88,7 @@ from .common import (
     _prepare_backend_ds,
     _read_nc_header,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 HDF5_LOCK = SerializableLock()
@@ -209,8 +212,8 @@ def _get_time(what, point="start"):
     startdate = _maybe_decode(what[f"{point}date"])
     starttime = _maybe_decode(what[f"{point}time"])
     start = dt.datetime.strptime(startdate + starttime, "%Y%m%d%H%M%S")
-    start = np.array(start.replace(tzinfo=dt.timezone.utc)).astype("<M8[s]")
-    return start
+    # ODIM timestamps are interpreted as UTC; datetime64 stores no timezone.
+    return np.array(np.datetime64(start, "s"))
 
 
 def _get_a1gate(where):
@@ -224,6 +227,70 @@ _ODIM_SOURCE_TO_GLOBAL_ATTRS = {
     "ORG": "wmo__originating_centre",
     "WIGOS": "wmo__wsi",
 }
+
+
+# ODIM_H5 how-attributes with the same units in ODIM_H5 2.2, 2.3 and 2.4 (ODIM_H5
+# 2.4 Table 8), mapped to the CfRadial 2.1 names of radar_parameters (Section 7.1)
+# and radar_calibration (Section 7.3). ODIM `H`/`V` stand for the horizontal and
+# vertical (-3 dB) width, gain, constant ... of the antenna and give `h`/`v`.
+# stem: (name with the polarization, factor)
+_ODIM_HOW_TO_METADATA = {
+    "beamw": ("radar_beam_width_{}", 1),
+    "antgain": ("radar_antenna_gain_{}", 1),
+    "radconst": ("radar_constant_{}", 1),
+    # system noise as reflectivity at 1 km, co-polar
+    "NEZ": ("base_1km_{}c", 1),
+    # one-way radome loss in ODIM, two-way in CfRadial
+    "radomeloss": ("two_way_radome_loss_{}", 2),
+}
+
+
+def _get_odim_how_metadata(*how_attrs):
+    """Get radar_parameters and radar_calibration values from ODIM ``how`` attributes.
+
+    Parameters
+    ----------
+    *how_attrs : dict
+        Attributes of the ``how`` groups, from the top-level group to the
+        dataset: later ones win, as dataset-level attributes apply to that
+        dataset only. The deprecated ``beamwidth`` (ODIM_H5 2.2/2.3) applies
+        to both ``beamwH`` and ``beamwV`` of the group it is in.
+
+    Returns
+    -------
+    metadata : dict
+        xradar name -> float. Attributes which are no numbers are skipped
+        with a warning, and so are antenna gains of 0 dB or less, which are
+        placeholders.
+    """
+    how = {}
+    for attrs in how_attrs:
+        attrs = dict(attrs)
+        if "beamwidth" in attrs:
+            for pol in "HV":
+                attrs.setdefault(f"beamw{pol}", attrs["beamwidth"])
+        how.update(attrs)
+
+    metadata = {}
+    for stem, (pattern, factor) in _ODIM_HOW_TO_METADATA.items():
+        for odim_pol, pol in (("H", "h"), ("V", "v")):
+            key = f"{stem}{odim_pol}"
+            if key not in how:
+                continue
+            try:
+                value = float(np.asarray(how[key]).item())
+            except (TypeError, ValueError):
+                warnings.warn(
+                    f"xradar: ODIM how attribute {key}={how[key]!r} is no number, "
+                    "it is not used.",
+                    UserWarning,
+                    stacklevel=_external_stacklevel(),
+                )
+                continue
+            if stem == "antgain" and value <= 0:
+                continue
+            metadata[pattern.format(pol)] = value * factor
+    return metadata
 
 
 def _parse_odim_source(source):
@@ -313,16 +380,6 @@ class _H5NetCDFMetadata:
             coordinates["nyquist_velocity"] = self.nyquist_velocity
 
         return coordinates
-
-    @property
-    def first_dim(self):
-        warnings.warn(
-            "xradar: use of `first_dim` is deprecated, please use `dim0` instead.",
-            DeprecationWarning,
-        )
-        if self._dim0 is None:
-            self._dim0, self._fixed_angle = self._get_fixed_dim_and_angle()
-        return self._dim0
 
     @property
     def dim0(self):
@@ -867,15 +924,26 @@ class OdimStore(_ManagedStoreMixin, AbstractDataStore):
 
         return FrozenDict(attributes)
 
+    def get_calibration_parameters(self):
+        """Antenna and calibration values of the ``how`` groups of the file and
+        of the dataset, with their xradar names (see ``_get_odim_how_metadata``)."""
+        with self._manager.acquire_context(False) as root:
+            how_attrs = [
+                root[path].attrs
+                for path in ("how", f"{self._group.lstrip('/')}/how")
+                if path in root
+            ]
+            return FrozenDict(_get_odim_how_metadata(*how_attrs))
+
 
 class OdimBackendEntrypoint(BackendEntrypoint):
     """Xarray BackendEntrypoint for ODIM data.
 
     Keyword Arguments
     -----------------
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     reindex_coord : dict, optional
         Defaults to None, no reindexing. Nested dict with optional keys
@@ -922,12 +990,16 @@ class OdimBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         if isinstance(filename_or_obj, io.IOBase):
             filename_or_obj.seek(0)
 
@@ -969,7 +1041,7 @@ class OdimBackendEntrypoint(BackendEntrypoint):
 
         # handling first dimension
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
-        if first_dim == "auto":
+        if ray_dim == "auto":
             if "time" in ds.dims:
                 ds = ds.swap_dims({"time": dim0})
             ds = ds.sortby(dim0)
@@ -979,12 +1051,13 @@ class OdimBackendEntrypoint(BackendEntrypoint):
             ds = ds.sortby("time")
 
         # fix second angle
-        if fix_second_angle and first_dim == "auto":
+        if fix_second_angle and ray_dim == "auto":
             dim1 = {"azimuth": "elevation", "elevation": "azimuth"}[dim0]
             ds = ds.assign_coords({dim1: ds[dim1].pipe(_fix_angle)})
 
         # assign geo-coords
         ds = _apply_site_as_coords(ds, site_as_coords)
+        ds.attrs.update(store.get_calibration_parameters())
 
         # ensure close works
         ds._close = store.close
@@ -1006,7 +1079,8 @@ class OdimBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -1015,6 +1089,9 @@ class OdimBackendEntrypoint(BackendEntrypoint):
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         sweeps = _resolve_sweeps(
             sweep, lambda: _get_h5group_names(filename_or_obj, "odim")
         )
@@ -1031,7 +1108,7 @@ class OdimBackendEntrypoint(BackendEntrypoint):
             invalid_netcdf=invalid_netcdf,
             phony_dims=phony_dims,
             decode_vlen_strings=decode_vlen_strings,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             fix_second_angle=fix_second_angle,
             site_as_coords=site_coords,
@@ -1086,9 +1163,9 @@ def open_odim_datatree(filename_or_obj, **kwargs):
     sweep : int, list of int, optional
         Sweep number(s) to extract, default to first sweep. If None, all sweeps are
         extracted into a list.
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     reindex_coord : dict, optional
         Defaults to None, no reindexing. Nested dict with optional keys

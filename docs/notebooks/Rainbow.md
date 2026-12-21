@@ -60,14 +60,14 @@ ds.DBZH.plot()
 
 ## backend_kwargs
 
-Beside `first_dim` there are several additional backend_kwargs for the rainbow backend, which handle different aspects of angle alignment. This comes into play, when azimuth and/or elevation arrays are not evenly spacend and other issues.
+Beside `ray_dim` there are several additional backend_kwargs for the rainbow backend, which handle different aspects of angle alignment. This comes into play, when azimuth and/or elevation arrays are not evenly spacend and other issues.
 
 ```{code-cell}
 help(xd.io.RainbowBackendEntrypoint)
 ```
 
 ```{code-cell}
-ds = xr.open_dataset(filename, group="sweep_1", engine="rainbow", first_dim="time")
+ds = xr.open_dataset(filename, group="sweep_1", engine="rainbow", ray_dim="time")
 display(ds)
 ```
 
@@ -87,13 +87,13 @@ display(dtree)
 ### Plot Sweep Range vs. Time
 
 ```{code-cell}
-dtree["sweep_0"].ds.DBZH.sortby("time").plot(y="time")
+dtree["sweep_0"].dataset.DBZH.sortby("time").plot(y="time")
 ```
 
 ### Plot Sweep Range vs. Azimuth
 
 ```{code-cell}
-dtree["sweep_0"].ds.DBZH.plot()
+dtree["sweep_0"].dataset.DBZH.plot()
 ```
 
 ```{code-cell}
@@ -110,3 +110,22 @@ display(dtree)
 dtree = xd.open_datatree(filename, engine="rainbow", sweep=["sweep_1", "sweep_2", "sweep_8"])
 display(dtree)
 ```
+
+## Optional groups: radar_parameters and radar_calibration
+
+With `optional_groups=True` the datatree also has the metadata groups. The Rainbow reader fills them from the slice metadata of the file (beam widths, the radar constants).
+
+```{code-cell}
+dtree = xd.open_datatree(filename, engine="rainbow", sweep=0, optional_groups=True)
+display(dtree["radar_parameters"].dataset)
+display(dtree["radar_calibration"].dataset)
+```
+
+```{code-cell}
+import numpy as np
+
+np.testing.assert_almost_equal(dtree["radar_parameters"].radar_beam_width_h, 1.326, 3)
+np.testing.assert_almost_equal(dtree["radar_calibration"].radar_constant_h, 74.09, 2)
+```
+
+The groups hold one set of values: if the slices of a file disagree about a value, that value is left out of the group and a warning lists it. Select the sweep whose values you need with `sweep=`.
