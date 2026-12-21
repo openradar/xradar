@@ -34,7 +34,7 @@ import xradar as xd
 
 ```{code-cell}
 filename = DATASETS.fetch("71_20181220_060628.pvol.h5")
-tree = xd.open_datatree(filename, engine="odim", first_dim="auto")
+tree = xd.open_datatree(filename, engine="odim", ray_dim="auto")
 sweep = tree["sweep_0"].to_dataset()
 
 print(xd.util.get_sweep_dataset_vars(sweep, non_standard=True))

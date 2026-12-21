@@ -59,14 +59,14 @@ ds.DBZH.sortby("azimuth").plot(y="azimuth")
 
 ## backend_kwargs
 
-Beside `first_dim` there are several additional backend_kwargs for the odim backend, which handle different aspects of angle alignment. This comes into play, when azimuth and/or elevation arrays are not evenly spacend and other issues.
+Beside `ray_dim` there are several additional backend_kwargs for the odim backend, which handle different aspects of angle alignment. This comes into play, when azimuth and/or elevation arrays are not evenly spacend and other issues.
 
 ```{code-cell}
 help(xd.io.GamicBackendEntrypoint)
 ```
 
 ```{code-cell}
-ds = xr.open_dataset(filename, group="sweep_9", engine="gamic", first_dim="time")
+ds = xr.open_dataset(filename, group="sweep_9", engine="gamic", ray_dim="time")
 display(ds)
 ```
 

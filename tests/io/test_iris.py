@@ -429,7 +429,7 @@ def test_open_iris_datatree(iris0_file):
     # Define kwargs to pass into the function
     kwargs = {
         "sweep": [0, 1, 2, 4],  # Test with specific sweeps
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_coord": {
             "angle": {
                 "start_angle": 0.0,
@@ -824,9 +824,7 @@ def test_site_coords_fold(lon, lat, expected):
 def test_iris_8bit_without_decoding(iris0_file):
     # DB_HCLASS (type 55) holds two 8-bit classes per 16-bit word, which were
     # returned as packed int16 words (#390)
-    with open_dataset(
-        iris0_file, engine="iris", group="sweep_0", first_dim="time"
-    ) as ds:
+    with open_dataset(iris0_file, engine="iris", group="sweep_0", ray_dim="time") as ds:
         hclass = ds.DB_HCLASS
         assert hclass.dtype == np.uint8
         assert hclass.shape == ds.DBZH.shape
@@ -840,6 +838,113 @@ def test_iris_8bit_without_decoding(iris0_file):
     # classes, no packed words
     assert values.max() < 256
     assert {0, 9, 17}.issubset(np.unique(values))
+
+
+@pytest.mark.parametrize("nbins", [5, 6])
+@pytest.mark.parametrize(
+    "name",
+    # DB_XHDR is a structure, DB_HCLASS is tested on a file above; pin the #628 types
+    sorted(
+        {
+            e["name"]
+            for e in iris.SIGMET_DATA_TYPES.values()
+            if e["func"] is None
+            and e["name"] not in ("DB_XHDR", "DB_HCLASS")
+            and iris.get_dtype_size(e.get("dtype", "int16")) == 1
+        }
+        | {"DB_USER", "DB_OTHER"}
+    ),
+)
+def test_iris_8bit_types_without_decoding(name, nbins):
+    # 1-byte types without decoding function, DB_USER and DB_OTHER were
+    # returned as packed int16 words (#628)
+    values = np.array(
+        [[1, 2, 0x7F, 0x80, 0xFF, 3], [0xFE, 0x81, 0, 4, 5, 0x90]], dtype="uint8"
+    )[:, :nbins]
+    # a ray holds one word per range bin, the bytes fill the first words
+    words = np.zeros((2, nbins), dtype="int16")
+    words.view("uint8")[:, :nbins] = values
+    stub = SimpleNamespace(_rawdata=False)
+    data = iris.IrisRawFile.decode_data(stub, words, _ENTRIES[name])
+    assert data.dtype == np.uint8
+    assert data.shape == (2, nbins)
+    np.testing.assert_array_equal(data, values)
+    # the lazy array declares the dtype it loads
+    root = SimpleNamespace(
+        product_hdr={"product_end": {"number_bins": nbins}},
+        data_types_dict=[_ENTRIES[name]],
+    )
+    var = {"sweep_number": 1, "number_rays_file_written": 2}
+    wrapper = iris.IrisArrayWrapper(SimpleNamespace(_group=1, root=root), name, var)
+    assert wrapper.dtype == data.dtype
+    assert wrapper.shape == data.shape
+
+
+@pytest.mark.parametrize(
+    "file_fixture, sweep, ray, start, stop",
+    [
+        # sweep 5 is at 5.0 deg
+        ("iris0_file", 5, 0, 911, 911),
+        # start != stop
+        ("iris_raw_na_file", 11, 126, 2000, 1995),
+        # the sweep dips below 0 deg
+        ("iris_arouca_file", 1, 178, -19, -19),
+    ],
+)
+def test_rawdata_elevation_is_the_bin2_count(
+    file_fixture, sweep, ray, start, stop, request
+):
+    """With ``rawdata=True`` the elevations are the BIN2 counts as stored
+    (int16 words), degrees = 360 * count / 2**16, cast first (IRIS Programming Guide
+    M212927EN-B, 4.2), not shifted by 360 like decoded degrees above 180
+    (#635). The decoded elevations, negative ones included, are unchanged.
+    The pinned counts are the ray-header words of the file."""
+    path = request.getfixturevalue(file_fixture)
+    with (
+        iris.IrisRawFile(path, loaddata=False, rawdata=True) as raw,
+        iris.IrisRawFile(path, loaddata=False) as decoded,
+    ):
+        for num, sweep_info in raw.data.items():
+            # any type reads the ray headers (DB_XHDR does not load with rawdata)
+            name = next(n for n in sweep_info["ingest_data_hdrs"] if n != "DB_XHDR")
+            raw.get_moment(num, name)
+            decoded.get_moment(num, name)
+            r = raw.data[num]["sweep_data"]
+            d = decoded.data[num]["sweep_data"]
+            for key in ["ele_start", "ele_stop"]:
+                expected = np.round(d[key] * 2**16 / 360)
+                np.testing.assert_array_equal(r[key], expected, err_msg=f"{num} {key}")
+            np.testing.assert_allclose(
+                r["elevation"] * 360 / 2**16, d["elevation"], rtol=1e-12, atol=1e-12
+            )
+        r = raw.data[sweep]["sweep_data"]
+        assert (r["ele_start"][ray], r["ele_stop"][ray]) == (start, stop)
+        assert r["ele_start"].dtype == r["ele_stop"].dtype == np.int16
+        assert r["elevation"].dtype == np.float64
+        assert r["elevation"][ray] == (start + stop) / 2
+        d = decoded.data[sweep]["sweep_data"]
+        assert d["ele_start"][ray] == start * 360 / 2**16
+
+
+def test_rawdata_elevation_mean_past_zenith(iris0_file, monkeypatch):
+    """With ``rawdata=True`` the mean ``elevation`` of two int16 BIN2 counts
+    does not wrap from count 16384 (90 deg) up (#635)."""
+    decode = iris.IrisRawFile.decode_data
+
+    def zenith(self, data, prod):
+        out = decode(self, data, prod)
+        if prod is iris.BIN2 and out.ndim == 2 and out.shape[1] == 4:
+            # ele_start and ele_stop of the first two rays: 90.0 and 91.7 deg
+            out = out.copy()
+            out[:2, 1] = [16384, 16700]
+            out[:2, 3] = [16384, 16701]
+        return out
+
+    monkeypatch.setattr(iris.IrisRawFile, "decode_data", zenith)
+    with iris.IrisRawFile(iris0_file, loaddata=False, rawdata=True) as raw:
+        raw.get_moment(1, "DB_DBZ")
+        elevation = raw.data[1]["sweep_data"]["elevation"][:2]
+    np.testing.assert_array_equal(elevation, [16384.0, 16700.5])
 
 
 @pytest.mark.parametrize(
@@ -911,9 +1016,7 @@ def test_iris_hclass_flag_attrs(iris0_file, monkeypatch):
 def test_iris_velocity_no_data_is_nan(iris0_file):
     # DB_VEL raw 0 is "velocity data not available" (IRIS Programming Guide
     # 4.4.44), raw 128 is zero velocity; no-data bins must be NaN, not 0 (#462)
-    with open_dataset(
-        iris0_file, engine="iris", group="sweep_0", first_dim="time"
-    ) as ds:
+    with open_dataset(iris0_file, engine="iris", group="sweep_0", ray_dim="time") as ds:
         vel = ds.VRADH.values
     raw = iris.IrisRawFile(iris0_file, loaddata=False, rawdata=True)
     words = _raw_words(raw, 1, "DB_VEL", vel.shape[1])
@@ -1165,6 +1268,12 @@ def test_no_data_masks_follow_the_manual():
     assert sum(map(len, groups)) == len(set().union(*groups))
 
 
+def test_every_type_declares_a_dtype():
+    """Without a dtype the reader takes int16 words: DB_USER and DB_OTHER
+    (1 byte) were returned as packed words (#628)."""
+    assert [n for n, e in _ENTRIES.items() if "dtype" not in e] == []
+
+
 @pytest.mark.parametrize(
     "entry",
     [e for e in _ENTRIES.values() if e["func"] is not None],
@@ -1253,6 +1362,20 @@ def test_shear_is_unsigned():
     np.testing.assert_allclose(
         _decode_raw(_ENTRIES["DB_SHEAR"], [1, 128, 200, 254]), [-25.4, 0.0, 14.4, 25.2]
     )
+
+
+@pytest.mark.parametrize(
+    "name, raw, expected",
+    [
+        # M212927EN-B, 4.4.9: signed 16 bit scaled to 10**-7
+        ("DB_DEFORM2", [0, 1, 32766], [0.0, 0.001e-4, 32.766e-4]),
+        # M212927EN-B, 4.4.10: as 4.4.9, negative is convergence
+        ("DB_DIVERGE2", [-32768, 0, 1, 32766], [-32.768e-4, 0.0, 0.001e-4, 32.766e-4]),
+    ],
+)
+def test_deform2_diverge2_scale(name, raw, expected):
+    """Raw 1 is 1e-7, not 1e6 (#633)."""
+    np.testing.assert_allclose(_decode_raw(_ENTRIES[name], raw), expected, rtol=1e-6)
 
 
 def test_decoders_keep_a_caller_mask_and_take_scalars():

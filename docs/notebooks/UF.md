@@ -89,14 +89,14 @@ ds.DBZH.plot(cmap="HomeyerRainbow")
 
 ## backend_kwargs
 
-Beside `first_dim` there are several additional backend_kwargs for the `uf` backend, which handle different aspects of angle alignment. This comes into play, when azimuth and/or elevation arrays are not evenly spacend and other issues.
+Beside `ray_dim` there are several additional backend_kwargs for the `uf` backend, which handle different aspects of angle alignment. This comes into play, when azimuth and/or elevation arrays are not evenly spacend and other issues.
 
 ```{code-cell}
 help(xd.io.UFBackendEntrypoint)
 ```
 
 ```{code-cell}
-ds = xr.open_dataset(fname, group="sweep_0", engine="uf", first_dim="time")
+ds = xr.open_dataset(fname, group="sweep_0", engine="uf", ray_dim="time")
 display(ds)
 ```
 

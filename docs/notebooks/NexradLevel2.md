@@ -70,14 +70,14 @@ ds.DBZH.plot(cmap="HomeyerRainbow")
 
 ## backend_kwargs
 
-Beside `first_dim` there are several additional backend_kwargs for the nexradlevel2 backend, which handle different aspects of angle alignment. This comes into play, when azimuth and/or elevation arrays are not evenly spacend and other issues.
+Beside `ray_dim` there are several additional backend_kwargs for the nexradlevel2 backend, which handle different aspects of angle alignment. This comes into play, when azimuth and/or elevation arrays are not evenly spacend and other issues.
 
 ```{code-cell}
 help(xd.io.NexradLevel2BackendEntrypoint)
 ```
 
 ```{code-cell}
-ds = xr.open_dataset(filename, group="sweep_0", engine="nexradlevel2", first_dim="time")
+ds = xr.open_dataset(filename, group="sweep_0", engine="nexradlevel2", ray_dim="time")
 display(ds)
 ```
 

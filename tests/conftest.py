@@ -106,9 +106,7 @@ def _cfradial2_source(cfradial1_file, tmp_path_factory):
         if not outfile.is_file():
             # first worker generates the file; close the source right away
             # instead of leaving it open for the whole session (#502)
-            with xd.io.open_cfradial1_datatree(
-                cfradial1_file, first_dim="time"
-            ) as dtree:
+            with xd.io.open_cfradial1_datatree(cfradial1_file, ray_dim="time") as dtree:
                 xd.io.to_cfradial2(dtree.copy(), outfile, engine="netcdf4")
 
     return str(outfile)

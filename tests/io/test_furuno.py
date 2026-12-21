@@ -548,7 +548,7 @@ def test_open_dataset_with_reindex_and_dimensions(furuno_scn_file):
         "angle_res": 1.0,  # Set a valid angle resolution
         "direction": 1,
     }  # Not False to trigger the reindexing block
-    first_dim = "auto"  # Set to "auto" initially to test first_dim handling
+    ray_dim = "auto"  # Set to "auto" initially to test ray_dim handling
 
     # Call open_dataset directly
     ds = backend_entrypoint.open_dataset(
@@ -564,7 +564,7 @@ def test_open_dataset_with_reindex_and_dimensions(furuno_scn_file):
         reindex_coord={
             "angle": reindex_angle
         },  # Pass reindex_angle to trigger reindexing
-        first_dim=first_dim,  # Test first_dim="auto"
+        ray_dim=ray_dim,  # Test ray_dim="auto"
         obsmode=obsmode,
     )
 
@@ -586,10 +586,10 @@ def test_open_dataset_with_reindex_and_dimensions(furuno_scn_file):
         err_msg="Azimuth coordinate does not match expected reindexed values",
     )
 
-    # Test first_dim behavior
+    # Test ray_dim behavior
     assert "azimuth" in ds.DBZH.dims
 
-    # Repeat with first_dim set to "time" to check other handling
+    # Repeat with ray_dim set to "time" to check other handling
     ds_time_dim = backend_entrypoint.open_dataset(
         furuno_scn_file,
         mask_and_scale=mask_and_scale,
@@ -601,7 +601,7 @@ def test_open_dataset_with_reindex_and_dimensions(furuno_scn_file):
         decode_timedelta=decode_timedelta,
         group=group,
         reindex_coord={"angle": reindex_angle},
-        first_dim="time",  # Set to "time" to test alternative branch
+        ray_dim="time",  # Set to "time" to test alternative branch
         obsmode=obsmode,
     )
 
@@ -633,7 +633,7 @@ def test_furuno_dataset_has_close(furuno_scn_file):
 def test_open_furuno_datatree(furuno_scn_file):
     # Define parameters to trigger all conditions
     kwargs = {
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_coord": {
             "angle": {
                 "start_angle": 0.0,
