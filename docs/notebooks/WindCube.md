@@ -38,7 +38,7 @@ display(dtree)
 
 ```{code-cell}
 assert engine == "windcube"
-assert dtree.ds.sweep_fixed_angle.values.tolist() == [75.0, 90.0]
+assert dtree.to_dataset().sweep_fixed_angle.values.tolist() == [75.0, 90.0]
 assert dtree["sweep_0"].sweep_mode.item() == "doppler_beam_swinging"
 ```
 
@@ -46,7 +46,7 @@ The vendor sweep mode is kept in the `windcube_sweep_mode` attribute, the `range
 
 ```{code-cell}
 for name in ("sweep_0", "sweep_1"):
-    ds = dtree[name].ds
+    ds = dtree[name].to_dataset()
     print(
         name,
         ds.sweep_mode.attrs["windcube_sweep_mode"],
