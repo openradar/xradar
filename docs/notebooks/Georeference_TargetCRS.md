@@ -42,7 +42,7 @@ import xradar as xd
 
 ```{code-cell}
 filename = DATASETS.fetch("cfrad.20080604_002217_000_SPOL_v36_SUR.nc")
-radar = xd.open_datatree(filename, engine="cfradial1", first_dim="auto")
+radar = xd.open_datatree(filename, engine="cfradial1", ray_dim="auto")
 radar
 ```
 
@@ -194,8 +194,8 @@ projections — coastlines and gridlines make the projection distortion visible.
 import cartopy.feature as cfeature
 
 radar_geo = radar.xradar.georeference(target_crs=4326)
-lon0 = float(radar_geo.ds.coords["longitude"].values)
-lat0 = float(radar_geo.ds.coords["latitude"].values)
+lon0 = float(radar_geo.dataset.coords["longitude"].values)
+lat0 = float(radar_geo.dataset.coords["latitude"].values)
 
 projections = [
     ("PlateCarree", ccrs.PlateCarree()),

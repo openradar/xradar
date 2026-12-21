@@ -4,8 +4,11 @@
 
 """Tests for `xradar.io.nexrad_archive` module."""
 
+import contextlib
+import gc
 import io
 import os
+import struct
 import warnings
 from collections import OrderedDict
 from unittest.mock import MagicMock, PropertyMock, patch
@@ -20,32 +23,306 @@ import xradar as xd
 from xradar.io.backends.nexrad_level2 import (
     NexradLevel2BackendEntrypoint,
     NEXRADLevel2File,
+    NexradSplitCutWarning,
     open_nexradlevel2_datatree,
 )
 
 
+def _msg1_volume(ref_grid, doppler_grid, elevation_number=1):
+    """Two uncompressed Message 1 rays (ICD 2620002, Table III)."""
+    volume = bytearray(b"ARCHIVE2.001" + struct.pack(">II4s", 18000, 0, b"TEST"))
+    # The first 134 records are reserved for the volume metadata.
+    volume.extend(bytes(134 * 2432))
+    for ray, status in enumerate((3, 4)):
+        record = bytearray(2432)
+        struct.pack_into(">HBBHHIHH", record, 12, 1210, 0, 1, ray + 1, 18000, ray, 1, 1)
+        header = memoryview(record)[28:]
+        struct.pack_into(
+            ">IHHHHHHH",
+            header,
+            0,
+            ray,
+            18000,
+            100,
+            ray * 4096,
+            ray + 1,
+            status,
+            100,
+            elevation_number,
+        )
+        struct.pack_into(
+            ">hhHHHH",
+            header,
+            18,
+            ref_grid[0],
+            doppler_grid[0],
+            ref_grid[1],
+            doppler_grid[1],
+            2,
+            3,
+        )
+        struct.pack_into(">5H", header, 36, 100, 102, 105, 2, 31)
+        header[100:108] = bytes((12, 13, 0, 1, 117, 129, 132, 140))
+        volume.extend(record)
+    return bytes(volume)
+
+
+@contextlib.contextmanager
+def _assert_file_closed(path):
+    """Fail if the block leaves the file at ``path`` (a ``Path``) open."""
+    with xarray.set_options(warn_for_unclosed_files=True):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            yield
+            gc.collect()
+    # On Windows the path repr in the message uses forward slashes.
+    names = (str(path), path.as_posix())
+    unclosed = [str(x.message) for x in w if "not already closed" in str(x.message)]
+    assert not [t for t in unclosed if any(n in t for n in names)], unclosed
+    # The other warnings were only recorded here. Re-emit them, so that the
+    # suite's filters and an outer pytest.warns still see them.
+    for x in w:
+        if "not already closed" not in str(x.message):
+            warnings.warn_explicit(x.message, x.category, x.filename, x.lineno)
+
+
 @pytest.mark.parametrize(
-    "nexradlevel2_files", ["nexradlevel2_gzfile", "nexradlevel2_bzfile"], indirect=True
+    "ref_grid,doppler_grid",
+    [
+        ((125, 1000), (375, 250)),  # both origins and spacings differ
+        ((125, 250), (375, 250)),  # different origins only
+        ((125, 1000), (125, 250)),  # different spacings only
+    ],
 )
-def test_open_nexrad_level2_backend(nexradlevel2_files):
-    with NEXRADLevel2File(nexradlevel2_files, loaddata=False) as nex:
+def test_native_range_groups(ref_grid, doppler_grid):
+    # The wire cut number may skip earlier cuts absent from this recording.
+    volume = _msg1_volume(ref_grid, doppler_grid, elevation_number=5)
+    with xd.open_datatree(volume, engine="nexradlevel2", sweep=0) as tree:
+        assert tree.attrs["actual_elevation_cuts"] == 1
+        assert "nexrad_elevation_number" not in tree.attrs
+        assert list(tree.children) == ["sweep_0", "sweep_1"]
+        ref, doppler = tree["sweep_0"], tree["sweep_1"]
+        np.testing.assert_array_equal(
+            ref.range, ref_grid[0] + ref_grid[1] * np.arange(2)
+        )
+        np.testing.assert_array_equal(
+            doppler.range, doppler_grid[0] + doppler_grid[1] * np.arange(3)
+        )
+        assert (
+            ref.attrs["nexrad_elevation_number"]
+            == doppler.attrs["nexrad_elevation_number"]
+            == 5
+        )
+        assert ref.sweep_number.item() == 0 and doppler.sweep_number.item() == 1
+        np.testing.assert_array_equal(ref.time, doppler.time)
+        np.testing.assert_allclose(doppler.VRADH[0], [np.nan, np.nan, -6.0])
+        assert "VRADH" not in ref and "DBZH" not in doppler
+
+    with pytest.warns(NexradSplitCutWarning, match="Open sweep_1"):
+        with open_dataset(volume, engine="nexradlevel2", group="sweep_0") as ds:
+            assert ds.DBZH.shape == (2, 2)
+    with open_dataset(
+        volume, engine="nexradlevel2", group="sweep_1", mask_and_scale=False
+    ) as ds:
+        np.testing.assert_array_equal(ds.VRADH[0], [0, 1, 117])
+        assert ds.VRADH.encoding["group"] == 1
+
+
+def test_native_range_split_cut_warning_category():
+    # The split-cut warning has its own UserWarning subclass (#615).
+    volume = _msg1_volume((125, 1000), (125, 250))
+    assert issubclass(NexradSplitCutWarning, UserWarning)
+    # A category filter silences it; any other warning would still raise.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", category=NexradSplitCutWarning)
+        with open_dataset(volume, engine="nexradlevel2", group="sweep_0") as ds:
+            assert ds.DBZH.shape == (2, 2)
+
+
+@pytest.mark.parametrize(
+    "group,error,message",
+    [
+        ("invalid", ValueError, "Expected a NEXRAD sweep group"),
+        ("sweep_99", KeyError, "No sweep_99"),
+    ],
+)
+def test_native_range_invalid_output_group(group, error, message):
+    from xradar.io.backends.nexrad_level2 import NexradLevel2Store
+
+    volume = _msg1_volume((125, 1000), (125, 250))
+    with pytest.raises(error, match=message):
+        NexradLevel2Store.open(volume, group=group)
+
+
+def test_native_range_missing_recorded_cut():
+    from xradar.io.backends.nexrad_level2 import NexradLevel2Store
+
+    volume = _msg1_volume((125, 1000), (125, 250))
+    with pytest.raises(KeyError, match="No recorded cut 99"):
+        NexradLevel2Store.open_groups(volume, ["sweep_99"])
+
+
+def test_native_range_empty_recorded_cut(monkeypatch):
+    from xradar.io.backends.nexrad_level2 import NexradLevel2Store
+
+    volume = _msg1_volume((125, 1000), (125, 250))
+    monkeypatch.setattr(NEXRADLevel2File, "range_groups", lambda self: {0: {}})
+    with pytest.warns(UserWarning, match="Recorded cut 0 contains no radar moments"):
+        stores = NexradLevel2Store.open_groups(volume, ["sweep_0"])
+    assert stores == {}
+
+
+def test_native_range_pad_split_cut():
+    # Padding follows the recorded cut, also for its extra range grid.
+    from xradar.io.backends.nexrad_level2 import open_sweeps_as_dict
+
+    volume = _msg1_volume((125, 1000), (125, 250))
+    with pytest.warns(UserWarning, match="sweep_1 is incomplete and is padded"):
+        sweeps = open_sweeps_as_dict(volume, sweeps=["sweep_0"], incomplete_sweeps={0})
+    assert list(sweeps) == ["sweep_0", "sweep_1"]
+    assert sweeps["sweep_0"].sizes["azimuth"] == 16
+    assert sweeps["sweep_1"].sizes["azimuth"] == 16
+
+    # The nominal resolution of the cut (not the measured 22.5) pads both grids.
+    with pytest.warns(UserWarning, match=r"sweep_1 .* \(angle_res=1\.0,"):
+        sweeps = open_sweeps_as_dict(
+            volume,
+            sweeps=["sweep_0"],
+            incomplete_sweeps={0},
+            angle_resolution={0: 1.0},
+        )
+    for sweep in sweeps.values():
+        np.testing.assert_allclose(sweep.azimuth, np.arange(0.5, 360, 1.0))
+
+
+@pytest.mark.parametrize(
+    "kwargs,error",
+    [
+        ({"group": "invalid"}, ValueError),
+        ({"group": "sweep_99"}, KeyError),
+        ({"sweep": 99}, KeyError),
+    ],
+)
+def test_native_range_failed_selection_closes_file(tmp_path, kwargs, error):
+    # A selection error closes the file, it is not left to garbage collection.
+    path = tmp_path / "msg1_volume"
+    path.write_bytes(_msg1_volume((125, 1000), (125, 250)))
+    opener = xd.open_datatree if "sweep" in kwargs else open_dataset
+    with _assert_file_closed(path):
+        with pytest.raises(error):
+            opener(path, engine="nexradlevel2", **kwargs)
+
+
+def test_native_range_groups_after_selective_read():
+    volume = _msg1_volume((125, 1000), (125, 250))
+    with NEXRADLevel2File(volume) as nex:
+        _ = nex.data_header
+        nex.get_sweep(0, ["VEL"])
+        nex.get_data(0, "VEL")
+        expected = {0: {0: ["REF"], 1: ["VEL"]}}
+        assert nex.range_groups() == expected
+        assert list(nex.data[0]["sweep_data"]) == ["VEL"]
+        nex.get_sweep(0)
+        assert nex.range_groups() == expected
+
+
+def test_native_range_compatible_grids():
+    # Different gate counts on the same grid only need trailing fill.
+    volume = _msg1_volume((125, 250), (125, 250))
+    with xd.open_datatree(volume, engine="nexradlevel2", mask_and_scale=False) as tree:
+        assert list(tree.children) == ["sweep_0"]
+        sweep = tree["sweep_0"]
+        np.testing.assert_array_equal(sweep.range, [125, 375, 625])
+        np.testing.assert_array_equal(sweep.DBZH[0], [12, 13, 0])
+        np.testing.assert_array_equal(sweep.VRADH[0], [0, 1, 117])
+        assert "nexrad_elevation_number" not in sweep.attrs
+
+
+@pytest.mark.parametrize("cut_count,first_elevation", [(2, 1), (3, 1), (2, 2)])
+def test_native_range_scan_order(cut_count, first_elevation, monkeypatch):
+    # A later cut must not change the names or metadata of an earlier grid.
+    grids = [((125, 1000), (125, 250)), ((625, 250), (625, 250))]
+    grids += [((875, 1000), (875, 250))] * (cut_count - 2)
+    volume = bytearray()
+    for cut, (ref_grid, doppler_grid) in enumerate(grids):
+        part = bytearray(
+            _msg1_volume(ref_grid, doppler_grid, elevation_number=cut + first_elevation)
+        )
+        struct.pack_into(">H", part, len(part) - 4864 + 40, 3 if cut == 0 else 0)
+        struct.pack_into(
+            ">H", part, len(part) - 2432 + 40, 4 if cut == cut_count - 1 else 2
+        )
+        volume.extend(part if cut == 0 else part[-4864:])
+    volume = bytes(volume)
+    elevations = [
+        {"elevation_angle": 100 * (cut + 1), "super_resolution": cut + 1}
+        for cut in range(cut_count + first_elevation - 1)
+    ]
+    monkeypatch.setattr(
+        NEXRADLevel2File,
+        "get_msg_5_data",
+        lambda self: {"pattern_number": 31, "elevation_data": elevations},
+    )
+    with xd.open_datatree(volume, engine="nexradlevel2") as tree:
+        assert list(tree.children) == [f"sweep_{i}" for i in range(2 * cut_count - 1)]
+        assert tree.attrs["actual_elevation_cuts"] == cut_count
+        for group, elevation in enumerate([1, 1, 2] + [3, 3] * (cut_count - 2)):
+            elevation += first_elevation - 1
+            sweep = tree[f"sweep_{group}"]
+            assert sweep.sweep_number.item() == group
+            assert sweep.attrs["nexrad_elevation_number"] == elevation
+            assert sweep.attrs["super_resolution"] == elevation
+        np.testing.assert_array_equal(tree["sweep_1"].range, [125, 375, 625])
+        np.testing.assert_array_equal(tree["sweep_2"].range, [625, 875, 1125])
+
+    # The existing DataTree selector names physical cuts, not output groups.
+    for selector in (1, "sweep_1", [1]):
+        with xd.open_datatree(volume, engine="nexradlevel2", sweep=selector) as tree:
+            assert list(tree.children) == ["sweep_2"]
+            assert tree.attrs["actual_elevation_cuts"] == cut_count
+            assert tree["sweep_2"].attrs["super_resolution"] == first_elevation + 1
+    with open_dataset(volume, engine="nexradlevel2", group="sweep_1") as ds:
+        np.testing.assert_array_equal(ds.range, [125, 375, 625])
+        assert "VRADH" in ds and "DBZH" not in ds
+        assert ds.VRADH.encoding["group"] == 1
+    with open_dataset(volume, engine="nexradlevel2", group="sweep_2") as ds:
+        assert "VRADH" in ds and "DBZH" in ds
+        assert ds.attrs["nexrad_elevation_number"] == first_elevation + 1
+    if cut_count == 3:
+        with pytest.warns(NexradSplitCutWarning, match=r"Open sweep_4.*sweep=2"):
+            with open_dataset(volume, engine="nexradlevel2", group="sweep_3") as ds:
+                assert ds.attrs["nexrad_elevation_number"] == 3
+
+
+@pytest.mark.parametrize(
+    "file_fixture",
+    ["nexradlevel2_gzfile", "nexradlevel2_bzfile"],
+)
+@pytest.mark.file
+def test_open_nexrad_level2_backend(file_fixture, request):
+    nexradlevel2_file = request.getfixturevalue(file_fixture)
+    with NEXRADLevel2File(nexradlevel2_file, loaddata=False) as nex:
         nsweeps = nex.msg_5["number_elevation_cuts"]
 
     sweeps = [f"sweep_{i}" for i in range(nsweeps)]
     assert nsweeps == 11
     for i, group in enumerate(sweeps):
         with xarray.open_dataset(
-            nexradlevel2_files, engine=NexradLevel2BackendEntrypoint, group=group
+            nexradlevel2_file, engine=NexradLevel2BackendEntrypoint, group=group
         ) as ds:
             assert ds.attrs["instrument_name"] == "KLBB"
             assert int(ds.sweep_number.values) == i
 
 
 @pytest.mark.parametrize(
-    "nexradlevel2_files", ["nexradlevel2_gzfile", "nexradlevel2_bzfile"], indirect=True
+    "file_fixture",
+    ["nexradlevel2_gzfile", "nexradlevel2_bzfile"],
 )
-def test_open_nexradlevel2_file(nexradlevel2_files):
-    with NEXRADLevel2File(nexradlevel2_files) as fh:
+@pytest.mark.file
+def test_open_nexradlevel2_file(file_fixture, request):
+    nexradlevel2_file = request.getfixturevalue(file_fixture)
+    with NEXRADLevel2File(nexradlevel2_file) as fh:
 
         # volume header
         assert fh.volume_header["tape"] == b"AR2V0006."
@@ -727,7 +1004,7 @@ def test_open_nexradlevel2_datatree(nexradlevel2_file):
     # Define kwargs to pass into the function
     kwargs = {
         "sweep": [0, 1, 2, 5, 7],  # Test with specific sweeps
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_coord": {
             "angle": {
                 "start_angle": 0.0,
@@ -759,7 +1036,7 @@ def test_open_nexradlevel2_datatree(nexradlevel2_file):
 
     # Verify a sample variable in one of the sweep groups (adjust as needed based on expected variables)
     sample_sweep = sweep_groups[0]
-    assert len(dtree[sample_sweep].data_vars) == 9
+    assert len(dtree[sample_sweep].data_vars) == 11
     assert (
         "DBZH" in dtree[sample_sweep].data_vars
     ), f"DBZH should be a data variable in {sample_sweep}"
@@ -769,10 +1046,10 @@ def test_open_nexradlevel2_datatree(nexradlevel2_file):
     assert dtree[sample_sweep]["DBZH"].shape == (360, 1832)
 
     # Station coords should be on root as coordinates
-    assert "latitude" in dtree.ds.coords
-    assert "longitude" in dtree.ds.coords
-    assert "altitude" in dtree.ds.coords
-    assert "latitude" not in dtree.ds.data_vars
+    assert "latitude" in dtree.dataset.coords
+    assert "longitude" in dtree.dataset.coords
+    assert "altitude" in dtree.dataset.coords
+    assert "latitude" not in dtree.dataset.data_vars
 
     required_attrs = {
         "instrument_name",
@@ -804,7 +1081,7 @@ def test_open_nexradlevel2_msg1_datatree(nexradlevel2_msg1_file):
     # Define kwargs to pass into the function
     kwargs = {
         "sweep": [0, 1, 2, 5, 7],  # Test with specific sweeps
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_coord": {
             "angle": {
                 "start_angle": 0.0,
@@ -832,21 +1109,34 @@ def test_open_nexradlevel2_msg1_datatree(nexradlevel2_msg1_file):
 
     # Check if at least one sweep group is attached (e.g., "/sweep_0")
     sweep_groups = [key for key in dtree.match("sweep_*")]
-    assert len(sweep_groups) == 5, "Expected at least one sweep group in the DataTree"
+    # Physical cuts 5 and 7 each have distinct reflectivity and Doppler grids.
+    assert sweep_groups == [
+        "sweep_0",
+        "sweep_1",
+        "sweep_2",
+        "sweep_6",
+        "sweep_7",
+        "sweep_10",
+        "sweep_11",
+    ]
+    assert {
+        dtree[k].attrs.get("nexrad_elevation_number", int(k[6:]) + 1) - 1
+        for k in sweep_groups
+    } == {0, 1, 2, 5, 7}
 
     # Verify a sample variable in one of the sweep groups (adjust as needed based on expected variables)
     sample_sweep = sweep_groups[0]
-    assert len(dtree[sample_sweep].data_vars) == 6
+    assert len(dtree[sample_sweep].data_vars) == 8
     assert (
         "DBZH" in dtree[sample_sweep].data_vars
     ), f"DBZH should be a data variable in {sample_sweep}"
     assert dtree[sample_sweep]["DBZH"].shape == (360, 460)
 
     # Station coords should be on root as coordinates
-    assert "latitude" in dtree.ds.coords
-    assert "longitude" in dtree.ds.coords
-    assert "altitude" in dtree.ds.coords
-    assert "latitude" not in dtree.ds.data_vars
+    assert "latitude" in dtree.dataset.coords
+    assert "longitude" in dtree.dataset.coords
+    assert "altitude" in dtree.dataset.coords
+    assert "latitude" not in dtree.dataset.data_vars
 
     required_attrs = {
         "instrument_name",
@@ -868,6 +1158,119 @@ def test_open_nexradlevel2_msg1_datatree(nexradlevel2_msg1_file):
     assert dtree.attrs["scan_name"] == "VCP-0"
 
 
+@pytest.mark.parametrize(
+    "sweep, nyquist, unambiguous_range",
+    [(0, 8.81, 466000.0), (1, 35.09, 117000.0), (9, 29.97, 137000.0)],
+)
+def test_nexradlevel2_nyquist_unambiguous_range(
+    nexradlevel2_file, sweep, nyquist, unambiguous_range
+):
+    """Nyquist velocity and unambiguous range from the MSG_31 RAD block."""
+    ds = open_dataset(nexradlevel2_file, engine="nexradlevel2", group=f"sweep_{sweep}")
+    assert ds.nyquist_velocity.dims == ()
+    assert ds.nyquist_velocity.attrs == {
+        "standard_name": "nyquist_velocity",
+        "units": "m s-1",
+    }
+    np.testing.assert_allclose(ds.nyquist_velocity, nyquist)
+    assert ds.unambiguous_range.dims == ()
+    assert ds.unambiguous_range.attrs["units"] == "meters"
+    np.testing.assert_allclose(ds.unambiguous_range, unambiguous_range)
+    with NEXRADLevel2File(nexradlevel2_file, loaddata=False) as nex:
+        rad = nex.msg_31_data_header[sweep]["msg_31_data_header"]["RAD"]
+        np.testing.assert_allclose(ds.nyquist_velocity, rad["nyquist_vel"] / 100.0)
+
+    dtree = open_nexradlevel2_datatree(nexradlevel2_file, sweep=[sweep])
+    np.testing.assert_allclose(dtree[f"sweep_{sweep}"].nyquist_velocity, nyquist)
+
+
+def test_nexradlevel2_msg1_nyquist_unambiguous_range(nexradlevel2_msg1_file):
+    """Nyquist velocity and unambiguous range from the MSG_1 header."""
+    dtree = open_nexradlevel2_datatree(nexradlevel2_msg1_file, sweep=[0, 1, 9])
+    # surveillance-only cut has no Nyquist velocity
+    assert np.isnan(dtree["sweep_0"].nyquist_velocity)
+    np.testing.assert_allclose(dtree["sweep_0"].unambiguous_range, 466000.0)
+    np.testing.assert_allclose(dtree["sweep_1"].nyquist_velocity, 25.37)
+    np.testing.assert_allclose(dtree["sweep_1"].unambiguous_range, 148000.0)
+    # Original cut 9 follows five split cuts and itself has two native grids.
+    for group in ("sweep_14", "sweep_15"):
+        assert dtree[group].attrs["nexrad_elevation_number"] == 10
+        np.testing.assert_allclose(dtree[group].nyquist_velocity, 27.41)
+        np.testing.assert_allclose(dtree[group].unambiguous_range, 137000.0)
+
+
+@pytest.mark.parametrize("moment", ["DBZH", "VRADH", "WRADH"])
+def test_nexradlevel2_mask_special_codes(nexradlevel2_file, moment):
+    """Below threshold (0) and range folded (1) are masked by default."""
+    raw = open_dataset(
+        nexradlevel2_file, engine="nexradlevel2", group="sweep_1", mask_and_scale=False
+    )[moment]
+    ds = open_dataset(nexradlevel2_file, engine="nexradlevel2", group="sweep_1")[moment]
+    # raw codes are kept with mask_and_scale=False
+    assert raw.dtype == np.uint8
+    assert raw.attrs["_FillValue"] == 0
+    below = (raw == 0).values
+    folded = (raw == 1).values
+    assert below.any() and folded.any()
+
+    # both codes decode to NaN, all other values are valid
+    np.testing.assert_array_equal(ds.isnull().values, below | folded)
+    assert ds.encoding["_FillValue"] == 0
+    scale, offset = raw.attrs["scale_factor"], raw.attrs["add_offset"]
+    valid = ~(below | folded)
+    np.testing.assert_allclose(
+        ds.values[valid], raw.values[valid] * scale + offset, rtol=1e-12
+    )
+    # decoded special code values do not show up as data
+    assert float(ds.min()) > offset + scale
+
+
+def test_nexradlevel2_mask_special_codes_dual_pol(nexradlevel2_file):
+    """Special codes are masked for 16 bit moments (PHIDP) and RHOHV, ZDR."""
+    raw = open_dataset(
+        nexradlevel2_file, engine="nexradlevel2", group="sweep_0", mask_and_scale=False
+    )
+    ds = open_dataset(nexradlevel2_file, engine="nexradlevel2", group="sweep_0")
+    for moment in ["ZDR", "PHIDP", "RHOHV"]:
+        codes = raw[moment].isin([0, 1]).values
+        assert codes.any()
+        np.testing.assert_array_equal(ds[moment].isnull().values, codes)
+    assert raw["PHIDP"].dtype == np.uint16
+
+
+def test_nexradlevel2_mask_and_scale_mapping(nexradlevel2_file):
+    """Per-variable mask_and_scale keeps raw codes only for that variable."""
+    ds = open_dataset(
+        nexradlevel2_file,
+        engine="nexradlevel2",
+        group="sweep_1",
+        mask_and_scale={"VRADH": False},
+    )
+    assert ds.VRADH.dtype == np.uint8
+    assert (ds.VRADH == 1).any()
+    assert ds.DBZH.isnull().any()
+
+
+def test_nexradlevel2_mask_cfp_flags(nexradlevel2_ldm_stride_file, closing):
+    """CFP codes 0-7 are flags, not clutter power (ICD Table XVII-I, note 30)."""
+    raw = closing(
+        open_dataset(
+            nexradlevel2_ldm_stride_file,
+            engine="nexradlevel2",
+            group="sweep_0",
+            mask_and_scale=False,
+        )
+    )
+    ds = closing(
+        open_dataset(
+            nexradlevel2_ldm_stride_file, engine="nexradlevel2", group="sweep_0"
+        )
+    )
+    assert (raw.CCORH == 2).any()
+    np.testing.assert_array_equal(ds.CCORH.isnull().values, (raw.CCORH < 8).values)
+    assert float(ds.CCORH.min()) >= 0.0
+
+
 def test_open_nexradlevel2_datatree_optional_groups(nexradlevel2_file):
     """Test that optional_groups=True includes metadata subgroups."""
     dtree = open_nexradlevel2_datatree(
@@ -878,17 +1281,160 @@ def test_open_nexradlevel2_datatree_optional_groups(nexradlevel2_file):
     assert "radar_calibration" in dtree.children
 
     # Station coords should still be on root as coordinates
-    assert "latitude" in dtree.ds.coords
-    assert "latitude" not in dtree.ds.data_vars
+    assert "latitude" in dtree.dataset.coords
+    assert "latitude" not in dtree.dataset.data_vars
 
 
-def test_open_nexradlevel2_single_dataset_site_as_coords(nexradlevel2_file):
+def test_nexradlevel2_radar_calibration(nexradlevel2_file, closing):
+    # MSG_31 VOL (ICD Table XVII-E) and RAD (Table XVII-H) data blocks
+    # the noise level differs between the cuts: it is left out, with a warning
+    with pytest.warns(
+        UserWarning, match=r"differ between the sweeps \(noise_hc, noise_vc\)"
+    ):
+        dtree = closing(
+            xd.open_datatree(
+                nexradlevel2_file, engine="nexradlevel2", optional_groups=True
+            )
+        )
+    calib = dtree["radar_calibration"].dataset
+    assert not {"noise_hc", "noise_vc"} & set(calib.data_vars)
+    # SHV transmitter power 177.09 kW and 216.34 kW, in dBm
+    np.testing.assert_allclose(calib.xmit_power_h, 82.48184, rtol=1e-6)
+    np.testing.assert_allclose(calib.xmit_power_v, 83.35138, rtol=1e-6)
+    np.testing.assert_allclose(calib.system_phidp, 25.0)
+    # the values are no attributes of the root or of the sweeps
+    assert not {"xmit_power_h", "noise_hc", "system_phidp"} & set(dtree.attrs)
+    assert not {"xmit_power_h", "noise_hc"} & set(dtree["sweep_0"].attrs)
+
+
+@pytest.mark.parametrize(
+    "sweep, noise",
+    [
+        # the noise level is that of the first radial of the selected sweep
+        (0, (-78.60606, -79.29733)),
+        ([1], (-78.60606, -79.29733)),
+        ([4], (-80.15787, -80.79182)),
+        # cuts which agree about it
+        ([0, 1], (-78.60606, -79.29733)),
+        # cuts which disagree: left out
+        ([5, 0], None),
+    ],
+)
+def test_nexradlevel2_radar_calibration_of_the_selected_sweeps(
+    nexradlevel2_file, sweep, noise, closing
+):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore" if noise is None else "error", UserWarning)
+        dtree = closing(
+            xd.open_datatree(
+                nexradlevel2_file,
+                engine="nexradlevel2",
+                sweep=sweep,
+                optional_groups=True,
+            )
+        )
+    calib = dtree["radar_calibration"].dataset
+    if noise is None:
+        assert not {"noise_hc", "noise_vc"} & set(calib.data_vars)
+    else:
+        np.testing.assert_allclose(calib.noise_hc, noise[0], rtol=1e-6)
+        np.testing.assert_allclose(calib.noise_vc, noise[1], rtol=1e-6)
+    # the volume constants don't depend on the sweep
+    np.testing.assert_allclose(calib.xmit_power_h, 82.48184, rtol=1e-6)
+    np.testing.assert_allclose(calib.system_phidp, 25.0)
+
+
+def test_nexradlevel2_calibration_warning_says_how_to_select(
+    nexradlevel2_file, closing
+):
+    # the noise level differs between the cuts: the warning tells how to get
+    # the values of one cut, which then opens without a warning
+    with pytest.warns(
+        UserWarning,
+        match=r"differ between the sweeps \(noise_hc, noise_vc\).*``sweep=``",
+    ):
+        closing(
+            xd.open_datatree(
+                nexradlevel2_file, engine="nexradlevel2", optional_groups=True
+            )
+        )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        closing(
+            xd.open_datatree(
+                nexradlevel2_file, engine="nexradlevel2", optional_groups=True, sweep=4
+            )
+        )
+
+
+def test_nexradlevel2_radar_calibration_legacy_msg1(nexradlevel2_msg1_file, closing):
+    # legacy MSG_1 files have no RAD block (and no transmitter power)
+    dtree = closing(
+        xd.open_datatree(
+            nexradlevel2_msg1_file,
+            engine="nexradlevel2",
+            sweep=0,
+            optional_groups=True,
+        )
+    )
+    assert "radar_calibration" in dtree.children
+    assert not {"noise_hc", "noise_vc"} & set(
+        dtree["radar_calibration"].dataset.data_vars
+    )
+
+
+def test_nexradlevel2_calibration_in_dataset_attrs(nexradlevel2_file):
+    with xarray.open_dataset(
+        nexradlevel2_file, engine="nexradlevel2", group="sweep_4"
+    ) as ds:
+        np.testing.assert_allclose(ds.attrs["noise_hc"], -80.15787, rtol=1e-6)
+        np.testing.assert_allclose(ds.attrs["xmit_power_h"], 82.48184, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "constants, expected",
+    [
+        ({"VOL": {"power_h": 177.08578, "power_v": 216.34064, "init_phase": 25.0}}, 3),
+        # zero-filled blocks: no power, noise or phase of 0 are no values
+        (
+            {
+                "VOL": {"power_h": 0.0, "power_v": 0.0, "init_phase": 0.0},
+                "RAD": {"noise_h": 0.0, "noise_v": 0.0},
+            },
+            1,  # a system phase of 0 degrees is in range
+        ),
+        # outside the ranges of the ICD, or not finite
+        (
+            {
+                "VOL": {"power_h": np.nan, "init_phase": 400.0},
+                "RAD": {"noise_h": -120.0, "noise_v": np.nan},
+            },
+            0,
+        ),
+        ({}, 0),
+    ],
+)
+def test_nexradlevel2_store_calibration_parameters(constants, expected):
+    from types import SimpleNamespace
+
+    from xradar.io.backends.nexrad_level2 import NexradLevel2Store
+
+    store = SimpleNamespace(ds={"sweep_constant_data": constants})
+    calibration = NexradLevel2Store.get_calibration_parameters(store)
+    assert len(calibration) == expected, calibration
+    if constants.get("VOL", {}).get("power_h") == 177.08578:
+        assert calibration["xmit_power_h"] == pytest.approx(82.48184, rel=1e-6)
+
+
+def test_open_nexradlevel2_single_dataset_site_as_coords(nexradlevel2_file, closing):
     """Single-dataset access via open_dataset still has lat/lon/alt with site_as_coords=True."""
-    ds = xarray.open_dataset(
-        nexradlevel2_file,
-        engine=NexradLevel2BackendEntrypoint,
-        group="sweep_0",
-        site_as_coords=True,
+    ds = closing(
+        xarray.open_dataset(
+            nexradlevel2_file,
+            engine=NexradLevel2BackendEntrypoint,
+            group="sweep_0",
+            site_as_coords=True,
+        )
     )
     assert "latitude" in ds.coords
     assert "longitude" in ds.coords
@@ -900,7 +1446,7 @@ def test_open_nexradlevel2_datatree_legacy_site_coords_kwarg(nexradlevel2_file):
     dtree = open_nexradlevel2_datatree(
         nexradlevel2_file, sweep=[0], reindex_angle=False, site_coords=True
     )
-    root_coords = dtree.ds.coords
+    root_coords = dtree.dataset.coords
     assert "latitude" in root_coords
     assert "longitude" in root_coords
     assert "altitude" in root_coords
@@ -937,7 +1483,7 @@ def test_open_nexradlevel2_datatree_sweeps_initialization(
     """Test that `open_nexradlevel2_datatree` correctly initializes sweeps or raises errors."""
 
     kwargs = {
-        "first_dim": "auto",
+        "ray_dim": "auto",
         "reindex_angle": False,
         "fix_second_angle": False,
         "site_as_coords": True,
@@ -1430,6 +1976,9 @@ class TestNEXRADChunkFiles:
         # Create a mock store with None volume_header
 
         mock_store = MagicMock(spec=NexradLevel2Store)
+        mock_store._group = mock_store._sweep_number = 0
+        mock_store._moments = None
+        mock_store.ds = {"msg_31_header": {"elevation_number": 1}}
         mock_root = MagicMock()
         mock_root.volume_header = None
         mock_root.msg_5 = None
@@ -1890,6 +2439,7 @@ class TestIncompleteSweepParameter:
         mock_nex.msg_5 = {"number_elevation_cuts": 2}
         mock_nex.msg_31_data_header = [MagicMock(), MagicMock()]
         mock_nex.incomplete_sweeps = {0, 1}
+        mock_nex.data = {0: {}, 1: {}}
         mock_nex.__enter__ = MagicMock(return_value=mock_nex)
         mock_nex.__exit__ = MagicMock(return_value=False)
 
@@ -1905,6 +2455,7 @@ class TestIncompleteSweepParameter:
                     incomplete_sweep="drop",
                 )
                 assert len(dtree.children) == 0
+                assert dict(dtree.attrs) == {"actual_elevation_cuts": 2}
                 all_incomplete_warnings = [
                     x for x in w if "All sweeps are incomplete" in str(x.message)
                 ]
@@ -1987,13 +2538,14 @@ class TestIncompleteSweepParameter:
                 assert len(drop_warnings) == 1
                 msg = str(drop_warnings[0].message)
                 assert "2 incomplete sweep(s)" in msg
-                assert "[1, 3]" in msg
+                assert "recorded cut(s) [1, 3]" in msg
 
     def test_pad_mode_passes_incomplete_set_to_open_sweeps(self):
         """Pad mode passes the incomplete_sweeps set to open_sweeps_as_dict."""
         mock_nex = MagicMock()
         mock_nex.msg_5 = {"number_elevation_cuts": 2}
         mock_nex.msg_31_data_header = [MagicMock()] * 2
+        mock_nex.data = {0: {}, 1: {}}
         mock_nex.incomplete_sweeps = {1}
         mock_nex.__enter__ = MagicMock(return_value=mock_nex)
         mock_nex.__exit__ = MagicMock(return_value=False)
@@ -2029,6 +2581,7 @@ class TestIncompleteSweepParameter:
                 reindex_angle=False,
                 incomplete_sweep="pad",
             )
+            assert mock_open_sweeps.call_args[1]["sweeps"] == ["sweep_0", "sweep_1"]
             # Verify incomplete_sweeps={1} was passed
             call_kwargs = mock_open_sweeps.call_args[1]
             assert call_kwargs["incomplete_sweeps"] == {1}
@@ -2202,7 +2755,7 @@ class TestPadModeReindexing:
             nexradlevel2_file,
             group="sweep_0",
             engine="nexradlevel2",
-            first_dim="auto",
+            ray_dim="auto",
         )
         original_size = ds.sizes["azimuth"]
 
@@ -2232,7 +2785,7 @@ class TestPadModeReindexing:
             nexradlevel2_file,
             group="sweep_0",
             engine="nexradlevel2",
-            first_dim="auto",
+            ray_dim="auto",
         )
         n_keep = ds.sizes["azimuth"] // 2
         ds_partial = ds.isel(azimuth=slice(0, n_keep))
@@ -2260,7 +2813,7 @@ class TestPadModeReindexing:
             nexradlevel2_file,
             group="sweep_0",
             engine="nexradlevel2",
-            first_dim="auto",
+            ray_dim="auto",
         )
 
         ds = util.remove_duplicate_rays(ds)
@@ -2283,7 +2836,7 @@ class TestPadModeReindexing:
             nexradlevel2_file,
             group="sweep_0",
             engine="nexradlevel2",
-            first_dim="auto",
+            ray_dim="auto",
         )
         # Keep only 36 rays (~10% of a 360-ray sweep)
         ds_partial = ds.isel(azimuth=slice(0, 36))
@@ -2422,7 +2975,13 @@ class TestInteriorGapCoordinates:
     PRESENT_KEYS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11)
 
     @staticmethod
-    def _make_store(present_keys, group_label, msg_5_has_elev_data=True):
+    def _make_store(
+        present_keys,
+        group_label,
+        msg_5_has_elev_data=True,
+        elevation_numbers=None,
+        declared=None,
+    ):
         from types import SimpleNamespace
 
         from xradar.io.backends.nexrad_level2 import NexradLevel2Store
@@ -2440,7 +2999,8 @@ class TestInteriorGapCoordinates:
             ]
             for pos in range(len(present_keys))
         ]
-        declared = max(present_keys) + 1
+        if declared is None:
+            declared = max(present_keys) + 1
         elev_data = [{"elevation_angle": 0.5 * i} for i in range(declared)]
         sweep_ds = {
             "sweep_constant_data": {
@@ -2455,7 +3015,14 @@ class TestInteriorGapCoordinates:
                 "REF": {"first_gate": 0.0, "gate_spacing": 250.0, "ngates": 4}
             },
         }
-        data = {k: sweep_ds for k in present_keys}
+        # first radial of each sweep: one-based VCP cut number (key + 1 unless
+        # a restarted cut made the key run ahead, see #605)
+        if elevation_numbers is None:
+            elevation_numbers = {k: k + 1 for k in present_keys}
+        data = {
+            k: sweep_ds | {"msg_31_header": {"elevation_number": elevation_numbers[k]}}
+            for k in present_keys
+        }
         root = SimpleNamespace(
             data=data,
             msg_31_header=msg_31_header,
@@ -2469,7 +3036,7 @@ class TestInteriorGapCoordinates:
             ds = property(lambda self: data[self._group])
 
         store = _SyntheticStore.__new__(_SyntheticStore)
-        store._group = group_label
+        store._group = store._sweep_number = group_label
         store._filename = "<synthetic>"
         return store
 
@@ -2487,6 +3054,143 @@ class TestInteriorGapCoordinates:
         # label->compact-index translation (not just absence of IndexError).
         expected_position = sorted(self.PRESENT_KEYS).index(group_label)
         assert coords["elevation"].values[0] == expected_position
+
+
+class TestRestartedCut:
+    """Regression for openradar/xradar#605: MSG_5 is looked up by the
+    elevation number of the radials, not by the sweep key, which runs one
+    ahead of the cut once the RDA restarts a cut.
+    """
+
+    @pytest.mark.parametrize(
+        "elevation_number, expected",
+        [(1, "a"), (3, "c"), (0, None), (4, None)],
+        ids=["first", "last", "zero", "beyond-msg5"],
+    )
+    def test_msg_5_cut(self, elevation_number, expected):
+        from xradar.io.backends.nexrad_level2 import _msg_5_cut
+
+        first_radial = {"elevation_number": elevation_number}
+        assert _msg_5_cut(first_radial, ["a", "b", "c"]) == expected
+
+    @pytest.mark.parametrize("elev_data", [[], False])
+    def test_msg_5_cut_without_elevation_data(self, elev_data):
+        from xradar.io.backends.nexrad_level2 import _msg_5_cut
+
+        assert _msg_5_cut({"elevation_number": 1}, elev_data) is None
+
+    def test_msg_5_cut_without_first_radial(self):
+        from xradar.io.backends.nexrad_level2 import _msg_5_cut
+
+        assert _msg_5_cut(None, ["a", "b", "c"]) is None
+
+    def test_chunks_starting_mid_sweep(self, nexrad_chunks_klot):
+        """A hole after the S chunk leaves a fragment without a start radial."""
+        chunks = [f.read_bytes() for f in nexrad_chunks_klot]
+        with xarray.open_datatree(
+            [chunks[0]] + chunks[4:], engine="nexradlevel2", sweep=[1]
+        ) as dtree:
+            sweep = dtree["sweep_1"]
+            # the rays of sweep_1 belong to the third cut of the VCP
+            assert sweep["elevation"].median().item() == pytest.approx(0.92, abs=0.05)
+            assert sweep["sweep_fixed_angle"].item() == pytest.approx(0.88, abs=0.01)
+
+    # sweep key -> one-based elevation number of its radials
+    # KLOT 2025-04-25 09:35: cut 4 restarted, key 3 is missing and the keys
+    # from 4 on run one ahead of the cut.
+    RESTARTED = {0: 1, 1: 2, 2: 3, 4: 4, 5: 5, 6: 6}
+    # KLOT 2025-04-25 03:48: start-of-elevation radials missing, the keys run
+    # behind the cut by a varying offset (neither key nor position fits).
+    MISSING_STARTS = {2: 4, 3: 5, 4: 6, 5: 8, 6: 9, 7: 10, 8: 11, 9: 12}
+
+    @pytest.mark.parametrize(
+        "elevation_numbers, group_label",
+        [(shape, key) for shape in (RESTARTED, MISSING_STARTS) for key in shape],
+    )
+    def test_fixed_angle_follows_elevation_number(self, elevation_numbers, group_label):
+        store = TestInteriorGapCoordinates._make_store(
+            tuple(elevation_numbers),
+            group_label=group_label,
+            elevation_numbers=elevation_numbers,
+            declared=12,
+        )
+        coords = store.open_store_coordinates()
+        # synthetic MSG_5: cut i has elevation_angle 0.5 * i
+        cut = elevation_numbers[group_label] - 1
+        assert coords["sweep_fixed_angle"].item() == 0.5 * cut
+        assert coords["sweep_number"].item() == group_label
+
+    def test_fixed_angle_falls_back_to_radial(self):
+        """An elevation number outside MSG_5 uses the first radial's angle."""
+        store = TestInteriorGapCoordinates._make_store(
+            (0, 1), group_label=1, elevation_numbers={0: 1, 1: 99}
+        )
+        coords = store.open_store_coordinates()
+        # synthetic radials: elevation_angle is the sweep's position
+        assert coords["sweep_fixed_angle"].item() == 1
+
+    @staticmethod
+    def _restart_cut(monkeypatch, restarted):
+        """Parse as if cut ``restarted`` (zero-based) was aborted and restarted.
+
+        The restart takes a new key and the aborted fragment is never stored,
+        so the sweeps from ``restarted`` on move up by one key.
+        """
+        get_data_header = NEXRADLevel2File.get_data_header
+
+        def get_data_header_with_restart(self):
+            data_header, msg_31_header, msg_31_data_header = get_data_header(self)
+            shifted = {k + (k >= restarted): v for k, v in self._data.items()}
+            self._data.clear()
+            self._data.update(shifted)
+            # every start-of-elevation has an entry here, also the fragment
+            msg_31_data_header.insert(restarted, msg_31_data_header[restarted])
+            return data_header, msg_31_header, msg_31_data_header
+
+        monkeypatch.setattr(
+            NEXRADLevel2File, "get_data_header", get_data_header_with_restart
+        )
+
+    def test_datatree_labels_follow_the_cut(self, nexradlevel2_file, monkeypatch):
+        """sweep_fixed_angle and the MSG_5 attrs stay with the rays."""
+        restarted = 3
+        with xarray.open_datatree(nexradlevel2_file, engine="nexradlevel2") as ref:
+            expected = {
+                int(name[6:]): (sweep["sweep_fixed_angle"].item(), dict(sweep.attrs))
+                for name, sweep in ref.match("sweep_*").children.items()
+            }
+        # the fixture's neighbouring cuts differ, so a shifted label would fail
+        assert expected[restarted][0] != expected[restarted + 1][0]
+        assert expected[restarted][1] != expected[restarted - 1][1]
+
+        self._restart_cut(monkeypatch, restarted)
+        with xarray.open_datatree(nexradlevel2_file, engine="nexradlevel2") as dtree:
+            sweeps = dtree.match("sweep_*").children
+            assert f"sweep_{restarted}" not in sweeps
+            assert len(sweeps) == len(expected)
+            for name, sweep in sweeps.items():
+                key = int(name[6:])
+                cut = key - (key > restarted)
+                fixed_angle, attrs = expected[cut]
+                assert sweep["sweep_fixed_angle"].item() == fixed_angle
+                # groups whose number runs ahead of the cut keep its number
+                if key > restarted:
+                    attrs = {**attrs, "nexrad_elevation_number": cut + 1}
+                assert dict(sweep.attrs) == attrs
+                assert sweep["sweep_number"].item() == key
+
+    def test_dataset_label_follows_the_cut(self, nexradlevel2_file, monkeypatch):
+        restarted = 3
+        with open_dataset(
+            nexradlevel2_file, engine="nexradlevel2", group=f"sweep_{restarted}"
+        ) as ref:
+            expected = ref["sweep_fixed_angle"].item()
+
+        self._restart_cut(monkeypatch, restarted)
+        with open_dataset(
+            nexradlevel2_file, engine="nexradlevel2", group=f"sweep_{restarted + 1}"
+        ) as ds:
+            assert ds["sweep_fixed_angle"].item() == expected
 
 
 class TestRealChunkFiles:
@@ -2589,7 +3293,7 @@ class TestRealChunkFiles:
             assert sweeps == []
         else:
             assert sweeps == ["sweep_1"]
-            assert dtree["sweep_1"].ds.sizes["azimuth"] == 720
+            assert dtree["sweep_1"].dataset.sizes["azimuth"] == 720
 
     def test_partial_chunks_pad_mode(self, nexrad_chunks_klot):
         """Partial chunks with pad mode produce full azimuth grid with NaN."""
@@ -2647,6 +3351,47 @@ class TestRealChunkFiles:
             open_nexradlevel2_datatree(
                 chunk_bytes, incomplete_sweep="pad", reindex_coord=reindex_coord
             )
+
+    @pytest.mark.parametrize("incomplete_sweep", ["drop", "pad"])
+    def test_volume_header_only_warns(self, nexrad_chunks_klot, incomplete_sweep):
+        """The S chunk alone holds no sweeps and gives the same root in
+        drop and pad mode. An open from its path closes the file."""
+        chunk_bytes = [nexrad_chunks_klot[0].read_bytes()]
+        with pytest.warns(
+            UserWarning,
+            match=r"The volume contains no sweeps\. No sweeps are returned\.",
+        ):
+            dtree = xd.open_datatree(
+                chunk_bytes, engine="nexradlevel2", incomplete_sweep=incomplete_sweep
+            )
+        assert not dtree.children
+        assert dict(dtree.attrs) == {"actual_elevation_cuts": 0}
+
+        path = nexrad_chunks_klot[0]
+        with _assert_file_closed(path):
+            with pytest.warns(
+                UserWarning,
+                match=r"The volume contains no sweeps\. No sweeps are returned\.",
+            ):
+                dtree = xd.open_datatree(
+                    path, engine="nexradlevel2", incomplete_sweep=incomplete_sweep
+                )
+        assert not dtree.children
+
+    def test_all_recorded_cuts_incomplete_drop_mode(self, nexrad_chunks_klot):
+        """Drop mode on a volume whose recorded cuts are all incomplete gives
+        an empty root with the number of recorded cuts."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:2]]
+        with pytest.warns(UserWarning, match=r"Dropped 1 incomplete sweep\(s\)"):
+            with pytest.warns(
+                UserWarning,
+                match=r"All sweeps are incomplete\. No sweeps are returned\.",
+            ):
+                dtree = xd.open_datatree(
+                    chunk_bytes, engine="nexradlevel2", incomplete_sweep="drop"
+                )
+        assert not dtree.children
+        assert dict(dtree.attrs) == {"actual_elevation_cuts": 1}
 
     def test_early_stream_few_chunks(self, nexrad_chunks_klot):
         """Only 5 chunks with pad mode still produce data."""
@@ -2856,11 +3601,20 @@ def test_root_attrs_from_real_file(nexradlevel2_file):
 
 def test_sweep_attrs_from_real_file(nexradlevel2_file):
     """Per-sweep attrs include waveform and supplemental data from MSG_5_ELEV."""
-    dtree = open_nexradlevel2_datatree(nexradlevel2_file, sweep=[0])
-    attrs = dtree["sweep_0"].ds.attrs
+    dtree = open_nexradlevel2_datatree(nexradlevel2_file, sweep=[0, 1, 4, 9])
 
-    # Known values for KATX VCP-11 sweep_0
-    assert attrs["waveform_type"] == "contiguous_surveillance"
+    # KATX VCP-11, MSG_5 waveform codes 1, 2, 4 and 3 (ICD 2620002AA, Table XI)
+    waveform_types = {
+        name: dtree[name].dataset.attrs["waveform_type"] for name in dtree.children
+    }
+    assert waveform_types == {
+        "sweep_0": "contiguous_surveillance",
+        "sweep_1": "contiguous_doppler_with_ambiguity_resolution",
+        "sweep_4": "batch",
+        "sweep_9": "contiguous_doppler_without_ambiguity_resolution",
+    }
+
+    attrs = dtree["sweep_0"].dataset.attrs
     assert attrs["channel_config"] == "constant_phase"
     assert isinstance(attrs["super_resolution"], int)
     # Standard VCP-11: no dynamic scan cuts on sweep_0
@@ -2870,6 +3624,22 @@ def test_sweep_attrs_from_real_file(nexradlevel2_file):
     assert attrs["base_tilt_cut"] is False
     assert attrs["sails_sequence_number"] == 0
     assert attrs["mrle_sequence_number"] == 0
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    [
+        (0, "not_applicable"),
+        (5, "staggered_pulse_pair"),
+        (9, "9"),  # unknown codes are kept as their number
+    ],
+)
+def test_sweep_attrs_waveform_type(code, expected):
+    """Waveform codes the KATX file does not contain."""
+    from xradar.io.backends.nexrad_level2 import _sweep_attrs_from_msg5_elev
+
+    attrs = _sweep_attrs_from_msg5_elev({"waveform_type": code})
+    assert attrs["waveform_type"] == expected
 
 
 def test_get_dynamic_scan_type():
@@ -2890,11 +3660,13 @@ def test_get_dynamic_scan_type():
 def test_open_nexradlevel2_datatree_gzip(nexradlevel2_msg1_file, source):
     # gzip-wrapped archives (e.g. *.gz in unidata-nexrad-level2) are not
     # decompressed by the reader, but give a clear error (#382)
+    from pathlib import Path
+
     gzfile = DATASETS.fetch("KLIX20050828_180149.gz")
     inputs = {
         "path": lambda: gzfile,
-        "bytes": lambda: open(gzfile, "rb").read(),
-        "filelike": lambda: io.BytesIO(open(gzfile, "rb").read()),
+        "bytes": lambda: Path(gzfile).read_bytes(),
+        "filelike": lambda: io.BytesIO(Path(gzfile).read_bytes()),
     }
     with pytest.raises(ValueError, match="no records found.*gzip-compressed"):
         open_nexradlevel2_datatree(inputs[source]())
@@ -2909,7 +3681,9 @@ def test_open_nexradlevel2_datatree_gunzipped_bytes(nexradlevel2_msg1_file):
     expected = open_nexradlevel2_datatree(nexradlevel2_msg1_file)
     sweeps = [k for k in expected.children if k.startswith("sweep_")]
     assert [k for k in dtree.children if k.startswith("sweep_")] == sweeps
-    xarray.testing.assert_identical(dtree["sweep_0"].ds, expected["sweep_0"].ds)
+    xarray.testing.assert_identical(
+        dtree["sweep_0"].dataset, expected["sweep_0"].dataset
+    )
 
 
 def test_open_nexradlevel2_datatree_filelike_all_sweeps(nexradlevel2_file):
@@ -2919,7 +3693,9 @@ def test_open_nexradlevel2_datatree_filelike_all_sweeps(nexradlevel2_file):
     dtree = open_nexradlevel2_datatree(filelike)
     expected = open_nexradlevel2_datatree(nexradlevel2_file)
     assert len(dtree.children) == len(expected.children)
-    xarray.testing.assert_identical(dtree["sweep_1"].ds, expected["sweep_1"].ds)
+    xarray.testing.assert_identical(
+        dtree["sweep_1"].dataset, expected["sweep_1"].dataset
+    )
 
 
 class _Unseekable(io.RawIOBase):
@@ -2961,3 +3737,74 @@ def test_open_nexradlevel2_not_an_archive(tmp_path):
         open_nexradlevel2_datatree(path)
     with pytest.raises(ValueError, match="Not a NEXRAD Level II archive"):
         open_nexradlevel2_datatree(data.tobytes())
+
+
+def test_nexradlevel2_calibration_is_not_built_without_optional_groups(
+    nexradlevel2_file, closing
+):
+    # the noise differs between the cuts, but no group is built: no warning
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*differ between the sweeps")
+        dtree = closing(xd.open_datatree(nexradlevel2_file, engine="nexradlevel2"))
+    assert "radar_calibration" not in dtree.children
+    assert not {"noise_hc", "xmit_power_h", "system_phidp"} & set(dtree.attrs)
+
+
+def test_nexradlevel2_calibration_power_differs_between_cuts(
+    nexradlevel2_ldm_stride_file, closing
+):
+    # KILX 2023: the transmitter power of the first radial differs between the
+    # cuts as well as the noise, so only the system phase is left for the volume
+    with pytest.warns(
+        UserWarning,
+        match=r"\(noise_hc, noise_vc, xmit_power_h, xmit_power_v\)",
+    ):
+        dtree = closing(
+            xd.open_datatree(
+                nexradlevel2_ldm_stride_file,
+                engine="nexradlevel2",
+                optional_groups=True,
+            )
+        )
+    assert set(dtree["radar_calibration"].dataset.data_vars) == {"system_phidp"}
+    # one cut has all values
+    dtree = closing(
+        xd.open_datatree(
+            nexradlevel2_ldm_stride_file,
+            engine="nexradlevel2",
+            sweep=0,
+            optional_groups=True,
+        )
+    )
+    calib = dtree["radar_calibration"].dataset
+    expected = {
+        "noise_hc": -81.756,
+        "noise_vc": -81.32,
+        "xmit_power_h": 83.215,
+        "xmit_power_v": 83.112,
+        "system_phidp": 60.0,
+    }
+    assert set(calib.data_vars) == set(expected)
+    for name, value in expected.items():
+        np.testing.assert_allclose(calib[name], value, rtol=1e-4, err_msg=name)
+
+
+@pytest.mark.parametrize(
+    "power, kept",
+    [(0.0, False), (-1.0, False), (np.nan, False), (1000.0, False), (5000.0, False)]
+    + [(177.09, True), (999.9, True)],
+)
+def test_nexradlevel2_store_transmit_power_range(power, kept):
+    # ICD Table XVII-E: 0 to 999.9 kW
+    from types import SimpleNamespace
+
+    from xradar.io.backends.nexrad_level2 import NexradLevel2Store
+
+    constants = {"VOL": {"power_h": power}, "RAD": {}}
+    store = SimpleNamespace(ds={"sweep_constant_data": constants})
+    calibration = NexradLevel2Store.get_calibration_parameters(store)
+    assert ("xmit_power_h" in calibration) is kept
+    if kept:
+        np.testing.assert_allclose(
+            calibration["xmit_power_h"], 10 * np.log10(power * 1e6)
+        )

@@ -41,13 +41,18 @@ __doc__ = __doc__.format("\n   ".join(__all__))
 import datetime as dt
 import gzip
 import io
+import math
 import struct
 from collections import OrderedDict
 
 import lat_lon_parser
 import numpy as np
-from xarray import DataTree
-from xarray.backends.common import AbstractDataStore, BackendArray, BackendEntrypoint
+from xarray.backends.common import (
+    AbstractDataStore,
+    BackendArray,
+    BackendEntrypoint,
+    datatree_from_dict_with_io_cleanup,
+)
 from xarray.backends.file_manager import CachingFileManager
 from xarray.backends.store import StoreBackendEntrypoint
 from xarray.core import indexing
@@ -79,12 +84,19 @@ from .common import (
     _build_groups_dict,
     _calculate_angle_res,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
+    _fspath,
     _get_fmt_string,
     _get_reindex_coord,
+    _input_kind,
+    _ManagedStoreMixin,
     _open_legacy_datatree,
+    _open_sweeps,
+    _read_head,
     _resolve_single_sweep,
     _unpack_dictionary,
+    _validate_ray_dim,
 )
 
 
@@ -297,6 +309,30 @@ SCN_HEADER = OrderedDict(
 )
 
 
+# SCNX header values in tenths (WR2120 manual, 7.3): antenna gain in dBi, transmit
+# power in W (as ``xmit_power`` in dBm), radar constant in dB, noise power in dBZ
+# (#538)
+_SCNX_TENTHS = (
+    "antenna_gain_h",
+    "antenna_gain_v",
+    "tx_power_h",
+    "tx_power_v",
+    "radar_constant_h",
+    "radar_constant_v",
+    "noise_power_short_pulse_h",
+)
+#: ``units`` of the calibration values of SCNX files (the transmit power as dBm)
+_SCNX_UNITS = {
+    "antenna_gain_h": "dBi",
+    "antenna_gain_v": "dBi",
+    "xmit_power_h": "dBm",
+    "xmit_power_v": "dBm",
+    "radar_constant_h": "dB",
+    "radar_constant_v": "dB",
+    "noise_power_short_pulse_h": "dBZ",
+}
+
+
 class FurunoFile:
     """FurunoFile class"""
 
@@ -306,6 +342,7 @@ class FurunoFile:
         self._loaddata = kwargs.get("loaddata", True)
         self._obsmode = kwargs.get("obsmode", None)
         self._fp = None
+        filename = _fspath(filename)
         self._filename = filename
         if isinstance(filename, str):
             if filename.endswith(".gz"):
@@ -536,7 +573,7 @@ class FurunoArrayWrapper(BackendArray):
         return self.data[key]
 
 
-class FurunoStore(AbstractDataStore):
+class FurunoStore(_ManagedStoreMixin, AbstractDataStore):
     """Store for reading Furuno sweeps via wradlib."""
 
     def __init__(self, manager, group=None):
@@ -698,9 +735,38 @@ class FurunoStore(AbstractDataStore):
         return FrozenDict(attributes)
 
     def get_calibration_parameters(self):
-        vars = [var for var in self.root.header if var in radar_calibration_subgroup]
-        calibration = {var: self.root.header[var] for var in vars}
+        header = self.root.header
+        calibration = {
+            var: header[var] for var in header if var in radar_calibration_subgroup
+        }
+        if header["format_version"] == 10:  # SCNX, the values are in tenths
+            for var in _SCNX_TENTHS:
+                if var in calibration:
+                    calibration[var] = calibration[var] / 10
+            # the transmit power is given in W, CfRadial (xmit_power) has dBm;
+            # 0 is not set
+            for pol in ("h", "v"):
+                watt = calibration.pop(f"tx_power_{pol}", 0)
+                if watt > 0:
+                    calibration[f"xmit_power_{pol}"] = 10 * math.log10(watt * 1e3)
         return FrozenDict(calibration)
+
+    def get_radar_parameters(self):
+        """Half-power beam widths of the SCNX header in degrees, under the header
+        names (``radar_parameters_subgroup`` renames them).
+
+        They are stored in 1/100 degree (e.g. 275 for the 2.7 degree beam of the
+        WR2120); SCN files (format version 3) have none. A beam width of 0 is
+        not set.
+        """
+        header = self.root.header
+        params = {}
+        for pol in ("h", "v"):
+            name = f"half_power_beam_width_{pol}"
+            value = header.get(name)
+            if value is not None and value > 0:
+                params[name] = value / 100.0
+        return FrozenDict(params)
 
 
 class FurunoBackendEntrypoint(BackendEntrypoint):
@@ -709,6 +775,16 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
     description = "Open FURUNO (.scn, .scnx) in Xarray"
     url = "https://xradar.rtfd.io/en/latest/io.html#furuno-binary-data"
     supports_groups = True
+
+    def guess_can_open(self, filename_or_obj):
+        """Furuno SCN/SCNX, also gzip-compressed (header size and version)."""
+        if _input_kind(filename_or_obj) not in ("path",):
+            return False
+        head = _read_head(filename_or_obj, 4, decompress=True)
+        if head is None or len(head) < 4:
+            return False
+        size, version = struct.unpack("<HH", head[:4])
+        return (size, version) in [(80, 3), (80, 103), (156, 10)]
 
     def open_dataset(
         self,
@@ -722,13 +798,17 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
         use_cftime=None,
         decode_timedelta=None,
         group=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
         obsmode=None,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store = FurunoStore.open(
             filename_or_obj,
             group=group,
@@ -763,7 +843,7 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
 
         # handling first dimension
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
-        if first_dim == "auto":
+        if ray_dim == "auto":
             if "time" in ds.dims:
                 ds = ds.swap_dims({"time": dim0})
             ds = ds.sortby(dim0)
@@ -775,6 +855,7 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
         # assign geo-coords
         ds = _apply_site_as_coords(ds, site_as_coords)
         ds.attrs.update(store.get_calibration_parameters())
+        ds.attrs.update(store.get_radar_parameters())
 
         # ensure close works
         ds._close = store.close
@@ -792,7 +873,8 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -802,6 +884,9 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
         optional_groups=False,
         obsmode=None,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         sweeps = _resolve_single_sweep(sweep, "Furuno")
 
         ds_kwargs = dict(
@@ -812,23 +897,28 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
             drop_variables=drop_variables,
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             fix_second_angle=fix_second_angle,
             site_as_coords=site_coords,
             obsmode=obsmode,
         )
 
-        ls_ds = [
-            self.open_dataset(filename_or_obj, group=swp, **ds_kwargs) for swp in sweeps
-        ]
+        ls_ds = _open_sweeps(
+            lambda swp: self.open_dataset(filename_or_obj, group=swp, **ds_kwargs),
+            sweeps,
+        )
+        scnx = bool(ls_ds) and ls_ds[0].attrs.get("version") == 10
         return _build_groups_dict(
-            ls_ds, optional=optional, optional_groups=optional_groups
+            ls_ds,
+            optional=optional,
+            optional_groups=optional_groups,
+            units=_SCNX_UNITS if scnx else None,
         )
 
     def open_datatree(self, filename_or_obj, **kwargs):
         groups_dict = self.open_groups_as_dict(filename_or_obj, **kwargs)
-        return DataTree.from_dict(groups_dict)
+        return datatree_from_dict_with_io_cleanup(groups_dict)
 
 
 _FURUNO_PARAMS_DOC = """

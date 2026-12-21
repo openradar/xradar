@@ -12,6 +12,7 @@ Currently, all private and not part of the public API.
 
 """
 
+import gzip
 import inspect
 import io
 import numbers
@@ -20,7 +21,10 @@ import reprlib
 import struct
 import textwrap
 import warnings
+import zlib
 from collections import OrderedDict
+from contextlib import ExitStack, suppress
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 import h5netcdf
@@ -103,12 +107,141 @@ def _apply_reindex_coord(ds, reindex_coord):
     if not reindex_coord:
         return ds
     if (angle := reindex_coord.get("angle")) is not None:
-        ds = ds.pipe(util.remove_duplicate_rays)
         ds = ds.pipe(util.reindex_angle, **angle)
         ds = ds.pipe(util.ipol_time, **angle)
     if (rng := reindex_coord.get("range")) is not None:
         ds = ds.pipe(util.reindex_range, **rng)
     return ds
+
+
+#: Errors raised when an input can't be read: a missing file, a directory or no
+#: permission (``OSError``), a closed stream (``ValueError``), an unseekable one
+#: (``io.UnsupportedOperation``, an ``OSError``), a truncated (``EOFError``) or
+#: corrupt (``zlib.error``, ``gzip.BadGzipFile`` is an ``OSError``) gzip file.
+#: Other exceptions (``TypeError``, ``AttributeError``, ...) point to a bug and are
+#: not caught.
+_UNREADABLE_ERRORS = (OSError, ValueError, EOFError, zlib.error)
+
+#: Errors the netCDF3/HDF5 parsers raise for truncated or corrupt files (found
+#: by truncating and flipping bytes of sample files), in addition to the above.
+_CORRUPT_FILE_ERRORS = (*_UNREADABLE_ERRORS, IndexError, KeyError, RuntimeError)
+
+
+def _read_head(filename_or_obj, size=512, decompress=False):
+    """Read the first bytes of a file without consuming file-like objects.
+
+    Used by the backends' ``guess_can_open``. Returns ``None`` if the input
+    can't be read.
+
+    Parameters
+    ----------
+    filename_or_obj : str, os.PathLike, bytes or file-like
+    size : int
+        Number of bytes to read.
+    decompress : bool
+        Read gzip-compressed files decompressed.
+    """
+    try:
+        if isinstance(filename_or_obj, (bytes, bytearray)):
+            head = bytes(filename_or_obj[:size])
+        elif isinstance(filename_or_obj, (list, tuple)):
+            # e.g. NEXRAD Level II chunks
+            first = filename_or_obj[0] if filename_or_obj else b""
+            head = bytes(first[:size]) if isinstance(first, (bytes, bytearray)) else b""
+        elif isinstance(filename_or_obj, (str, os.PathLike)):
+            with open(filename_or_obj, "rb") as fh:
+                head = fh.read(size)
+        elif hasattr(filename_or_obj, "read") and hasattr(filename_or_obj, "seek"):
+            pos = filename_or_obj.tell()
+            filename_or_obj.seek(0)
+            head = filename_or_obj.read(size)
+            filename_or_obj.seek(pos)
+        else:
+            return None
+        if isinstance(head, str):
+            head = head.encode(errors="replace")
+        if decompress and head[:2] == b"\x1f\x8b":
+            head = _gunzip_head(filename_or_obj, size)
+        return head
+    except _UNREADABLE_ERRORS:
+        return None
+
+
+def _input_kind(filename_or_obj):
+    """Kind of input given to a backend, used by ``guess_can_open``.
+
+    Returns one of ``"path"``, ``"bytes"``, ``"chunks"`` (list of bytes),
+    ``"text"`` (text file-like), ``"file"`` (binary file-like) or ``None``.
+    """
+    if isinstance(filename_or_obj, (str, os.PathLike)):
+        return "path"
+    if isinstance(filename_or_obj, (bytes, bytearray)):
+        return "bytes"
+    if isinstance(filename_or_obj, (list, tuple)) and all(
+        isinstance(item, (bytes, bytearray)) for item in filename_or_obj
+    ):
+        return "chunks"
+    if isinstance(filename_or_obj, io.TextIOBase):
+        return "text"
+    if hasattr(filename_or_obj, "read") and hasattr(filename_or_obj, "seek"):
+        return "file"
+    return None
+
+
+def _gunzip_head(filename_or_obj, size):
+    """Read the first ``size`` decompressed bytes of a gzip-compressed input."""
+    if isinstance(filename_or_obj, (str, os.PathLike)):
+        with gzip.open(filename_or_obj) as fh:
+            return fh.read(size)
+    if isinstance(filename_or_obj, (bytes, bytearray)):
+        return gzip.GzipFile(fileobj=io.BytesIO(filename_or_obj)).read(size)
+    pos = filename_or_obj.tell()
+    try:
+        filename_or_obj.seek(0)
+        return gzip.GzipFile(fileobj=filename_or_obj).read(size)
+    finally:
+        filename_or_obj.seek(pos)
+
+
+def _is_hdf5(head):
+    return head is not None and head[:8] == b"\x89HDF\r\n\x1a\n"
+
+
+class _HDF5File(h5netcdf.File):
+    """Fix for running into h5netcdf cleanup issue"""
+
+    def flush(self):
+        if not getattr(self, "_writable", False):
+            return
+        super().flush()
+
+
+def _read_nc_header(filename_or_obj):
+    """Get root attributes, variable and group names of a netCDF/HDF5 file.
+
+    Returns ``(attrs, variables, groups)`` or ``None`` if the input isn't a
+    readable netCDF/HDF5 file. The position of file-like objects is restored.
+    """
+    head = _read_head(filename_or_obj, 8)
+    if head is None or not (_is_hdf5(head) or head[:3] == b"CDF"):
+        return None
+    source = filename_or_obj
+    if isinstance(source, (bytes, bytearray)):
+        source = io.BytesIO(source)
+    pos = source.tell() if _input_kind(source) == "file" else None
+    try:
+        if _is_hdf5(head):
+            with _HDF5File(source, "r", phony_dims="access") as fh:
+                attrs = {k: _maybe_decode(v) for k, v in fh.attrs.items()}
+                return attrs, set(fh.variables), set(fh.groups)
+        # netCDF3 classic
+        with xr.open_dataset(source, engine="scipy", decode_cf=False) as ds:
+            return dict(ds.attrs), set(ds.variables), set()
+    except _CORRUPT_FILE_ERRORS:
+        return None
+    finally:
+        if pos is not None:
+            source.seek(pos)
 
 
 def _maybe_decode(attr):
@@ -147,6 +280,34 @@ def _calculate_angle_res(dim):
     #  make this robust or parameterisable
     angle_diff_wanted = angle_diff[:-1][angle_diff2 < 0.05]
     return np.round(np.nanmean(angle_diff_wanted), decimals=2)
+
+
+class _ManagedStoreMixin:
+    """Give a backend store the ``close`` of the file it holds.
+
+    The stores keep their file in ``self._manager`` (an xarray file manager);
+    without this ``Dataset.close()`` was a no-op and the file stayed open
+    until the manager was garbage collected. Requires ``self._manager``.
+    """
+
+    def close(self, **kwargs):
+        self._manager.close(**kwargs)
+
+
+def _fspath(filename_or_obj):
+    """Turn a path-like into ``str``, return anything else (file-like, bytes) as is."""
+    if isinstance(filename_or_obj, os.PathLike):
+        return os.fspath(filename_or_obj)
+    return filename_or_obj
+
+
+def _apply_fix_second_angle(ds):
+    """Replace the secondary angle of a sweep by its median (no-op for non-sweeps)."""
+    if "sweep_mode" not in ds:
+        return ds
+    dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
+    dim1 = {"azimuth": "elevation", "elevation": "azimuth"}[dim0]
+    return ds.assign_coords({dim1: ds[dim1].pipe(_fix_angle)})
 
 
 def _fix_angle(da):
@@ -432,9 +593,23 @@ def _get_required_root_dataset(ls_ds, optional=True):
     return root
 
 
-def _get_subgroup(ls_ds: list[xr.Dataset], subdict):
-    """Get iris-sigmet root metadata group.
+def _get_subgroup(
+    ls_ds: list[xr.Dataset],
+    subdict,
+    attrs=False,
+    name="radar_parameters",
+    units=None,
+):
+    """Get a root metadata group from the sweeps.
     Variables are fetched from the provided Dataset according to the subdict dictionary.
+
+    With ``attrs=True`` the attributes of the sweeps which are in ``subdict`` are
+    added as well (for backends which have the values as attributes, e.g. of the
+    ``how`` groups); variables win. Each name takes the value of the first sweep
+    which has it. A value the sweeps disagree about is left out and a warning for
+    the group ``name`` lists it (select a sweep with ``sweep=`` to get its
+    values). ``units`` maps names of the group to the ``units`` attribute of the
+    values taken from the attributes.
     """
     meta_vars = subdict
     data_vars = {x for xs in [ds.variables.keys() for ds in ls_ds] for x in xs}
@@ -444,20 +619,84 @@ def _get_subgroup(ls_ds: list[xr.Dataset], subdict):
         rename = meta_vars[k]
         if rename:
             subgroup = subgroup.rename_vars({k: rename})
+    if attrs:
+        values = _collect_consistent_attrs(ls_ds, meta_vars, name)
+        values = {
+            (meta_vars[k] or k): _value_array(v, (meta_vars[k] or k), units)
+            for k, v in values.items()
+            if (meta_vars[k] or k) not in subgroup
+        }
+        subgroup = xr.merge([subgroup, xr.Dataset(values)])
     subgroup.attrs = {}
     return subgroup
 
 
-def _get_radar_calibration(ls_ds: list[xr.Dataset], subdict: dict) -> xr.Dataset:
-    """Get radar calibration root metadata group."""
-    meta_vars = subdict
-    data_vars = {x for xs in [ds.attrs for ds in ls_ds] for x in xs}
-    extract_vars = set(data_vars) & set(meta_vars)
-    if extract_vars:
-        var_dict = {var: ls_ds[0].attrs[var] for var in extract_vars}
-        return xr.Dataset({key: xr.DataArray(value) for key, value in var_dict.items()})
-    else:
-        return xr.Dataset()
+def _value_array(value, name, units=None):
+    """Scalar DataArray of a metadata value, with ``units`` of ``name`` if known."""
+    attrs = {"units": units[name]} if units and name in units else {}
+    return xr.DataArray(value, attrs=attrs)
+
+
+def _same_value(a, b):
+    try:
+        return bool(np.array_equal(a, b, equal_nan=True))
+    except TypeError:  # strings and bytes: isnan is not defined
+        return bool(np.array_equal(a, b))
+
+
+def _collect_attrs(ls_ds, names):
+    """Values of the attributes ``names`` found in the sweeps.
+
+    Returns ``(values, differing)``: ``values`` holds, for each name, the value
+    of the first sweep which has it, ``differing`` lists the names for which
+    another sweep has a different value.
+    """
+    values, differing = {}, set()
+    for ds in ls_ds:
+        for name in sorted(names.keys() & ds.attrs.keys()):
+            value = ds.attrs[name]
+            if name not in values:
+                values[name] = value
+            elif not _same_value(values[name], value):
+                differing.add(name)
+    return values, sorted(differing)
+
+
+def _warn_differing(group, differing):
+    if differing:
+        warnings.warn(
+            f"xradar: {group} values differ between the sweeps "
+            f"({', '.join(differing)}) and are left out of the group; use "
+            "``sweep=`` to select the sweep whose values you need.",
+            UserWarning,
+            stacklevel=_external_stacklevel(),
+        )
+
+
+def _collect_consistent_attrs(ls_ds, names, group):
+    """Values of the attributes ``names`` of the sweeps, without the ones the
+    sweeps disagree about, which a warning for ``group`` lists: the group only
+    holds what is the same for all sweeps which have it."""
+    values, differing = _collect_attrs(ls_ds, names)
+    _warn_differing(group, differing)
+    return {name: value for name, value in values.items() if name not in differing}
+
+
+def _get_radar_calibration(
+    ls_ds: list[xr.Dataset], subdict: dict, units=None
+) -> xr.Dataset:
+    """Get radar calibration root metadata group.
+
+    The values are attributes of the sweeps. Each name takes the value of the
+    first sweep which has it. A value the sweeps disagree about (e.g. the noise
+    level of each cut) is left out and a warning lists it; select a sweep with
+    ``sweep=`` to get its values. ``units`` maps names to the ``units`` attribute
+    of the values.
+    """
+    values = _collect_consistent_attrs(ls_ds, subdict, "radar_calibration")
+    return xr.Dataset(
+        {key: _value_array(value, key, units) for key, value in values.items()}
+    )
 
 
 def _prepare_backend_ds(ds):
@@ -477,7 +716,109 @@ def _prepare_backend_ds(ds):
     return ds
 
 
-def _build_groups_dict(ls_ds, optional=True, optional_groups=False):
+def _keep_close(new, source):
+    """Give ``new`` the file close of ``source`` and return it.
+
+    ``drop_vars``, ``drop_attrs`` and similar build a new dataset without the
+    close, so closing the tree would no longer close the file (#471, #502).
+    """
+    new.set_close(source._close)
+    return new
+
+
+def _open_sweeps(open_sweep, sweeps):
+    """Open every sweep with ``open_sweep(sweep)`` and return the datasets.
+
+    If one fails, the sweeps already open are closed instead of being left to
+    the garbage collector (#471, #502).
+    """
+    datasets = []
+    try:
+        for sweep in sweeps:
+            datasets.append(open_sweep(sweep))
+    except Exception:
+        _close_all(datasets)
+        raise
+    return datasets
+
+
+def _call_all(functions):
+    """Call every function in ``functions``, also when one raises, so one
+    failing close does not leave the other files open; errors are chained."""
+    with ExitStack() as stack:
+        for function in functions:
+            stack.callback(function)
+
+
+def _close_all(objs):
+    """Close every dataset or tree in ``objs`` while an error is handled.
+
+    A failing close is dropped, so it does not hide the error being handled.
+    """
+    for obj in objs:
+        with suppress(Exception):
+            obj.close()
+
+
+#: arguments of :func:`xradar.util.create_volume` which select and label the sweeps
+_VOLUME_KWARGS = (
+    "time_coverage_start",
+    "time_coverage_end",
+    "min_angle",
+    "max_angle",
+    "volume_number",
+)
+
+
+def _is_file_list(filename_or_obj):
+    """List or tuple of paths (not of bytes chunks, see NEXRAD Level II)."""
+    return isinstance(filename_or_obj, (list, tuple)) and all(
+        isinstance(item, (str, os.PathLike)) for item in filename_or_obj
+    )
+
+
+def _open_sweep_files_as_volume(files, open_file, **kwargs):
+    """Open files with one sweep each and stack them into one volume.
+
+    ``open_file(path, **kwargs)`` opens a file as DataTree. The sweeps of all
+    files are sorted by time and numbered in this order (see
+    :func:`xradar.util.create_volume`), closing the volume closes all files.
+    """
+    volume_kwargs = {k: kwargs.pop(k) for k in _VOLUME_KWARGS if k in kwargs}
+    if len(files) == 1:
+        if volume_kwargs:
+            raise TypeError(
+                f"{', '.join(_VOLUME_KWARGS)} are only valid when opening "
+                "multiple files."
+            )
+        return open_file(files[0], **kwargs)
+    trees = []
+    try:
+        for file in files:
+            trees.append(open_file(file, **kwargs))
+        volume = util.create_volume(trees, **volume_kwargs)
+    except Exception:
+        _close_all(trees)
+        raise
+    # create_volume copies sweeps verbatim: number them by their position
+    for i, key in enumerate(util.get_sweep_keys(volume)):
+        sweep = volume[key].to_dataset()
+        if "sweep_number" in sweep:
+            sweep["sweep_number"] = xr.DataArray(i)
+            volume[key] = xr.DataTree(sweep)
+    # closing the volume closes every source file; the source trees and their
+    # data are not kept
+    closers = [
+        node._close
+        for tree in trees
+        for node in tree.subtree
+        if node._close is not None
+    ]
+    volume.set_close(partial(_call_all, closers))
+    return volume
+
+
+def _build_groups_dict(ls_ds, optional=True, optional_groups=False, units=None):
     """Build CfRadial2 groups dict from a list of sweep Datasets.
 
     Parameters
@@ -489,29 +830,38 @@ def _build_groups_dict(ls_ds, optional=True, optional_groups=False):
     optional_groups : bool
         If True, includes ``/radar_parameters``, ``/georeferencing_correction``
         and ``/radar_calibration`` metadata subgroups. Default is False.
+    units : dict, optional
+        ``units`` attribute of values of ``/radar_parameters`` and
+        ``/radar_calibration`` which backends take from the sweep attributes,
+        by name.
 
     Returns
     -------
     groups_dict : dict[str, xr.Dataset]
         Dictionary with CfRadial2 group structure.
     """
-    groups_dict = {
-        "/": _get_required_root_dataset(ls_ds, optional=optional),
-    }
-    # station vars belong to the root only, also when sweeps carry them as coords
-    sweeps = [ds.drop_vars(_STATION_VARS, errors="ignore") for ds in ls_ds]
-    if optional_groups:
-        groups_dict["/radar_parameters"] = _get_subgroup(
-            sweeps, radar_parameters_subgroup
-        )
-        groups_dict["/georeferencing_correction"] = _get_subgroup(
-            sweeps, georeferencing_correction_subgroup
-        )
-        groups_dict["/radar_calibration"] = _get_radar_calibration(
-            sweeps, radar_calibration_subgroup
-        )
-    for i, ds in enumerate(sweeps):
-        groups_dict[f"/sweep_{i}"] = ds.drop_attrs(deep=False)
+    try:
+        groups_dict = {
+            "/": _get_required_root_dataset(ls_ds, optional=optional),
+        }
+        # station vars belong to the root only, also when sweeps carry them as coords
+        sweeps = [ds.drop_vars(_STATION_VARS, errors="ignore") for ds in ls_ds]
+        if optional_groups:
+            groups_dict["/radar_parameters"] = _get_subgroup(
+                sweeps, radar_parameters_subgroup, attrs=True, units=units
+            )
+            groups_dict["/georeferencing_correction"] = _get_subgroup(
+                sweeps, georeferencing_correction_subgroup
+            )
+            groups_dict["/radar_calibration"] = _get_radar_calibration(
+                sweeps, radar_calibration_subgroup, units=units
+            )
+    except Exception:
+        # nothing holds the sweeps' files yet: close them (#471, #502)
+        _close_all(ls_ds)
+        raise
+    for i, (ds, source) in enumerate(zip(sweeps, ls_ds, strict=True)):
+        groups_dict[f"/sweep_{i}"] = _keep_close(ds.drop_attrs(deep=False), source)
     return groups_dict
 
 
@@ -595,7 +945,15 @@ _XR_OPEN_DATATREE_KWARGS = frozenset(inspect.signature(xr.open_datatree).paramet
 #: The CF decoder kwargs (`mask_and_scale`, `decode_times`, ...) thread
 #: through to :py:func:`xarray.open_dataset`; see xarray's documentation for
 #: full semantics.
-_COMMON_PARAMS_HEAD = """
+#: The ``sweep`` entry is its own block so that a backend can replace it,
+#: see the ``sweep_doc`` argument of :func:`_compose_docstring`.
+_SWEEP_PARAM_DOC = """sweep : int, str, or list of int/str, optional
+    Sweep selection. ``None`` (default) returns all sweeps. An ``int``
+    or ``"sweep_N"`` string returns one sweep; a list returns the
+    named subset.
+"""
+_COMMON_PARAMS_HEAD = (
+    """
 Parameters
 ----------
 filename_or_obj : str, Path, or file-like
@@ -621,15 +979,14 @@ decode_timedelta : bool, optional
     Decode CF timedelta variables. Default mirrors ``decode_times``
     unless the backend overrides it (cfradial1, cfradial2, and imd
     default to ``False``).
-sweep : int, str, or list of int/str, optional
-    Sweep selection. ``None`` (default) returns all sweeps. An ``int``
-    or ``"sweep_N"`` string returns one sweep; a list returns the
-    named subset.
-first_dim : {"auto", "time"}, optional
-    Leading dimension of each sweep dataset. ``"auto"`` picks
+"""
+    + _SWEEP_PARAM_DOC
+    + """ray_dim : {"auto", "time"}, optional
+    Ray dimension of each sweep dataset. ``"auto"`` picks
     ``azimuth`` (PPI) or ``elevation`` (RHI); ``"time"`` keeps the
     raw time axis. Default ``"auto"`` (``"time"`` for cfradial2).
 """
+)
 _OPTIONAL_PARAM_DOC = """optional : bool, optional
     Include optional root variables when available. Defaults to ``True``.
 """
@@ -659,7 +1016,7 @@ reindex_angle : dict, optional
 #: Reindex plus second-angle fix block, for backends that support both.
 REINDEX_PARAMS_DOC = REINDEX_COORD_DOC + """fix_second_angle : bool, optional
     Correct erroneous secondary-angle values (azimuth on RHI,
-    elevation on PPI). Only effective with ``first_dim="auto"``.
+    elevation on PPI). Only effective with ``ray_dim="auto"``.
     Defaults to ``False``.
 """
 
@@ -691,7 +1048,7 @@ lock : threading.Lock or None, optional
 """
 
 
-def _compose_docstring(summary, *extra_blocks, optional=True):
+def _compose_docstring(summary, *extra_blocks, optional=True, sweep_doc=None):
     """Compose a NumPy-style docstring from a summary plus parameter blocks.
 
     The composed result always opens with the shared
@@ -715,6 +1072,9 @@ def _compose_docstring(summary, *extra_blocks, optional=True):
     optional : bool
         Document the shared ``optional`` parameter. Defaults to ``True``;
         pass ``False`` for backends without optional root variables.
+    sweep_doc : str, optional
+        ``sweep`` entry that replaces the shared one, for backends whose
+        ``sweep`` selects something else. Defaults to ``None`` (shared entry).
 
     Returns
     -------
@@ -730,6 +1090,12 @@ def _compose_docstring(summary, *extra_blocks, optional=True):
         if optional
         else _COMMON_PARAMS_HEAD + _COMMON_PARAMS_TAIL
     )
+    if sweep_doc is not None:
+        if _SWEEP_PARAM_DOC not in common:
+            raise ValueError("shared sweep entry not found, cannot replace it.")
+        common = common.replace(
+            _SWEEP_PARAM_DOC, textwrap.dedent(sweep_doc).strip("\n") + "\n"
+        )
     parts = [summary.strip("\n"), "", _block(common)]
     for block in extra_blocks:
         if block:
@@ -817,3 +1183,48 @@ SINT4 = {"fmt": "i", "dtype": "int32"}
 UINT1 = {"fmt": "B", "dtype": "unit8"}
 UINT2 = {"fmt": "H", "dtype": "uint16"}
 UINT4 = {"fmt": "I", "dtype": "unint32"}
+
+
+def _deprecate_first_dim(first_dim, ray_dim, kwargs=None):
+    """checks in normal kwargs as well as inside backend_kwargs"""
+    kwargs = kwargs if kwargs is not None else {}
+    backend_kwargs = dict(kwargs.get("backend_kwargs") or {})
+
+    backend_first_dim = backend_kwargs.pop("first_dim", None)
+    backend_ray_dim = backend_kwargs.pop("ray_dim", None)
+
+    if first_dim is not None or backend_first_dim is not None:
+        warnings.warn(
+            "xradar: use of 'first_dim' is deprecated, "
+            "please use 'ray_dim' instead.",
+            FutureWarning,
+            stacklevel=_external_stacklevel(),
+        )
+
+    if (
+        (first_dim is not None and ray_dim is not None)
+        or (backend_first_dim is not None and backend_ray_dim is not None)
+        or (ray_dim is not None and backend_first_dim is not None)
+        or (first_dim is not None and backend_ray_dim is not None)
+    ):
+        raise TypeError("Pass only 'ray_dim', do not also pass deprecated 'first_dim'.")
+
+    if "backend_kwargs" in kwargs:
+        kwargs["backend_kwargs"] = backend_kwargs
+
+    if ray_dim is None:
+        ray_dim = first_dim
+    if ray_dim is None:
+        ray_dim = backend_ray_dim
+    if ray_dim is None:
+        ray_dim = backend_first_dim
+
+    return ray_dim
+
+
+def _validate_ray_dim(ray_dim, default="auto"):
+    if ray_dim is None:
+        return default
+    if ray_dim not in ("time", "auto"):
+        raise ValueError(f"Expected None, 'time', or 'auto'; got {ray_dim!r}")
+    return ray_dim

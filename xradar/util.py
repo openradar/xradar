@@ -20,6 +20,7 @@ __all__ = [
     "remove_duplicate_rays",
     "reindex_angle",
     "reindex_range",
+    "resample_coord",
     "extract_angle_parameters",
     "ipol_time",
     "rolling_dim",
@@ -66,14 +67,33 @@ def get_first_angle(ds):
     Returns
     -------
     first_angle : str
-        Name of first angle dimension.
+        Name of first angle dimension, ``azimuth`` or ``elevation``.
+
+    Raises
+    ------
+    ValueError
+        If the dataset has no ``range`` dimension, none or both of ``azimuth``
+        and ``elevation`` as dimension, ``time`` as ray dimension (swap it for
+        the angle first), or the angle has no coordinate.
     """
-    first_angle = list(set(ds.dims) & set(ds.coords) ^ {"range"})[0]
-    if first_angle == "time":
+    # the ray dimension is picked from the angles in a fixed order, other
+    # dimensions (e.g. ``frequency``) are never a candidate
+    ray_dim = get_ray_dim(ds)
+    dims = dict(ds.sizes)
+    if ray_dim is None:
         raise ValueError(
-            "first dimension is ``time``, but needed ``azimuth`` or ``elevation``"
+            f"no ``range`` dimension, not a radar sweep (dimensions: {dims})"
         )
-    return first_angle
+    if ray_dim == "time":
+        raise ValueError(
+            "first dimension is ``time``, but needed ``azimuth`` or ``elevation`` "
+            f"(dimensions: {dims})"
+        )
+    if ray_dim not in ds.coords:
+        raise ValueError(
+            f"``{ray_dim}`` is a dimension without a coordinate (dimensions: {dims})"
+        )
+    return ray_dim
 
 
 def get_second_angle(ds):
@@ -105,17 +125,20 @@ def remove_duplicate_rays(ds):
     Returns
     -------
     ds : xarray.Dataset
-        Dataset with duplicate rays removed
+        Dataset with duplicate rays removed. The first ray of each angle is kept
+        and the rays stay in their order. Rays with a NaN angle are kept.
     """
     first_angle = get_first_angle(ds)
 
-    _, idx = np.unique(ds[first_angle], return_index=True)
+    # np.unique counts all NaN angles as one value by default (equal_nan=True),
+    # which would drop every ray with a NaN angle but the first; keep them all
+    _, idx = np.unique(ds[first_angle], return_index=True, equal_nan=False)
     if len(idx) < len(ds[first_angle]):
         # todo:
         # if times have been calculated with wrong number of rays
         # (ODIM_H5, we would need to recalculate the times
         # how should we find out?
-        ds = ds.isel({first_angle: idx})
+        ds = ds.isel({first_angle: np.sort(idx)})
 
     return ds
 
@@ -166,6 +189,11 @@ def _reindex_dim(ds, dim, array, tolerance, method="nearest"):
     return ds
 
 
+def _angle_span(start_angle, stop_angle):
+    """Return the angle span of a sweep from its start and stop angle."""
+    return abs(stop_angle - start_angle)
+
+
 def reindex_angle(
     ds,
     start_angle=None,
@@ -177,6 +205,7 @@ def reindex_angle(
 ):
     """Reindex along first angle.
 
+    Duplicate rays are removed first, see :py:func:`remove_duplicate_rays`.
     Missing values will be filled by variable's ``_FillValue``.
 
     Parameters
@@ -191,7 +220,8 @@ def reindex_angle(
     stop_angle : float
         Stop angle of dataset.
     angle_res : float
-        Angle resolution of the dataset.
+        Angle resolution of the dataset, positive. The sign is ignored, the
+        sweep direction comes from ``direction``.
     direction : int
         Sweep direction, -1 -> CCW, 1 -> CW.
     method : str
@@ -205,6 +235,7 @@ def reindex_angle(
     ds : xarray.Dataset
         Reindexed dataset
     """
+    angle_res = abs(angle_res)
     if tolerance is None:
         tolerance = angle_res / 2.0
 
@@ -212,7 +243,7 @@ def reindex_angle(
     first_angle = get_first_angle(ds)
     second_angle = get_second_angle(ds)
 
-    expected_angle_span = abs(stop_angle - start_angle)
+    expected_angle_span = _angle_span(start_angle, stop_angle)
     expected_number_rays = int(np.round(expected_angle_span / angle_res, decimals=0))
 
     # create reindexing angle
@@ -223,7 +254,7 @@ def reindex_angle(
         dtype=ds[first_angle].dtype,
     )
 
-    ds = ds.sortby(first_angle)
+    ds = remove_duplicate_rays(ds).sortby(first_angle)
     ds = _reindex_angle(ds, ang, tolerance, method=method)
 
     # check secondary angle coordinate (no nan)
@@ -303,6 +334,43 @@ def reindex_range(
     return ds.assign_coords(range=new_range)
 
 
+def _sector_limits(ds, first_angle, angle_res):
+    """Return the edges and the direction of a sector from its rays in time order.
+
+    The edges hold every measured ray and are multiples of ``angle_res``. A sector
+    that covers the full circle (a ray at either end may miss) goes from 0 to 360.
+    The direction is the net travel from the first to the last measured ray, so
+    the antenna may turn around within the sweep. Rays without time and rays
+    flagged in ``antenna_transition`` are not part of the scan and are left out.
+    """
+    measured = ds.time.notnull().values & np.isfinite(ds[first_angle].values)
+    if "antenna_transition" in ds.variables:
+        measured &= ds["antenna_transition"].values != 1
+    order = np.argsort(ds.time.values[measured], kind="stable")
+    path = ds[first_angle].values[measured][order].astype("float64")
+    if first_angle == "azimuth":
+        # rays more than 180 degrees apart are taken as crossing north
+        path = np.unwrap(path, period=360)
+    if path.size < 2 or path.min() == path.max() or not angle_res > 0:
+        raise ValueError(
+            "Can't get start and stop angle of a sector: it needs at least two "
+            "measured rays at different angles, not flagged in antenna_transition."
+        )
+    direction = 1 if path[-1] >= path[0] else -1
+    if first_angle == "azimuth":
+        if path.max() - path.min() + 2 * angle_res >= 360:
+            return 0, 360, direction
+        if path.min() < 0 or path.max() >= 360:
+            raise ValueError(
+                "Can't get start and stop angle of a sector across north or "
+                "outside 0 to 360 degrees: not supported yet."
+            )
+    # rounded first, so that a ray on a multiple of angle_res stays in its cell
+    low = np.floor(np.round(path.min() / angle_res, 6)) * angle_res
+    high = (np.floor(np.round(path.max() / angle_res, 6)) + 1) * angle_res
+    return round(float(low), 6), round(float(high), 6), direction
+
+
 def extract_angle_parameters(ds):
     """Extract sweep angle parameters from dataset.
 
@@ -314,7 +382,25 @@ def extract_angle_parameters(ds):
     Returns
     -------
     angle_dict : dict
-        Dictionary with parameters.
+        Dictionary with parameters. The angle and time ranges, ``a1gate`` and the
+        ``*_are_unique`` checks describe all rays of ``ds``. The angle parameters
+        from ``uniform_angle_spacing`` on are estimated without duplicate rays,
+        see :py:func:`remove_duplicate_rays`. ``angle_res`` is always positive,
+        the sweep direction is ``direction`` (1 for clockwise or ascending, -1
+        for counter-clockwise or descending). ``missing_rays`` and
+        ``excess_rays`` compare the number of rays without duplicates with
+        ``expected_number_rays``. For ``sector``, ``manual_ppi`` and
+        ``manual_rhi`` sweeps the start and stop angle hold every measured ray
+        and ``direction`` is the net travel of the rays in time order, rays
+        without time or flagged in ``antenna_transition`` left out.
+
+    Raises
+    ------
+    ValueError
+        If ``sweep_mode`` has no start and stop angle, a sector has fewer than
+        two measured rays (with time, not flagged in ``antenna_transition``)
+        at different angles or crosses north, or a ``manual_rhi`` sweep has
+        azimuth as its first dimension.
     """
     angle_dict = {}
 
@@ -336,7 +422,9 @@ def extract_angle_parameters(ds):
     )
 
     # 3. get unique angles
-    unique_angles = np.unique(ds[first_angle])
+    # as in remove_duplicate_rays, rays with a NaN angle are not duplicates
+    # (np.unique counts all NaN as one value unless equal_nan=False)
+    unique_angles = np.unique(ds[first_angle], equal_nan=False)
 
     # check if azimuth can be sorted
     # check if time can be sorted
@@ -351,12 +439,18 @@ def extract_angle_parameters(ds):
     a1gate_val = ds.time.idxmin(first_angle).values
     angle_dict.update(a1gate_idx=a1gate_idx, a1gate_val=a1gate_val)
 
+    # duplicate rays would skew the angle parameters below; sector edges take all
+    # rays, the first stored copy of an angle may be an antenna transition ray
+    rays = ds
+    if not angles_are_unique:
+        ds = remove_duplicate_rays(ds)
+
     # 5. angle differences
     fdim = ds[first_angle]
     diff = fdim.diff(first_angle)
 
     # this captures different angle spacing
-    # catches also missing rays and double rays
+    # catches also missing rays
     # and other erroneous ray alignments which result in different first_angle values
 
     # 6. this finds the median of those diff-values which are over some quantile
@@ -384,7 +478,8 @@ def extract_angle_parameters(ds):
     angle_dict.update(ascending=ascending.values, direction=direction)
 
     # 8. calculate angle resolution from median_diff and rounding
-    angle_res = np.round(median_diff, decimals=2)
+    # always positive, the sweep direction is in ``direction``
+    angle_res = np.round(abs(median_diff), decimals=2)
     angle_dict.update(angle_res=angle_res.values)
 
     # 9. start/stop angle
@@ -392,7 +487,8 @@ def extract_angle_parameters(ds):
     # unfortunately this doesn't work if rays are missing at start or end of the sweep
     # so we need to have the possibility to override
     # also accounts for direction of sweep (CW/CCW, up/down)
-    mode = ds.sweep_mode
+    # a plain value, so that it can be compared and named in the error below
+    mode = np.asarray(ds.sweep_mode).item()
     if mode == "azimuth_surveillance":
         start_ang = 0
         stop_ang = 360
@@ -400,22 +496,38 @@ def extract_angle_parameters(ds):
         # start/stop angle, round to nearest multiple of angle_res
         start_ang = int(np.round(min_angle / angle_res) * angle_res)
         stop_ang = int(np.round(max_angle / angle_res) * angle_res)
+    elif mode in ("sector", "manual_ppi", "manual_rhi"):
+        if mode == "manual_rhi" and first_angle == "azimuth":
+            raise ValueError(
+                "Can't get start and stop angle of a 'manual_rhi' sweep with "
+                "azimuth as its first dimension: use "
+                "`ds.swap_dims(azimuth='elevation')`."
+            )
+        start_ang, stop_ang, direction = _sector_limits(
+            rays, first_angle, float(angle_res)
+        )
+        angle_dict.update(ascending=np.asarray(direction > 0), direction=direction)
+    else:
+        raise ValueError(
+            f"Can't get start and stop angle for sweep_mode {mode!r}: expected "
+            "azimuth_surveillance, rhi, sector, manual_ppi or manual_rhi."
+        )
 
     start_ang, stop_ang = (start_ang, stop_ang)[::direction]
     angle_dict.update(start_angle=start_ang, stop_angle=stop_ang)
 
     # 10. expected angle span
-    expected_angle_span = abs(stop_ang - start_ang)
+    expected_angle_span = _angle_span(start_ang, stop_ang)
     angle_dict.update(expected_angle_span=expected_angle_span)
 
-    # 11. incomplete sweep
-    missing_rays = (angle_res * fdim.size) < expected_angle_span
-    excess_rays = (angle_res * fdim.size) > expected_angle_span
-    angle_dict.update(missing_rays=missing_rays.values, excess_rays=excess_rays.values)
-
-    # 12. expected number of rays
+    # 11. expected number of rays
     expected_number_rays = int(np.round(expected_angle_span / angle_res, decimals=0))
     angle_dict.update(expected_number_rays=expected_number_rays)
+
+    # 12. incomplete sweep, compare ray counts
+    missing_rays = np.asarray(fdim.size < expected_number_rays)
+    excess_rays = np.asarray(fdim.size > expected_number_rays)
+    angle_dict.update(missing_rays=missing_rays, excess_rays=excess_rays)
 
     return angle_dict
 
@@ -732,10 +844,10 @@ def apply_to_sweeps(dtree, func, *args, **kwargs):
     inherit = kwargs.pop("inherit", "all_coords")
 
     # Create a new tree dictionary
-    tree = {"/": dtree.ds}  # Start with the root Dataset
+    tree = {"/": dtree.dataset}  # Start with the root Dataset
 
     # Add all nodes except the root
-    tree.update({node.path: node.ds for node in dtree.subtree if node.path != "/"})
+    tree.update({node.path: node.dataset for node in dtree.subtree if node.path != "/"})
 
     # Apply the function to all sweep nodes and update the tree dictionary
     tree.update(
@@ -899,6 +1011,195 @@ def select_sweep_dataset_vars(sweep, select, ancillary=False, optional_metadata=
     return sweep_out
 
 
+def _range_res(sweep):
+    """Current gate spacing of *sweep*."""
+    return float(sweep.range.values[1] - sweep.range.values[0])
+
+
+def _angle_res(sweep):
+    """Current angle resolution of *sweep*."""
+    values = sweep[get_first_angle(sweep)].values
+    return float(abs(values[1] - values[0]))
+
+
+#: tolerance for float32 coordinates: ~8x their 1.2e-7 relative error
+_F32_TOL = 1e-6
+
+
+def _same(a, b):
+    """True when *a* matches *b* within float32 rounding."""
+    return np.shape(a) == np.shape(b) and np.allclose(
+        a, b, rtol=_F32_TOL, atol=_F32_TOL
+    )
+
+
+def _resample_factors(values, scale, step, keep_start=True):
+    """Integer factor to average over and target grid for *values*.
+
+    At most half of *values* is averaged; the grid starts at the first
+    block centre (keep_start) or at ``scale/2, 3*scale/2, ...``.
+    """
+    if scale is None:
+        return None, None
+    if not scale > 0:
+        raise ValueError(f"target resolution must be positive, got {scale}")
+    values = np.asarray(values, dtype="float64")  # input may be float32
+    factor = max(round(scale / step), 1)  # nearest integer, at least one
+    factor = min(factor, max(values.size // 2, 1))  # keep two blocks
+    lo, hi = values.min(), values.max()
+    if keep_start:
+        first = lo + (factor - 1) * step / 2  # first block centre
+    else:
+        # first centre at or after the first value, snapping within _F32_TOL
+        x = (lo - scale / 2) / scale
+        first = np.ceil(x - _F32_TOL * (1.0 + abs(x))) * scale + scale / 2
+    # the arange stop is exclusive: 1e-9 of a step keeps a centre at hi
+    grid = np.arange(min(first, hi), hi + scale * 1e-9, scale)
+    return factor, grid
+
+
+#: reflectivity moments, block-averaged in linear space
+_db_vars = frozenset({"DBZH", "DBZV", "DBTH", "DBTV", "DBZ"})
+
+#: reflectivity moments accepted by resample_coord
+_refl_vars = _db_vars | frozenset({"ZH", "ZV", "TH", "TV"})
+
+
+def resample_coord(sweep, angle_res=None, range_res=None, keep_start=True):
+    """Resample the angle and range coordinates of a reflectivity sweep
+    onto a coarser grid.
+
+    Range is resampled first, then azimuth/elevation; both dimensions are
+    averaged over an integer number of gates or samples and interpolated
+    onto the target grid, the dB forms in linear space. The input sweep is
+    left unchanged and the packing of the input is kept.
+
+    Parameters
+    ----------
+    sweep : xarray.Dataset
+        Radar sweep dataset following WMO conventions
+        (nominal angles and gate spacing are expected),
+        with at least two gates and two azimuth/elevation samples
+        and reflectivity moments only.
+
+    angle_res : float, optional
+        Target azimuth (PPI) or elevation (RHI) resolution in degrees,
+        positive, rounded to the nearest multiple of the current resolution
+        when averaging.
+
+    range_res : float, optional
+        Target gate spacing in meters, positive, rounded to the nearest
+        multiple of the current gate spacing when averaging.
+
+    keep_start : bool
+        Target grid from the first block centre of the sweep, otherwise
+        from the origin.
+
+    Returns
+    -------
+    sweep_out : xarray.Dataset
+        Resampled sweep with the metadata variables of *sweep* unchanged.
+
+    Raises
+    ------
+    ValueError
+        If a resolution is not positive or if the sweep holds a moment
+        other than reflectivity.
+
+    Notes
+    -----
+    Incomplete last blocks are dropped (``boundary="trim"``) and the
+    extrapolated ends are clipped to the measured values. Coordinates which
+    already match the target grid are kept as they are.
+    """
+    moments = get_sweep_dataset_vars(sweep, non_standard=True)
+    extra = set(moments) - _refl_vars
+    if extra:
+        raise ValueError(
+            "only standard reflectivity variables are supported "
+            f"({sorted(_refl_vars)}), got {sorted(extra)}; select one with "
+            "select_sweep_dataset_vars(sweep, ['DBZH'])"
+        )
+
+    ray_dim = get_first_angle(sweep)
+    angle_step = _angle_res(sweep)
+    range_step = _range_res(sweep)
+    # an unchanged resolution counts as None
+    if angle_res is not None and _same(angle_res, angle_step):
+        angle_res = None
+    if range_res is not None and _same(range_res, range_step):
+        range_res = None
+
+    nrange, target_range = _resample_factors(
+        sweep.range.values, range_res, range_step, keep_start
+    )
+    nray, target_ray = _resample_factors(
+        sweep[ray_dim].values, angle_res, angle_step, keep_start
+    )
+    if nrange is None and nray is None:
+        return sweep
+
+    sweep_new = []
+    for var in moments:
+        sweep_var_ds = sweep[[var]]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            if var in _db_vars:
+                sweep_var_ds[var] = 10 ** (sweep_var_ds[var] / 10)
+
+            # range first, then azimuth/elevation
+            if nrange is not None and nrange > 1:
+                sweep_var_ds = sweep_var_ds.coarsen(
+                    {"range": nrange}, boundary="trim"
+                ).mean()
+            limits = float(sweep_var_ds[var].min()), float(sweep_var_ds[var].max())
+            if nrange is not None and not _same(
+                target_range, sweep_var_ds.range.values
+            ):
+                sweep_var_ds = sweep_var_ds.interp(
+                    range=target_range,
+                    method="linear",
+                    kwargs={"fill_value": "extrapolate"},
+                )
+            if nray is not None and nray > 1:
+                sweep_var_ds = sweep_var_ds.coarsen(
+                    {ray_dim: nray}, boundary="trim"
+                ).mean()
+            if nray is not None and not _same(target_ray, sweep_var_ds[ray_dim].values):
+                sweep_var_ds = sweep_var_ds.interp(
+                    {ray_dim: target_ray},
+                    method="linear",
+                    kwargs={"fill_value": "extrapolate"},
+                )
+            # clip to the measured values
+            sweep_var_ds[var] = sweep_var_ds[var].clip(*limits)
+            if var in _db_vars:
+                sweep_var_ds[var] = 10 * np.log10(sweep_var_ds[var])
+        # keep the input dtype
+        if np.issubdtype(sweep[var].dtype, np.floating):
+            sweep_var_ds[var] = sweep_var_ds[var].astype(sweep[var].dtype)
+        sweep_var_ds[var].attrs = sweep[var].attrs
+        # keep the packing of the input, drop the keys of the old grid
+        enc = dict(sweep[var].encoding)
+        for key in (
+            "chunksizes",
+            "preferred_chunks",
+            "original_shape",
+            "source",
+            "group",
+        ):
+            enc.pop(key, None)
+        sweep_var_ds[var].encoding = enc
+        sweep_new.append(sweep_var_ds)
+
+    sweep_new = xr.merge(sweep_new, compat="override")
+
+    for var in get_sweep_metadata_vars(sweep, optional=True):
+        sweep_new[var] = sweep[var]
+
+    return sweep_new
+
+
 def round_datetime64_to_second(dt):
     """
     Round numpy.datetime64 to nearest second (ties go up).
@@ -936,7 +1237,7 @@ def create_volume(
     sweep_entries = []
     for dt in sweeps:
         for key in get_sweep_keys(dt):
-            ds = xr.decode_cf(dt[key].ds)
+            ds = xr.decode_cf(dt[key].dataset)
             time = ds["time"].values.astype("datetime64[ns]")
             mask = time != np.datetime64("NaT", "ns")
             time = time[mask]
@@ -966,7 +1267,7 @@ def create_volume(
     sweep_entries.sort(key=lambda x: x[1])
 
     # Step 5: Prepare root metadata
-    root_ds = sweeps[0].ds.copy()
+    root_ds = sweeps[0].dataset.copy()
     root_ds = root_ds.drop_vars(
         ["sweep_group_name", "sweep_fixed_angle"], errors="ignore"
     )

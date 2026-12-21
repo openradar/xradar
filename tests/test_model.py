@@ -4,6 +4,10 @@
 
 """Tests for `xradar` model package."""
 
+import os
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -204,3 +208,73 @@ def test_get_sweep_dataarray():
     assert attrs["long_name"] == "Equivalent reflectivity factor H"
     assert attrs["short_name"] == "DBZH"
     assert attrs["units"] == "dBZ"
+
+
+def test_moment_attr_keys_keep_the_same_order_across_hash_seeds():
+    code = (
+        "from xradar.model import moment_attrs, sweep_vars_mapping\n"
+        "mapping = sweep_vars_mapping['DBZH']\n"
+        "attrs = {key: mapping[key] for key in moment_attrs if key in mapping}\n"
+        "print(','.join(attrs))\n"
+    )
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    orders = []
+    for seed in ("0", "1", "2"):
+        env = os.environ.copy()
+        env["PYTHONHASHSEED"] = seed
+        env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
+        completed = subprocess.run(
+            [sys.executable, "-c", code],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        orders.append(completed.stdout.strip())
+    assert orders == ["standard_name,long_name,units"] * 3
+
+
+@pytest.mark.parametrize(
+    "mode, expected", [("azimuth_surveillance", "azimuth"), ("rhi", "elevation")]
+)
+@pytest.mark.parametrize("kind", ["str", "bytes", "StringDType"])
+def test_conform_cfradial2_sweep_group_sweep_mode_dtype(kind, mode, expected):
+    # zarr v3 gives strings back as numpy 2 ``StringDType``, HPL has bytes
+    if mode == "rhi":
+        ds = model.create_sweep_dataset(shape=(90, 10), azimuth=10.0, sweep="RHI")
+    else:
+        ds = model.create_sweep_dataset(shape=(90, 10), elevation=1.0)
+    if kind == "bytes":
+        values = np.array(mode.encode())
+    elif kind == "StringDType":
+        if not hasattr(np.dtypes, "StringDType"):
+            pytest.skip("needs numpy 2")
+        values = np.array(mode, dtype=np.dtypes.StringDType())
+    else:
+        values = np.array(mode)
+    ds = ds.swap_dims(time=expected).assign(sweep_mode=((), values))
+    out = model.conform_cfradial2_sweep_group(ds, optional=True)
+    assert "time" in out.dims and expected in out.coords
+
+
+def test_validate_global_attrs_valid_and_invalid_cases():
+    # Both calls should pass without exceptions
+    model.validate_global_attrs({"platform_is_mobile": "true"})
+    model.validate_global_attrs({"wmo__data_policy": "recommended"})
+    # Test valid cases for scan_id with different integer types
+    model.validate_global_attrs({"scan_id": 0})
+    model.validate_global_attrs({"scan_id": np.int64(0)})
+
+    # test whether you get a warning for an unknown global attribute
+    with pytest.warns(
+        UserWarning, match="is not a recognized CfRadial2/FM301 global attribute name"
+    ):
+        model.validate_global_attrs({"unknown_attr": "value"})
+
+    # test invalid case for a type mismatch
+    with pytest.raises(TypeError, match="should be of type 'str'"):
+        model.validate_global_attrs({"platform_is_mobile": True})
+
+    # test invalid case for a value mismatch
+    with pytest.raises(ValueError, match="allowed values are"):
+        model.validate_global_attrs({"platform_is_mobile": "maybe"})

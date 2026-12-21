@@ -5,12 +5,14 @@
 """Tests for `io.backends.imd` module."""
 
 import os
+import warnings
 
 import numpy as np
 import pytest
+import xarray as xr
 from xarray import DataTree, open_dataset
 
-from xradar.io.backends import group_imd_files, open_imd_datatree, open_imd_volumes
+from xradar.io.backends import group_imd_files, imd, open_imd_datatree, open_imd_volumes
 from xradar.io.backends.imd import _conform_imd_sweep, imd_mapping
 
 
@@ -27,8 +29,8 @@ def test_imd_mapping_is_cfradial2():
     assert imd_mapping["HCLASS"] == "HCLASS"
 
 
-def test_open_dataset_imd(imd_file):
-    ds = open_dataset(imd_file, engine="imd")
+def test_open_dataset_imd(imd_file, closing):
+    ds = closing(open_dataset(imd_file, engine="imd"))
     # CfRadial2 sweep-level scalars are present
     assert "sweep_number" in ds.variables
     assert "sweep_mode" in ds.variables
@@ -55,66 +57,66 @@ def test_open_dataset_imd(imd_file):
     ds.close()
 
 
-def test_open_dataset_imd_first_dim_time(imd_file):
-    ds = open_dataset(imd_file, engine="imd", first_dim="time")
+def test_open_dataset_imd_ray_dim_time(imd_file, closing):
+    ds = closing(open_dataset(imd_file, engine="imd", ray_dim="time"))
     assert "time" in ds.dims
 
 
-def test_open_imd_datatree_single_file(imd_file):
-    dtree = open_imd_datatree(imd_file)
+def test_open_imd_datatree_single_file(imd_file, closing):
+    dtree = closing(open_imd_datatree(imd_file))
     assert isinstance(dtree, DataTree)
     assert "/" in [n.path for n in dtree.subtree]
     assert "sweep_0" in dtree.children
     # station coords on root, not on sweep
-    assert "latitude" in dtree.ds.coords
-    assert "longitude" in dtree.ds.coords
-    assert "altitude" in dtree.ds.coords
+    assert "latitude" in dtree.dataset.coords
+    assert "longitude" in dtree.dataset.coords
+    assert "altitude" in dtree.dataset.coords
     # sweep_group_name and sweep_fixed_angle on root
-    assert "sweep_group_name" in dtree.ds.variables
-    assert "sweep_fixed_angle" in dtree.ds.variables
+    assert "sweep_group_name" in dtree.dataset.variables
+    assert "sweep_fixed_angle" in dtree.dataset.variables
     # moment present on sweep
-    sw0 = dtree["sweep_0"].ds
+    sw0 = dtree["sweep_0"].dataset
     assert set(sw0.data_vars) & {"DBZH", "VRADH", "DBTH", "WRADH"}
 
 
-def test_open_imd_datatree_volume(imd_volume_files):
-    dtree = open_imd_datatree(imd_volume_files)
+def test_open_imd_datatree_volume(imd_volume_files, closing):
+    dtree = closing(open_imd_datatree(imd_volume_files))
     assert isinstance(dtree, DataTree)
     sweep_groups = [k for k in dtree.match("sweep_*")]
     assert len(sweep_groups) == len(imd_volume_files)
     # sweeps sorted by fixed angle ascending
-    angles = dtree.ds["sweep_fixed_angle"].values
+    angles = dtree.dataset["sweep_fixed_angle"].values
     assert np.all(np.diff(angles) >= 0)
     # sweep_number matches position
     for i, sw in enumerate(sweep_groups):
-        assert int(dtree[sw].ds["sweep_number"].values) == i
+        assert int(dtree[sw].dataset["sweep_number"].values) == i
 
 
-def test_xr_open_datatree_imd_engine(imd_file):
+def test_xr_open_datatree_imd_engine(imd_file, closing):
     """End-to-end: `xr.open_datatree(file, engine="imd")` returns a DataTree."""
     import xarray as xr
 
-    dtree = xr.open_datatree(imd_file, engine="imd")
+    dtree = closing(xr.open_datatree(imd_file, engine="imd"))
     assert isinstance(dtree, DataTree)
     assert "sweep_0" in dtree.children
 
 
-def test_xd_open_datatree_imd_engine(imd_file):
+def test_xd_open_datatree_imd_engine(imd_file, closing):
     """End-to-end: `xd.open_datatree(file, engine="imd")` returns a DataTree."""
     import xradar as xd
 
-    dtree = xd.open_datatree(imd_file, engine="imd")
+    dtree = closing(xd.open_datatree(imd_file, engine="imd"))
     assert isinstance(dtree, DataTree)
     assert "sweep_0" in dtree.children
 
 
-def test_open_imd_datatree_no_futurewarning(imd_volume_files):
+def test_open_imd_datatree_no_futurewarning(imd_volume_files, closing):
     """The multi-file `open_imd_datatree` carve-out must not emit FutureWarning."""
     import warnings
 
     with warnings.catch_warnings(record=True) as captured:
         warnings.simplefilter("always")
-        open_imd_datatree(imd_volume_files)
+        closing(open_imd_datatree(imd_volume_files))
     future = [
         w
         for w in captured
@@ -124,15 +126,15 @@ def test_open_imd_datatree_no_futurewarning(imd_volume_files):
     assert future == [], f"open_imd_datatree must not warn: {future}"
 
 
-def test_open_imd_datatree_angle_filter(imd_volume_files):
+def test_open_imd_datatree_angle_filter(imd_volume_files, closing):
     """min_angle/max_angle forwarded to util.create_volume."""
     # Load first to learn the actual angles, then filter to just the lowest.
-    dtree = open_imd_datatree(imd_volume_files)
-    angles = sorted(float(a) for a in dtree.ds["sweep_fixed_angle"].values)
+    dtree = closing(open_imd_datatree(imd_volume_files))
+    angles = sorted(float(a) for a in dtree.dataset["sweep_fixed_angle"].values)
     cutoff = (angles[0] + angles[1]) / 2  # keep only the first sweep
 
-    filtered = open_imd_datatree(imd_volume_files, max_angle=cutoff)
-    filtered_angles = [float(a) for a in filtered.ds["sweep_fixed_angle"].values]
+    filtered = closing(open_imd_datatree(imd_volume_files, max_angle=cutoff))
+    filtered_angles = [float(a) for a in filtered.dataset["sweep_fixed_angle"].values]
     assert len(filtered_angles) == 1
     assert filtered_angles[0] <= cutoff
 
@@ -233,14 +235,14 @@ def test_group_imd_files_from_glob(tmp_path):
     assert len(groups[0]) == 2
 
 
-def test_open_imd_datatree_optional_groups(imd_file):
-    dtree = open_imd_datatree(imd_file, optional_groups=True)
+def test_open_imd_datatree_optional_groups(imd_file, closing):
+    dtree = closing(open_imd_datatree(imd_file, optional_groups=True))
     assert "radar_parameters" in dtree.children
     assert "georeferencing_correction" in dtree.children
     assert "radar_calibration" in dtree.children
 
     # radar_parameters must carry IMD's mapped beam widths / bandwidth
-    rp = dtree["radar_parameters"].ds
+    rp = dtree["radar_parameters"].dataset
     assert "radar_beam_width_h" in rp.variables
     assert "radar_beam_width_v" in rp.variables
     assert "radar_receiver_bandwidth" in rp.variables
@@ -249,30 +251,92 @@ def test_open_imd_datatree_optional_groups(imd_file):
     assert 0 < bw_h < 10
 
     # georeferencing_correction is legitimately empty -- IMD has no corrections
-    assert not dtree["georeferencing_correction"].ds.data_vars
+    assert not dtree["georeferencing_correction"].dataset.data_vars
 
     # radar_calibration carries IMD-named cal scalars (not canonical CfRadial2).
     # pulse_width now lives on the sweep per FM 301 Table 8a, not in cal.
-    rc = dtree["radar_calibration"].ds
+    rc = dtree["radar_calibration"].dataset
     expected_cal = {"calibConst", "radarConst", "calNoise"}
     assert expected_cal.issubset(
         rc.data_vars
     ), f"expected {expected_cal} in /radar_calibration, got {set(rc.data_vars)}"
 
 
-def test_open_dataset_imd_reindex_angle(imd_file):
+OPTIONAL_GROUPS = ["radar_parameters", "georeferencing_correction", "radar_calibration"]
+
+
+def test_open_imd_datatree_volume_optional_groups(imd_volume_files, closing):
+    # create_volume only copies the sweeps, the optional groups of a volume
+    # from several files were dropped (#468)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)  # the files of a volume agree
+        dtree = closing(open_imd_datatree(imd_volume_files, optional_groups=True))
+    single = closing(open_imd_datatree(imd_volume_files[0], optional_groups=True))
+    assert len(dtree.match("sweep_*")) == len(imd_volume_files)
+    for name in OPTIONAL_GROUPS:
+        xr.testing.assert_identical(
+            dtree[name].to_dataset(inherit=False),
+            single[name].to_dataset(inherit=False),
+        )
+    assert float(dtree["radar_parameters"].dataset["radar_beam_width_h"]) > 0
+    assert {"calibConst", "radarConst", "calNoise"}.issubset(
+        dtree["radar_calibration"].dataset.data_vars
+    )
+    # still usable
+    assert "x" in dtree.xradar.georeference()["sweep_0"].dataset
+    # not added by default
+    plain = closing(open_imd_datatree(imd_volume_files))
+    assert not set(OPTIONAL_GROUPS) & set(plain.children)
+
+
+def test_open_imd_volumes_optional_groups(imd_volume_files, closing):
+    tree = closing(open_imd_volumes(imd_volume_files, optional_groups=True))
+    assert set(OPTIONAL_GROUPS).issubset(tree["vcp_00"].children)
+
+
+def test_open_imd_datatree_volume_optional_groups_differ(
+    imd_volume_files, monkeypatch, closing
+):
+    # a single set of values can't describe files that differ: they are left out
+    open_single = imd._open_single_imd_datatree
+    calls = []
+
+    def patched(filename, **kwargs):
+        tree = open_single(filename, **kwargs)
+        calls.append(filename)
+        if len(calls) == 2:
+            calib = tree["radar_calibration"].to_dataset(inherit=False)
+            tree["radar_calibration"] = DataTree(
+                calib.assign(radarConst=calib["radarConst"] + 1.0)
+            )
+        return tree
+
+    monkeypatch.setattr(imd, "_open_single_imd_datatree", patched)
+    with pytest.warns(UserWarning, match=r"differ between the files \(radarConst\)"):
+        dtree = closing(open_imd_datatree(imd_volume_files, optional_groups=True))
+    first = closing(open_single(imd_volume_files[0], optional_groups=True))
+    calib = dtree["radar_calibration"].dataset
+    assert "radarConst" not in calib
+    assert set(calib.data_vars) == set(first["radar_calibration"].dataset.data_vars) - {
+        "radarConst"
+    }
+
+
+def test_open_dataset_imd_reindex_angle(imd_file, closing):
     """reindex_angle should produce a 360-bin azimuth grid spanning 0-360°."""
-    ds = open_dataset(
-        imd_file,
-        engine="imd",
-        reindex_coord={
-            "angle": {
-                "start_angle": 0.0,
-                "stop_angle": 360.0,
-                "angle_res": 1.0,
-                "direction": 1,
-            }
-        },
+    ds = closing(
+        open_dataset(
+            imd_file,
+            engine="imd",
+            reindex_coord={
+                "angle": {
+                    "start_angle": 0.0,
+                    "stop_angle": 360.0,
+                    "angle_res": 1.0,
+                    "direction": 1,
+                }
+            },
+        )
     )
     assert ds.sizes["azimuth"] == 360
     az = ds["azimuth"].values
@@ -282,19 +346,19 @@ def test_open_dataset_imd_reindex_angle(imd_file):
     ds.close()
 
 
-def test_open_imd_datatree_has_cfradial2_required_vars(imd_file):
+def test_open_imd_datatree_has_cfradial2_required_vars(imd_file, closing):
     """FM 301 Table 7a: prt_mode and follow_mode are required on each sweep."""
-    dtree = open_imd_datatree(imd_file)
-    sw = dtree["sweep_0"].ds
+    dtree = closing(open_imd_datatree(imd_file))
+    sw = dtree["sweep_0"].dataset
     assert "prt_mode" in sw.variables
     assert "follow_mode" in sw.variables
     assert str(sw["prt_mode"].values) in {"fixed", "staggered", "not_set"}
     assert str(sw["follow_mode"].values) == "not_set"
 
 
-def test_open_dataset_imd_fm301_sweep_metadata(imd_file):
+def test_open_dataset_imd_fm301_sweep_metadata(imd_file, closing):
     """FM 301 Tables 7b and 8a: PRT, scan_rate, n_samples on (time,) dim."""
-    ds = open_dataset(imd_file, engine="imd")
+    ds = closing(open_dataset(imd_file, engine="imd"))
     # azimuth/elevation coord attrs match Table 7b
     assert ds["azimuth"].attrs["standard_name"] == "sensor_to_target_azimuth_angle"
     assert ds["azimuth"].attrs["axis"] == "radial_azimuth_coordinate"
@@ -326,18 +390,18 @@ def test_open_dataset_imd_fm301_sweep_metadata(imd_file):
     ds.close()
 
 
-def test_open_imd_datatree_fm301_root_attrs(imd_file):
+def test_open_imd_datatree_fm301_root_attrs(imd_file, closing):
     """FM 301 Table 2: mandatory global attributes."""
-    dtree = open_imd_datatree(imd_file)
+    dtree = closing(open_imd_datatree(imd_file))
     assert dtree.attrs["Conventions"] == "CF-1.8, WMO CF-1.0, ACDD-1.3"
     assert dtree.attrs["wmo__cf_profile"] == "FM 301-XX"
     assert dtree.attrs["platform_is_mobile"] == "false"
     assert dtree.attrs["institution"] == "India Meteorological Department"
 
 
-def test_open_dataset_imd_moment_attrs(imd_file):
+def test_open_dataset_imd_moment_attrs(imd_file, closing):
     """Moments should carry canonical CfRadial2 standard_name/long_name/units."""
-    ds = open_dataset(imd_file, engine="imd")
+    ds = closing(open_dataset(imd_file, engine="imd"))
     for mname in ("DBTH", "DBZH", "VRADH", "WRADH"):
         if mname not in ds.data_vars:
             continue
@@ -359,8 +423,8 @@ def test_open_imd_datatree_empty_list_raises():
         open_imd_datatree([])
 
 
-def test_open_imd_datatree_single_element_list(imd_file):
-    dtree = open_imd_datatree([imd_file])
+def test_open_imd_datatree_single_element_list(imd_file, closing):
+    dtree = closing(open_imd_datatree([imd_file]))
     assert isinstance(dtree, DataTree)
     assert "sweep_0" in dtree.children
 
@@ -386,35 +450,35 @@ def test_read_imd_sweep_reindex_angle(imd_file):
     assert np.all(np.diff(az) > 0)
 
 
-def test_conform_imd_sweep_prt_mode_fixed(imd_file):
+def test_conform_imd_sweep_prt_mode_fixed(imd_file, closing):
     """When highPRF == lowPRF, prt_mode should be 'fixed'."""
     import xarray as xr
 
-    raw = xr.open_dataset(imd_file, engine="netcdf4", decode_timedelta=False)
+    raw = closing(xr.open_dataset(imd_file, engine="netcdf4", decode_timedelta=False))
     if "lowPRF" in raw.variables:
         raw["lowPRF"] = raw["highPRF"]
-    ds = _conform_imd_sweep(raw, first_dim="auto", site_as_coords=True)
+    ds = _conform_imd_sweep(raw, ray_dim="auto", site_as_coords=True)
     assert str(ds["prt_mode"].values) == "fixed"
     raw.close()
 
 
-def test_conform_imd_sweep_prt_mode_not_set(imd_file):
+def test_conform_imd_sweep_prt_mode_not_set(imd_file, closing):
     """When highPRF is missing or zero, prt_mode should be 'not_set'."""
     import xarray as xr
 
-    raw = xr.open_dataset(imd_file, engine="netcdf4", decode_timedelta=False)
+    raw = closing(xr.open_dataset(imd_file, engine="netcdf4", decode_timedelta=False))
     raw = raw.drop_vars([v for v in ("highPRF", "lowPRF") if v in raw.variables])
-    ds = _conform_imd_sweep(raw, first_dim="auto", site_as_coords=True)
+    ds = _conform_imd_sweep(raw, ray_dim="auto", site_as_coords=True)
     assert str(ds["prt_mode"].values) == "not_set"
     raw.close()
 
 
-def test_conform_imd_sweep_directly(imd_file):
+def test_conform_imd_sweep_directly(imd_file, closing):
     """_conform_imd_sweep should accept a raw IMD Dataset and produce CfRadial2 layout."""
     import xarray as xr
 
-    raw = xr.open_dataset(imd_file, engine="netcdf4", decode_timedelta=False)
-    ds = _conform_imd_sweep(raw, first_dim="auto", site_as_coords=True)
+    raw = closing(xr.open_dataset(imd_file, engine="netcdf4", decode_timedelta=False))
+    ds = _conform_imd_sweep(raw, ray_dim="auto", site_as_coords=True)
     assert "sweep_mode" in ds.variables
     assert "sweep_number" in ds.variables
     assert "sweep_fixed_angle" in ds.variables

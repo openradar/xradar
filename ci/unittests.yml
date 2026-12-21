@@ -3,7 +3,7 @@ channels:
   - conda-forge
   - nodefaults
 dependencies:
-  - python>=3.12
+  - python>=3.13
   - codecov
   - cmweather
   - coverage
@@ -15,11 +15,11 @@ dependencies:
   - lat_lon_parser
   - netCDF4
   - numpy
-  - open-radar-data>=0.8.0
+  - open-radar-data>=0.9.0
   - pip
   - pyproj
   - pytest
-  - pytest-cov
+  - pytest-cov>=7.1.0
   - pytest-doctestplus
   - pytest-sugar
   - pytest-xdist

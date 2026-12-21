@@ -77,41 +77,44 @@ def minimal_dtree():
     )
 
 
-def test_open_cfradial2_roundtrip(cfradial1_file, temp_file):
-    dtree = xd.io.open_cfradial1_datatree(cfradial1_file, first_dim="time")
+def test_open_cfradial2_roundtrip(cfradial1_file, temp_file, closing):
     outfile = temp_file.with_suffix(".nc")
-    xd.io.to_cfradial2(dtree.copy(), outfile, engine="netcdf4")
+    with xd.io.open_cfradial1_datatree(cfradial1_file, ray_dim="time") as dtree:
+        xd.io.to_cfradial2(dtree.copy(), outfile, engine="netcdf4")
+        expected = (
+            dtree["sweep_0"]
+            .dataset["DBZ"]
+            .drop_vars(["latitude", "longitude", "altitude"], errors="ignore")
+            .load()
+        )
 
-    dtree2 = xd.io.open_cfradial2_datatree(outfile, engine="netcdf4")
+    dtree2 = closing(xd.io.open_cfradial2_datatree(outfile, engine="netcdf4"))
 
     assert isinstance(dtree2, xr.DataTree)
     assert "sweep_0" in dtree2.children
     assert "DBZ" in dtree2["sweep_0"].data_vars
     # cfradial1 attaches station coords to each sweep; cfradial2 places them
-    # at root only. Drop them on the left so the DBZ comparison succeeds.
-    expected = (
-        dtree["sweep_0"]
-        .ds["DBZ"]
-        .drop_vars(["latitude", "longitude", "altitude"], errors="ignore")
-    )
-    xr.testing.assert_equal(expected, dtree2["sweep_0"].ds["DBZ"])
-    assert "latitude" in dtree2.ds.coords
-    assert dtree2.ds["latitude"].attrs["standard_name"] == "latitude"
+    # at root only, so ``expected`` drops them for the DBZ comparison.
+    xr.testing.assert_equal(expected, dtree2["sweep_0"].dataset["DBZ"])
+    assert "latitude" in dtree2.dataset.coords
+    assert dtree2.dataset["latitude"].attrs["standard_name"] == "latitude"
     assert (
-        dtree2["sweep_0"].ds["range"].attrs["standard_name"]
+        dtree2["sweep_0"].dataset["range"].attrs["standard_name"]
         == "projection_range_coordinate"
     )
-    assert "coordinates" in dtree2["sweep_0"].ds["DBZ"].attrs
+    assert "coordinates" in dtree2["sweep_0"].dataset["DBZ"].attrs
     dtree2.close()
 
 
-def test_open_cfradial2_sweep_selection_and_first_dim(cfradial1_file, temp_file):
-    dtree = xd.io.open_cfradial1_datatree(cfradial1_file, first_dim="time")
+def test_open_cfradial2_sweep_selection_and_ray_dim(cfradial1_file, temp_file, closing):
     outfile = temp_file.with_suffix(".nc")
-    xd.io.to_cfradial2(dtree.copy(), outfile, engine="netcdf4")
+    with xd.io.open_cfradial1_datatree(cfradial1_file, ray_dim="time") as dtree:
+        xd.io.to_cfradial2(dtree.copy(), outfile, engine="netcdf4")
 
-    dtree2 = xd.io.open_cfradial2_datatree(
-        outfile, engine="netcdf4", sweep=1, first_dim="auto"
+    dtree2 = closing(
+        xd.io.open_cfradial2_datatree(
+            outfile, engine="netcdf4", sweep=1, ray_dim="auto"
+        )
     )
 
     assert list(dtree2.children) == ["sweep_0"]
@@ -119,20 +122,20 @@ def test_open_cfradial2_sweep_selection_and_first_dim(cfradial1_file, temp_file)
     assert ("azimuth" in dtree2["sweep_0"].dims) or (
         "elevation" in dtree2["sweep_0"].dims
     )
-    assert dtree2.ds["sweep_group_name"].item() == "sweep_0"
+    assert dtree2.dataset["sweep_group_name"].item() == "sweep_0"
     dtree2.close()
 
 
-def test_open_cfradial2_normalizes_common_aliases(temp_file):
+def test_open_cfradial2_normalizes_common_aliases(temp_file, closing):
     outfile = temp_file.with_suffix(".nc")
     _write_institutional_cfradial2(outfile)
 
     with pytest.warns(
         UserWarning, match="renumbered into sequential `sweep_<n>` order"
     ):
-        dtree = xd.io.open_cfradial2_datatree(outfile, engine="netcdf4")
+        dtree = closing(xd.io.open_cfradial2_datatree(outfile, engine="netcdf4"))
 
-    sweep = dtree["sweep_0"].ds
+    sweep = dtree["sweep_0"].dataset
     assert "time" in sweep.coords
     assert "range" in sweep.coords
     assert "azimuth" in sweep.coords
@@ -143,8 +146,8 @@ def test_open_cfradial2_normalizes_common_aliases(temp_file):
     assert sweep["sweep_mode"].item() == "azimuth_surveillance"
     assert sweep["follow_mode"].item() == "none"
     assert sweep["prt_mode"].item() == "fixed"
-    assert dtree.ds["sweep_group_name"].item() == "sweep_0"
-    assert dtree.ds.coords["latitude"].item() == 50.0
+    assert dtree.dataset["sweep_group_name"].item() == "sweep_0"
+    assert dtree.dataset.coords["latitude"].item() == 50.0
     assert dtree.attrs["instrument_name"] == "test-radar"
     assert sweep["time"].attrs["standard_name"] == "time"
     assert sweep["azimuth"].attrs["axis"] == "radial_azimuth_coordinate"
@@ -159,9 +162,9 @@ def test_open_cfradial2_invalid_path():
 
 def test_open_dataset_sweep_group(cfradial2_file):
     """`xr.open_dataset(engine="cfradial2", group="sweep_0")` returns a normalized sweep."""
-    ds = xr.open_dataset(cfradial2_file, engine="cfradial2", group="sweep_0")
-    assert "azimuth" in ds.coords
-    assert "range" in ds.coords
+    with xr.open_dataset(cfradial2_file, engine="cfradial2", group="sweep_0") as ds:
+        assert "azimuth" in ds.coords
+        assert "range" in ds.coords
 
 
 def test_open_dataset_missing_group_raises(cfradial2_file):
@@ -234,6 +237,30 @@ def test_to_cfradial2_global_attrs(temp_file, minimal_dtree):
 
 
 @pytest.mark.parametrize("deepcopy", [False, True])
+def test_to_cfradial2_global_attrs_override(temp_file, minimal_dtree, deepcopy):
+    # global_attrs should overwrite attrs set by to_cfradial2 itself (Conventions)
+    # as well as add attrs not present at all beforehand (title)
+    global_attrs = {
+        "Conventions": "CF-1.8, WMO CF-1.0, ACDD-1.3",
+        "title": "Python xradar test cfradial2 file.",
+    }
+
+    outfile = temp_file.with_suffix(".nc")
+    export_cf2.to_cfradial2(
+        minimal_dtree.copy(), outfile, engine="netcdf4", global_attrs=global_attrs
+    )
+
+    with xr.open_dataset(outfile, group="/", engine="netcdf4") as exported_root:
+        exported_global_attrs = exported_root.attrs
+
+    assert exported_global_attrs["Conventions"] == global_attrs["Conventions"]
+    assert exported_global_attrs["title"] == global_attrs["title"]
+    # version and history should still be set as usual, unaffected by global_attrs
+    assert exported_global_attrs["version"] == "2.0"
+    assert "CfRadial2 export" in exported_global_attrs["history"]
+
+
+@pytest.mark.parametrize("deepcopy", [False, True])
 def test_to_cfradial2_preserves_input_dtree(odim_file, temp_file, deepcopy):
     with xd.io.open_odim_datatree(odim_file) as dtree:
         dtree_original = dtree.copy(deep=True)
@@ -275,6 +302,17 @@ def test_cfradial2_helper_selection_error():
 
     with pytest.raises(TypeError):
         cf2._iter_selected_sweeps(tree, 1.5)
+
+
+def test_cfradial2_helper_sweep_group_name_missing_group():
+    root = xr.Dataset(
+        {"sweep_group_name": ("sweep", np.array(["Sweep_7-1", "Sweep_7-2"]))}
+    )
+    tree = xr.DataTree.from_dict({"/": root, "Sweep_7-1": xr.Dataset()})
+
+    with pytest.warns(UserWarning, match=r"missing: \['Sweep_7-2'\]"):
+        available = cf2._available_sweeps(tree)
+    assert list(available.values()) == ["Sweep_7-1"]
 
 
 def test_cfradial2_helper_root_and_subgroup_normalization():
@@ -354,7 +392,7 @@ def test_cfradial2_helper_sweep_normalization_branches():
         attrs={"sweep_mode": "rhi"},
     )
 
-    out = cf2._normalize_sweep_dataset(ds, "sweep_3", first_dim="time", optional=False)
+    out = cf2._normalize_sweep_dataset(ds, "sweep_3", ray_dim="time", optional=False)
     assert "time" in out.dims
     assert out["sweep_mode"].item() == "rhi"
     assert out["sweep_fixed_angle"].item() == pytest.approx(2.0)
@@ -371,7 +409,7 @@ def test_cfradial2_helper_sweep_normalization_branches():
     assert cf2._infer_sweep_mode(xr.Dataset(attrs={"ScanType": 1})) == "rhi"
 
 
-def test_open_cfradial2_optional_groups_and_missing_root_warning(temp_file):
+def test_open_cfradial2_optional_groups_and_missing_root_warning(temp_file, closing):
     outfile = temp_file.with_suffix(".nc")
 
     root = xr.Dataset(attrs={"RadarName": "warn-radar"})
@@ -399,8 +437,10 @@ def test_open_cfradial2_optional_groups_and_missing_root_warning(temp_file):
     with pytest.warns(
         UserWarning, match="could not fully normalize FM301 root variables"
     ):
-        dtree = xd.io.open_cfradial2_datatree(
-            outfile, engine="netcdf4", optional_groups=True
+        dtree = closing(
+            xd.io.open_cfradial2_datatree(
+                outfile, engine="netcdf4", optional_groups=True
+            )
         )
 
     assert "radar_parameters" in dtree.children
@@ -412,17 +452,259 @@ def test_open_cfradial2_optional_groups_and_missing_root_warning(temp_file):
 
 
 @pytest.mark.parametrize("sweep", [{0}, range(1), (i for i in [0])])
-def test_cfradial2_non_sequence_sweep_deprecated(cfradial2_file, sweep):
+def test_cfradial2_non_sequence_sweep_deprecated(cfradial2_file, sweep, closing):
     with pytest.warns(FutureWarning, match="pass a list or tuple") as record:
-        dtree = xd.open_datatree(cfradial2_file, engine="cfradial2", sweep=sweep)
+        dtree = closing(
+            xd.open_datatree(cfradial2_file, engine="cfradial2", sweep=sweep)
+        )
     assert list(dtree.match("sweep_*")) == ["sweep_0"]
-    assert record[0].filename == __file__
+    deprecation_warnings = [
+        x
+        for x in record
+        if issubclass(x.category, FutureWarning)
+        and "pass a list or tuple" in str(x.message)
+    ]
+    assert len(deprecation_warnings) == 1
+    assert deprecation_warnings[0].filename == __file__
     dtree.close()
 
 
-def test_cfradial2_non_sequence_sweep_warning_points_at_caller(cfradial2_file):
+def test_cfradial2_non_sequence_sweep_warning_points_at_caller(cfradial2_file, closing):
     # same through xarray's entry point, which is one call deeper
     with pytest.warns(FutureWarning, match="pass a list or tuple") as record:
-        dtree = xr.open_datatree(cfradial2_file, engine="cfradial2", sweep={0})
-    assert record[0].filename == __file__
+        dtree = closing(xr.open_datatree(cfradial2_file, engine="cfradial2", sweep={0}))
+    deprecation_warnings = [
+        x
+        for x in record
+        if issubclass(x.category, FutureWarning)
+        and "pass a list or tuple" in str(x.message)
+    ]
+    assert len(deprecation_warnings) == 1
+    assert deprecation_warnings[0].filename == __file__
     dtree.close()
+
+
+def _assert_same_tree(first, second):
+    # the export appends to the history of the root on every write
+    assert list(first.subtree_with_keys) and [
+        p for p, _ in first.subtree_with_keys
+    ] == [p for p, _ in second.subtree_with_keys]
+    for (path, node1), (_, node2) in zip(
+        first.subtree_with_keys, second.subtree_with_keys
+    ):
+        ds1 = node1.to_dataset(inherit=False).load()
+        ds2 = node2.to_dataset(inherit=False).load()
+        for ds in (ds1, ds2):
+            ds.attrs.pop("history", None)
+        xr.testing.assert_identical(ds1, ds2)
+
+
+@pytest.mark.parametrize(
+    "engine, file_fixture",
+    [
+        ("cfradial1", "cfradial1_file"),
+        ("odim", "odim_file"),
+        ("nexradlevel2", "nexradlevel2_file"),
+        ("uf", "uf_file_1"),
+    ],
+)
+def test_cfradial2_repeated_roundtrip_is_stable(
+    engine, file_fixture, request, tmp_path
+):
+    # read -> write -> read must not change the datasets, however often it is
+    # repeated; this includes data read back from a CfRadial2 file, which
+    # keeps CF settings in the encoding (attributes and encoding must not clash)
+    filename = request.getfixturevalue(file_fixture)
+    trees = []
+    with xd.open_datatree(filename, engine=engine) as source:
+        current = source
+        for i in range(3):
+            outfile = tmp_path / f"roundtrip_{i}.nc"
+            xd.io.to_cfradial2(current, outfile)
+            current = xd.open_datatree(outfile, engine="cfradial2")
+            trees.append(current)
+    try:
+        _assert_same_tree(trees[0], trees[1])
+        _assert_same_tree(trees[1], trees[2])
+    finally:
+        for tree in trees:
+            tree.close()
+
+
+def test_cfradial2_export_writes_sweep_group_names(odim_file, tmp_path):
+    # some readers fill sweep_group_name with the sweep numbers, the file must
+    # list the names of the sweep groups
+    with xd.open_datatree(odim_file, engine="odim") as dtree:
+        assert dtree.dataset["sweep_group_name"].dtype.kind not in "USO"
+        numbers = dtree.dataset["sweep_group_name"].values.copy()
+        outfile = tmp_path / "names.nc"
+        xd.io.to_cfradial2(dtree, outfile)
+        # the input is left alone
+        np.testing.assert_array_equal(dtree.dataset["sweep_group_name"].values, numbers)
+    with xr.open_datatree(outfile) as written:
+        names = [str(n) for n in written.dataset["sweep_group_name"].values]
+        assert names == [f"sweep_{i}" for i in range(len(numbers))]
+        assert names == [k for k in written.children if k.startswith("sweep_")]
+
+
+def test_cfradial2_resolve_attrs_encoding():
+    times = np.array(["2026-01-01T00:00:00", "2026-01-01T00:00:01"], "datetime64[ns]")
+    ds = xr.Dataset(
+        {"DBZH": (("time", "range"), np.zeros((2, 3)))},
+        coords={"time": times, "range": np.arange(3.0)},
+    )
+    # decoded times keep their units in the encoding, an attribute would make
+    # the writer fail
+    ds["time"].attrs["units"] = "seconds since 2026-01-01T00:00:00Z"
+    ds["range"].attrs["units"] = "meters"
+    original = ds["time"].attrs.copy()
+
+    out = export_cf2._resolve_attrs_encoding(ds)
+
+    assert "units" not in out["time"].attrs
+    assert out["time"].encoding["units"] == "seconds since 2026-01-01T00:00:00Z"
+    assert out["range"].attrs["units"] == "meters"
+    # the input is not modified
+    assert ds["time"].attrs == original
+
+    # units already in the encoding win over the attribute
+    ds = ds.copy()
+    ds["time"].encoding["units"] = "seconds since 2000-01-01"
+    out = export_cf2._resolve_attrs_encoding(ds)
+    assert "units" not in out["time"].attrs
+    assert out["time"].encoding["units"] == "seconds since 2000-01-01"
+
+
+def test_cfradial2_reader_string_time_coverage_has_no_units(cfradial2_file):
+    # time_coverage_* are ISO strings, a "units" attribute would make xarray
+    # try to decode them as numbers when the written file is read again
+    with xd.open_datatree(cfradial2_file, engine="cfradial2") as dtree:
+        for name in ("time_coverage_start", "time_coverage_end"):
+            if dtree.dataset[name].dtype.kind in "USO":
+                assert "units" not in dtree.dataset[name].attrs
+
+
+def test_cfradial2_root_attrs_only_time_coverage_gets_string_time_attrs():
+    # string typed variables other than time_coverage_* keep their own attributes
+    ds = xr.Dataset(
+        {
+            "longitude": ((), "8.5"),
+            "latitude": ((), 50.0),
+            "time_coverage_start": ((), "2026-01-01T00:00:00Z"),
+        }
+    )
+    out = cf2._normalize_root_attrs(ds)
+    assert out["time_coverage_start"].attrs == {"standard_name": "time"}
+    assert out["longitude"].attrs.get("standard_name") == "longitude"
+    assert out["longitude"].attrs.get("units") == "degrees_east"
+    assert out["latitude"].attrs.get("standard_name") == "latitude"
+
+
+def test_cfradial2_export_bool_global_attrs(nexradlevel2_file, tmp_path):
+    # netCDF attributes can't be bool (NEXRAD carries several)
+    import netCDF4
+
+    with xd.open_datatree(nexradlevel2_file, engine="nexradlevel2") as dtree:
+        bools = [k for k, v in dtree.attrs.items() if isinstance(v, (bool, np.bool_))]
+        assert bools
+        outfile = tmp_path / "bools.nc"
+        xd.io.to_cfradial2(dtree, outfile)
+    with netCDF4.Dataset(outfile) as nc:
+        for name in bools:
+            assert nc.getncattr(name) in ("true", "false")
+
+
+def _write_vendor_cfradial2(cfradial1_file, path, sweep_mode="rhi"):
+    # CfRadial2 file with group names from `sweep_group_name` that are not
+    # `sweep_<n>` (e.g. Vaisala WindCube "Sweep_<id>-<n>"), sweep_mode as
+    # variable and fixed angles only in the root group
+    import h5py
+
+    dtree = xd.io.open_cfradial1_datatree(cfradial1_file)
+    xd.io.to_cfradial2(dtree, path, engine="h5netcdf")
+    nsweeps = len([k for k in dtree.children if k.startswith("sweep_")])
+    names = [f"Sweep_7-{i + 1}" for i in range(nsweeps)]
+    with h5py.File(path, "a") as f:
+        for i, name in enumerate(names):
+            f.move(f"sweep_{i}", name)
+            grp = f[name]
+            for var in ("sweep_fixed_angle", "fixed_angle"):
+                if var in grp:
+                    del grp[var]
+            if "sweep_mode" in grp:
+                del grp["sweep_mode"]
+            grp.attrs.pop("sweep_mode", None)
+            grp.create_dataset("sweep_mode", data=np.bytes_(sweep_mode))
+        del f["sweep_group_name"]
+        f.create_dataset(
+            "sweep_group_name",
+            data=np.array(names, dtype="S"),
+        )
+        f["sweep_group_name"].dims[0].attach_scale(f["sweep"])
+    return names
+
+
+def test_open_cfradial2_sweep_group_name(cfradial1_file, tmp_path):
+    # sweeps are found via the root `sweep_group_name` (CfRadial 2.1)
+    path = tmp_path / "vendor_cf2.nc"
+    _write_vendor_cfradial2(cfradial1_file, path)
+    root_fixed = xr.open_dataset(path, engine="h5netcdf").sweep_fixed_angle.values
+
+    with pytest.warns(UserWarning, match="renumbered"):
+        dtree = xd.io.open_cfradial2_datatree(path, engine="h5netcdf", ray_dim="auto")
+    sweeps = [k for k in dtree.children if k.startswith("sweep_")]
+    assert sweeps == [f"sweep_{i}" for i in range(len(root_fixed))]
+    for i, sweep in enumerate(sweeps):
+        ds = dtree[sweep].dataset
+        # sweep_mode read from the variable -> elevation is the first dimension
+        assert "elevation" in ds.dims
+        assert str(ds.sweep_mode.values) == "rhi"
+        # fixed angle taken from the root group
+        assert float(ds.sweep_fixed_angle) == pytest.approx(root_fixed[i])
+
+    # integer selection by position for non `sweep_<n>` group names
+    with pytest.warns(UserWarning, match="renumbered"):
+        one = xd.io.open_cfradial2_datatree(path, engine="h5netcdf", sweep=1)
+    assert float(one["sweep_0"].dataset.sweep_fixed_angle) == pytest.approx(
+        root_fixed[1]
+    )
+
+
+def test_open_cfradial2_no_sweeps(tmp_path):
+    path = tmp_path / "no_sweeps.nc"
+    xr.Dataset({"latitude": 1.0}).to_netcdf(path, engine="h5netcdf")
+    with pytest.raises(ValueError, match="No sweep groups found"):
+        xd.io.open_cfradial2_datatree(path, engine="h5netcdf")
+
+
+def test_open_cfradial2_sweep_group_name_with_numbers(tmp_path):
+    # some readers fill the root sweep_group_name with the sweep numbers, so
+    # files written from their data hold no group names; the sweep_* groups
+    # are used then
+    nsweeps = 3
+    root = xr.Dataset(
+        {"sweep_group_name": ("sweep", np.arange(nsweeps))},
+        coords={
+            "latitude": 10.0,
+            "longitude": 10.0,
+            "altitude": 10.0,
+        },
+    )
+    sweeps = {
+        f"sweep_{i}": xr.Dataset(
+            {"DBZH": (("time", "range"), np.zeros((4, 5)))},
+            coords={
+                "time": np.datetime64("2026-01-01T00:00:00", "ns")
+                + np.arange(4) * np.timedelta64(1, "s"),
+                "range": np.arange(5.0),
+                "azimuth": ("time", np.arange(4.0)),
+                "elevation": ("time", np.full(4, float(i))),
+            },
+        )
+        for i in range(nsweeps)
+    }
+    path = tmp_path / "numbered.nc"
+    xr.DataTree.from_dict({"/": root, **sweeps}).to_netcdf(path)
+
+    with xd.open_datatree(path, engine="cfradial2") as dtree:
+        assert list(dtree.match("sweep_*")) == [f"sweep_{i}" for i in range(nsweeps)]

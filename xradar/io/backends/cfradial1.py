@@ -35,9 +35,9 @@ __doc__ = __doc__.format("\n   ".join(__all__))
 import reprlib
 
 import numpy as np
-from xarray import Dataset, DataTree, open_dataset
+from xarray import Dataset, open_dataset
 from xarray.backends import NetCDF4DataStore
-from xarray.backends.common import BackendEntrypoint
+from xarray.backends.common import BackendEntrypoint, datatree_from_dict_with_io_cleanup
 from xarray.backends.store import StoreBackendEntrypoint
 
 from ...model import (
@@ -54,14 +54,20 @@ from .common import (
     _STATION_VARS,
     REINDEX_PARAMS_DOC,
     SITE_COORDS_PARAM_DOC,
+    _apply_fix_second_angle,
     _apply_reindex_coord,
     _apply_site_as_coords,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
     _get_reindex_coord,
+    _input_kind,
+    _keep_close,
     _maybe_decode,
     _open_legacy_datatree,
+    _read_nc_header,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 
@@ -112,7 +118,7 @@ def _get_required_root_dataset(ds, optional=True):
 
 
 def _get_sweep_groups(
-    obj, sweep=None, first_dim="auto", optional=True, site_as_coords=True
+    obj, sweep=None, ray_dim="auto", optional=True, site_as_coords=True
 ):
     """Extract Sweep Groups.
 
@@ -125,9 +131,9 @@ def _get_sweep_groups(
     -----------------
     sweep : str, int, optional
         Sweep/Group to extract, default to None.
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     optional : bool
         Import optional mandatory data and metadata, defaults to ``True``.
@@ -152,8 +158,9 @@ def _get_sweep_groups(
 
     root = root.rename({"fixed_angle": "sweep_fixed_angle"})
 
-    # conform to cfradial2 standard
-    data = conform_cfradial2_sweep_group(root, optional, "time")
+    # conform to cfradial2 standard, the rays stay in file order, the sweep
+    # indices refer to it (each sweep is sorted below)
+    data = conform_cfradial2_sweep_group(root, optional, "time", sort=False)
     data_vars = {
         k
         for k, v in data.data_vars.items()
@@ -178,6 +185,13 @@ def _get_sweep_groups(
         tslice = slice(start_idx[i], end_idx[i] + 1)
         swslice = slice(i, i + 1)
         ds = data.isel(time=tslice, sweep=swslice).squeeze("sweep")
+        # a 2-D range(sweep, range) has the first gate and the gate spacing of
+        # every sweep (CfRadial 1.4 Section 2.5): keep the ones of this sweep
+        if "sweep" in data["range"].dims:
+            for name in ("meters_to_center_of_first_gate", "meters_between_gates"):
+                value = np.atleast_1d(data["range"].attrs.get(name, []))
+                if value.size == root.sizes["sweep"]:
+                    ds["range"].attrs[name] = value[i].item()
 
         ds["sweep_mode"] = _maybe_decode(ds.sweep_mode.compute())
         dim0 = "elevation" if str(ds["sweep_mode"].values) == "rhi" else "azimuth"
@@ -233,7 +247,7 @@ def _get_sweep_groups(
 
         # handling first dimension
         # for CfRadial1 first dimension is time
-        if first_dim == "auto":
+        if ray_dim == "auto":
             if "time" in ds.dims:
                 ds = ds.swap_dims({"time": dim0})
             ds = ds.sortby(dim0)
@@ -251,7 +265,7 @@ def _get_sweep_groups(
 
 
 def _get_cfradial2_group(
-    ds, sweep="sweep_0", first_dim="time", optional=True, site_as_coords=False
+    ds, sweep="sweep_0", ray_dim="time", optional=True, site_as_coords=False
 ):
     """Assign CfRadial2 group from CfRadial1 data structure.
 
@@ -261,9 +275,9 @@ def _get_cfradial2_group(
         Dataset of CfRadial1 file
     sweep : str, int, optional
         Sweep/Group to extract, default to first sweep.
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     optional : bool
         Import optional mandatory data and metadata, defaults to ``True``.
@@ -288,7 +302,7 @@ def _get_cfradial2_group(
             _get_sweep_groups(
                 ds,
                 sweep,
-                first_dim=first_dim,
+                ray_dim=ray_dim,
                 optional=optional,
                 site_as_coords=site_as_coords,
             ).values()
@@ -324,11 +338,10 @@ def _get_radar_calibration(ds):
         subgroup = subgroup.drop_vars(drop).squeeze(calib[0])
         calib_vars = {}
         for name in subgroup.data_vars:
-            item = next(
-                filter(lambda x: x[0] in name, radar_calibration_subgroup.items())
-            )
-            item = item[1] if item[1] else item[0]
-            calib_vars[name] = item
+            # exact lookup, unknown names are kept as they are (#419)
+            key = name.removeprefix("r_calib_")
+            if key in radar_calibration_subgroup:
+                calib_vars[name] = radar_calibration_subgroup[key] or key
         subgroup = subgroup.rename_vars(calib_vars)
         subgroup.attrs = {}
         return subgroup
@@ -354,9 +367,9 @@ def open_cfradial1_datatree(filename_or_obj, **kwargs):
     sweep : int, list of int, optional
         Sweep number(s) to extract, default to first sweep. If None, all sweeps are
         extracted into a list.
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     reindex_coord : dict, optional
         Defaults to None, no reindexing. Nested dict with optional keys
@@ -393,14 +406,56 @@ def open_cfradial1_datatree(filename_or_obj, **kwargs):
     return _open_legacy_datatree(CfRadial1BackendEntrypoint, filename_or_obj, kwargs)
 
 
+def _cfradial1_groups(
+    ds,
+    sweeps,
+    *,
+    ray_dim,
+    optional,
+    optional_groups,
+    site_coords,
+    reindex_coord,
+    decode_coords,
+    fix_second_angle,
+):
+    """Split the CfRadial1 dataset ``ds`` into the CfRadial2 groups dict."""
+    groups_dict = {
+        "/": _get_required_root_dataset(ds, optional=optional),
+    }
+    if optional_groups:
+        groups_dict["/radar_parameters"] = _get_subgroup(ds, radar_parameters_subgroup)
+        groups_dict["/georeferencing_correction"] = _get_subgroup(
+            ds, georeferencing_correction_subgroup
+        )
+        groups_dict["/radar_calibration"] = _get_radar_calibration(ds)
+
+    sweep_datasets = _get_sweep_groups(
+        ds,
+        sweep=sweeps,
+        ray_dim=ray_dim,
+        optional=optional,
+        site_as_coords=site_coords,
+    ).values()
+    for i, sw_ds in enumerate(sweep_datasets):
+        if decode_coords and reindex_coord:
+            sw_ds = _apply_reindex_coord(sw_ds, reindex_coord)
+        # the same fix as open_dataset applies to a sweep group
+        if fix_second_angle and ray_dim == "auto":
+            sw_ds = _apply_fix_second_angle(sw_ds)
+        # Drop station coords from per-sweep datasets — they live on root.
+        sw = sw_ds.drop_vars(_STATION_VARS, errors="ignore")
+        groups_dict[f"/sweep_{i}"] = sw.drop_attrs(deep=False)
+    return groups_dict
+
+
 class CfRadial1BackendEntrypoint(BackendEntrypoint):
     """Xarray BackendEntrypoint for CfRadial1 data.
 
     Keyword Arguments
     -----------------
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     reindex_coord : dict, optional
         Defaults to None, no reindexing. Nested dict with optional keys
@@ -422,6 +477,21 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
     url = "https://xradar.rtfd.io/en/latest/io.html#cfradial1"
     supports_groups = True
 
+    def guess_can_open(self, filename_or_obj):
+        """CfRadial1 file (netCDF with ``sweep_start_ray_index`` and a
+        ``Conventions`` or ``version`` mentioning CF/Radial)."""
+        if _input_kind(filename_or_obj) not in ("path", "bytes"):
+            return False
+        header = _read_nc_header(filename_or_obj)
+        if header is None:
+            return False
+        attrs, variables, _ = header
+        convention = " ".join(
+            str(attrs.get(name, ""))
+            for name in ["Conventions", "conventions", "version"]
+        ).lower()
+        return "radial" in convention and "sweep_start_ray_index" in variables
+
     def open_dataset(
         self,
         filename_or_obj,
@@ -435,13 +505,17 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         decode_timedelta=False,
         format=None,
         group="/",
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store = NetCDF4DataStore.open(
             filename_or_obj,
             format=format,
@@ -464,7 +538,7 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         ds = _get_cfradial2_group(
             ds0,
             sweep=group,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             optional=optional,
             site_as_coords=site_as_coords,
         )
@@ -474,6 +548,9 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         reindex_coord = _get_reindex_coord(reindex_coord, reindex_angle)
         if decode_coords and reindex_coord:
             ds = _apply_reindex_coord(ds, reindex_coord)
+
+        if fix_second_angle and ray_dim == "auto":
+            ds = _apply_fix_second_angle(ds)
 
         # ensure close works
         ds._close = store.close
@@ -491,7 +568,8 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=False,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         fix_second_angle=False,
@@ -501,6 +579,9 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         sweep=None,
         netcdf_engine="netcdf4",
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         # CfRadial1 opens the entire file once
         ds = open_dataset(
             filename_or_obj,
@@ -512,6 +593,9 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
             drop_variables=drop_variables,
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
+            # xr.open_datatree caches the result; a second cache layer here
+            # would hold the data twice
+            cache=False,
         )
 
         available = [f"sweep_{i}" for i in range(ds.sizes["sweep"])]
@@ -526,36 +610,23 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
             ds.close()
             raise
 
-        groups_dict = {
-            "/": _get_required_root_dataset(ds, optional=optional),
-        }
-        if optional_groups:
-            groups_dict["/radar_parameters"] = _get_subgroup(
-                ds, radar_parameters_subgroup
-            )
-            groups_dict["/georeferencing_correction"] = _get_subgroup(
-                ds, georeferencing_correction_subgroup
-            )
-            groups_dict["/radar_calibration"] = _get_radar_calibration(ds)
-
-        sweep_datasets = list(
-            _get_sweep_groups(
+        try:
+            groups_dict = _cfradial1_groups(
                 ds,
-                sweep=sweeps,
-                first_dim=first_dim,
+                sweeps,
+                ray_dim=ray_dim,
                 optional=optional,
-                site_as_coords=site_coords,
-            ).values()
-        )
-
-        reindex_coord = _get_reindex_coord(reindex_coord, reindex_angle)
-        for i, sw_ds in enumerate(sweep_datasets):
-            if decode_coords and reindex_coord:
-                sw_ds = _apply_reindex_coord(sw_ds, reindex_coord)
-            # Drop station coords from per-sweep datasets — they live on root.
-            sw = sw_ds.drop_vars(_STATION_VARS, errors="ignore")
-            groups_dict[f"/sweep_{i}"] = sw.drop_attrs(deep=False)
-
+                optional_groups=optional_groups,
+                site_coords=site_coords,
+                reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
+                decode_coords=decode_coords,
+                fix_second_angle=fix_second_angle,
+            )
+        except Exception:
+            ds.close()
+            raise
+        # the groups are new datasets; the root keeps the file's close (#471, #502)
+        _keep_close(groups_dict["/"], ds)
         return groups_dict
 
     def open_datatree(
@@ -564,7 +635,7 @@ class CfRadial1BackendEntrypoint(BackendEntrypoint):
         **kwargs,
     ):
         groups_dict = self.open_groups_as_dict(filename_or_obj, **kwargs)
-        return DataTree.from_dict(groups_dict)
+        return datatree_from_dict_with_io_cleanup(groups_dict)
 
 
 _CFRADIAL1_PARAMS_DOC = """

@@ -25,8 +25,12 @@ from datetime import datetime
 
 import numpy as np
 import xarray as xr
-from xarray import DataTree
-from xarray.backends.common import AbstractDataStore, BackendArray, BackendEntrypoint
+from xarray.backends.common import (
+    AbstractDataStore,
+    BackendArray,
+    BackendEntrypoint,
+    datatree_from_dict_with_io_cleanup,
+)
 from xarray.backends.file_manager import CachingFileManager
 from xarray.backends.store import StoreBackendEntrypoint
 from xarray.core import indexing
@@ -45,9 +49,16 @@ from .common import (
     SITE_COORDS_PARAM_DOC,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
+    _fspath,
+    _input_kind,
+    _ManagedStoreMixin,
     _open_legacy_datatree,
+    _open_sweeps,
+    _read_head,
     _resolve_single_sweep,
+    _validate_ray_dim,
 )
 
 __all__ = [
@@ -176,6 +187,11 @@ variable_attr_dict["velocity"]["dims"] = ("time", "range")
 variable_attr_dict["latitude"]["dims"] = ()
 variable_attr_dict["longitude"]["dims"] = ()
 variable_attr_dict["altitude"]["dims"] = ()
+variable_attr_dict["sweep_mode"] = {"dims": ()}
+variable_attr_dict["sweep_number"] = {"dims": ()}
+variable_attr_dict["sweep_fixed_angle"] = {"dims": ()}
+variable_attr_dict["follow_mode"] = {"dims": ()}
+variable_attr_dict["prt_mode"] = {"dims": ()}
 
 
 def _parse_spectra_line(input_str, num_gates):
@@ -211,6 +227,7 @@ class MRR2File:
         self.device_serial_number = ""
         self.bandwidth = 0
         self._fp = None
+        self._owns_fp = False
         self.calibration_constant = []
         self._data["percentage_valid_spectra"] = []
         self._data["number_valid_spectra"] = []
@@ -234,13 +251,16 @@ class MRR2File:
             self.open(file_name)
 
     def open(self, filename_or_obj):
+        filename_or_obj = _fspath(filename_or_obj)
         if isinstance(filename_or_obj, io.IOBase):
             filename_or_obj.seek(0)
+            # a caller's file object: never closed here (_owns_fp stays False)
             self._fp = filename_or_obj
 
         if isinstance(filename_or_obj, str):
             self.filename = filename_or_obj
             self._fp = open(filename_or_obj)
+            self._owns_fp = True
 
         num_times = 0
         temp_spectra = np.zeros((self.n_gates, 64))
@@ -449,13 +469,20 @@ class MRR2File:
 
         self._data["azimuth"] = np.zeros_like(self._data["time"])
         self._data["elevation"] = 90 * np.ones_like(self._data["time"])
+        # mandatory sweep metadata of the single vertically pointing sweep,
+        # follow_mode and prt_mode are not in the file, "not_set" as for the other readers
+        self._data["sweep_mode"] = np.array("vertical_pointing", dtype="|S32")
+        self._data["sweep_number"] = np.array(0)
+        self._data["sweep_fixed_angle"] = np.array(90.0, dtype="float32")
+        self._data["follow_mode"] = np.array("not_set")
+        self._data["prt_mode"] = np.array("not_set")
         self._data["time"] = np.array(self._data["time"])
         temp_drops = None
         temp_number = None
         temp_spectra = None
 
     def close(self):
-        if self._fp is not None:
+        if self._fp is not None and self._owns_fp:
             self._fp.close()
 
     __del__ = close
@@ -486,7 +513,11 @@ class MRR2ArrayWrapper(BackendArray):
     ):
         self.data = data
         self.shape = data.shape
-        self.dtype = np.dtype("float64")
+        # scalars (sweep metadata) and strings keep their dtype
+        if data.ndim == 0 or data.dtype.kind == "S":
+            self.dtype = data.dtype
+        else:
+            self.dtype = np.dtype("float64")
 
     def __getitem__(self, key: tuple):
         return indexing.explicit_indexing_adapter(
@@ -500,7 +531,7 @@ class MRR2ArrayWrapper(BackendArray):
         return self.data[key]
 
 
-class MRR2DataStore(AbstractDataStore):
+class MRR2DataStore(_ManagedStoreMixin, AbstractDataStore):
     def __init__(self, manager, group=None):
         self._manager = manager
         self._group = group
@@ -567,9 +598,9 @@ class MRRBackendEntrypoint(BackendEntrypoint):
 
     Keyword Arguments
     -----------------
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     site_as_coords : bool
         Attach radar site-coordinates to Dataset, defaults to ``True``.
@@ -580,6 +611,13 @@ class MRRBackendEntrypoint(BackendEntrypoint):
     description = "Backend for reading Metek MRR2 processed and raw data"
     url = "https://xradar.rtfd.io/en/latest/io.html#metek"
     supports_groups = True
+
+    def guess_can_open(self, filename_or_obj):
+        """Metek MRR file (header lines starting with ``MRR``)."""
+        if _input_kind(filename_or_obj) not in ("path", "file"):
+            return False
+        head = _read_head(filename_or_obj, 8)
+        return head is not None and head.startswith(b"MRR ")
 
     def open_dataset(
         self,
@@ -597,10 +635,14 @@ class MRRBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         site_as_coords=True,
         optional=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store_entrypoint = StoreBackendEntrypoint()
 
         store = MRR2DataStore.open(
@@ -648,12 +690,16 @@ class MRRBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         site_coords=True,
         sweep=None,
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         sweeps = _resolve_single_sweep(sweep, "Metek MRR")
 
         ds_kwargs = dict(
@@ -668,20 +714,21 @@ class MRRBackendEntrypoint(BackendEntrypoint):
             invalid_netcdf=invalid_netcdf,
             phony_dims=phony_dims,
             decode_vlen_strings=decode_vlen_strings,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             site_as_coords=site_coords,
         )
 
-        ls_ds = [
-            self.open_dataset(filename_or_obj, group=swp, **ds_kwargs) for swp in sweeps
-        ]
+        ls_ds = _open_sweeps(
+            lambda swp: self.open_dataset(filename_or_obj, group=swp, **ds_kwargs),
+            sweeps,
+        )
         return _build_groups_dict(
             ls_ds, optional=optional, optional_groups=optional_groups
         )
 
     def open_datatree(self, filename_or_obj, **kwargs):
         groups_dict = self.open_groups_as_dict(filename_or_obj, **kwargs)
-        return DataTree.from_dict(groups_dict)
+        return datatree_from_dict_with_io_cleanup(groups_dict)
 
 
 MRRBackendEntrypoint.open_groups_as_dict.__doc__ = _compose_docstring(

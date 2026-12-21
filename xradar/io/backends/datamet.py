@@ -24,13 +24,19 @@ __doc__ = __doc__.format("\n   ".join(__all__))
 
 import gzip
 import io
+import os
 import tarfile
+import zlib
 from collections import defaultdict
 from datetime import datetime, timedelta
 
 import numpy as np
-from xarray import DataTree
-from xarray.backends.common import AbstractDataStore, BackendArray, BackendEntrypoint
+from xarray.backends.common import (
+    AbstractDataStore,
+    BackendArray,
+    BackendEntrypoint,
+    datatree_from_dict_with_io_cleanup,
+)
 from xarray.backends.file_manager import CachingFileManager
 from xarray.backends.store import StoreBackendEntrypoint
 from xarray.core import indexing
@@ -55,10 +61,15 @@ from .common import (
     _apply_site_as_coords,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
+    _fspath,
     _get_reindex_coord,
+    _ManagedStoreMixin,
     _open_legacy_datatree,
+    _open_sweeps,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 #: mapping from DataMet names to CfRadial2/ODIM
@@ -94,6 +105,7 @@ def convert_value(value):
 
 class DataMetFile:
     def __init__(self, filename):
+        filename = _fspath(filename)
         self.filename = filename
         # Handle .tar.gz case
         if self.filename.endswith(".gz"):
@@ -229,7 +241,7 @@ class DataMetArrayWrapper(BackendArray):
         return ds.data[self.group][self.variable_name]
 
 
-class DataMetStore(AbstractDataStore):
+class DataMetStore(_ManagedStoreMixin, AbstractDataStore):
     """Store for reading DataMet sweeps."""
 
     def __init__(self, manager, group=None):
@@ -385,6 +397,19 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
     url = "https://xradar.rtfd.io/latest/io.html#datamet-data-i-o"
     supports_groups = True
 
+    def guess_can_open(self, filename_or_obj):
+        """DataMet volume (tar archive with ``navigation.txt``)."""
+        if not isinstance(filename_or_obj, (str, os.PathLike)):
+            return False
+        try:
+            with tarfile.open(filename_or_obj) as tar:
+                names = {os.path.normpath(name) for name in tar.getnames()}
+        except (OSError, tarfile.TarError, EOFError, zlib.error):
+            # not a (readable) tar archive: missing file, directory, truncated
+            # or corrupt archive
+            return False
+        return "navigation.txt" in names
+
     def open_dataset(
         self,
         filename_or_obj,
@@ -399,9 +424,13 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
         group=None,
         reindex_coord=None,
         reindex_angle=False,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         site_as_coords=True,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store = DataMetStore.open(
             filename_or_obj,
             group=group,
@@ -434,7 +463,7 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
 
         # handling first dimension
         dim0 = "elevation" if ds.sweep_mode.load() == "rhi" else "azimuth"
-        if first_dim == "auto":
+        if ray_dim == "auto":
             if "time" in ds.dims:
                 ds = ds.swap_dims({"time": dim0})
             ds = ds.sortby(dim0)
@@ -462,7 +491,8 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=None,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         site_coords=True,
@@ -470,6 +500,9 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
         optional=True,
         optional_groups=False,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         def _discover():
             dmet = DataMetFile(filename_or_obj)
             try:
@@ -488,21 +521,22 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
             drop_variables=drop_variables,
             use_cftime=use_cftime,
             decode_timedelta=decode_timedelta,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             site_as_coords=site_coords,
         )
 
-        ls_ds = [
-            self.open_dataset(filename_or_obj, group=swp, **ds_kwargs) for swp in sweeps
-        ]
+        ls_ds = _open_sweeps(
+            lambda swp: self.open_dataset(filename_or_obj, group=swp, **ds_kwargs),
+            sweeps,
+        )
         return _build_groups_dict(
             ls_ds, optional=optional, optional_groups=optional_groups
         )
 
     def open_datatree(self, filename_or_obj, **kwargs):
         groups_dict = self.open_groups_as_dict(filename_or_obj, **kwargs)
-        return DataTree.from_dict(groups_dict)
+        return datatree_from_dict_with_io_cleanup(groups_dict)
 
 
 DataMetBackendEntrypoint.open_groups_as_dict.__doc__ = _compose_docstring(

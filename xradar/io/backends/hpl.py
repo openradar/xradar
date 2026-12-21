@@ -31,15 +31,18 @@ __all__ = [
 __doc__ = __doc__.format("\n   ".join(__all__))
 
 import io
-import os
 from collections import OrderedDict
 from datetime import datetime, timedelta
 
 import numpy as np
 import pandas as pd
 import xarray as xr
-from xarray import DataTree
-from xarray.backends.common import AbstractDataStore, BackendArray, BackendEntrypoint
+from xarray.backends.common import (
+    AbstractDataStore,
+    BackendArray,
+    BackendEntrypoint,
+    datatree_from_dict_with_io_cleanup,
+)
 from xarray.backends.file_manager import CachingFileManager
 from xarray.backends.store import StoreBackendEntrypoint
 from xarray.core import indexing
@@ -60,10 +63,17 @@ from .common import (
     _apply_site_as_coords,
     _build_groups_dict,
     _compose_docstring,
+    _deprecate_first_dim,
     _deprecation_warning,
+    _fspath,
     _get_reindex_coord,
+    _input_kind,
+    _ManagedStoreMixin,
     _open_legacy_datatree,
+    _open_sweeps,
+    _read_head,
     _resolve_sweeps,
+    _validate_ray_dim,
 )
 
 variable_attr_dict = {}
@@ -139,6 +149,8 @@ variable_attr_dict["sweep_mode"] = {"dims": ()}
 variable_attr_dict["sweep_fixed_angle"] = {"dims": ()}
 variable_attr_dict["sweep_group_name"] = {"dims": ()}
 variable_attr_dict["sweep_number"] = {"dims": ()}
+variable_attr_dict["follow_mode"] = {"dims": ()}
+variable_attr_dict["prt_mode"] = {"dims": ()}
 variable_attr_dict["time"] = dict(standard_name="time")
 variable_attr_dict["time"]["dims"] = ("time",)
 variable_attr_dict["azimuth"] = get_azimuth_attrs()
@@ -276,10 +288,12 @@ class HplFile:
         longitude = kwargs.pop("longitude", 0)
         altitude = kwargs.pop("altitude", 0)
         self._fp = None
-        if isinstance(filename, os.PathLike):
-            filename = os.fspath(filename)
+        # close only a file opened here, never the caller's file object
+        self._owns_fp = False
+        filename = _fspath(filename)
         if isinstance(filename, str):
             self._fp = open(filename)
+            self._owns_fp = True
             self._filename = filename
         elif isinstance(filename, io.IOBase):
             filename.seek(0)
@@ -347,7 +361,11 @@ class HplFile:
             data_unsorted["azimuth"],
             data_unsorted["azimuth"] - 360.0,
         )
-        if data_unsorted["sweep_mode"] == "rhi":
+        # the fixed angle of a sweep: the azimuth of an RHI, the elevation otherwise
+        is_rhi = data_unsorted["sweep_mode"] == "rhi"
+        angle = data_unsorted["azimuth" if is_rhi else "elevation"]
+        threshold = transition_threshold_azi if is_rhi else transition_threshold_el
+        if is_rhi:
             non_transitions = (
                 np.argwhere(np.abs(diff_azimuth) <= transition_threshold_azi) + 1
             )
@@ -369,20 +387,18 @@ class HplFile:
         data_unsorted["sweep_mode"] = np.array(
             data_unsorted["sweep_mode"], dtype="|S32"
         )
+        # not in the .hpl file, "not_set" as for the other readers
+        data_unsorted["follow_mode"] = np.array("not_set")
+        data_unsorted["prt_mode"] = np.array("not_set")
         start_indicies = []
         end_indicies = []
-        for i, t in enumerate(data_unsorted["fixed_angle"]):
-            if data_unsorted["sweep_mode"] == b"rhi":
-                where_in_sweep = np.argwhere(data_unsorted["azimuth"] == t)
-            else:
-                where_in_sweep = np.argwhere(data_unsorted["elevation"] == t)
+        for t in data_unsorted["fixed_angle"]:
+            where_in_sweep = np.argwhere(angle == t)
             start_indicies.append(int(where_in_sweep.min()))
             end_indicies.append(int(where_in_sweep.max()))
         end_indicies = np.array(end_indicies)
-        transitions = np.pad(np.abs(diff_elevation) > transition_threshold_el, (1, 0))
         data_unsorted["sweep_start_ray_index"] = np.array(start_indicies)
         data_unsorted["sweep_end_ray_index"] = np.array(end_indicies)
-        data_unsorted["antenna_transition"] = transitions
         self._data = OrderedDict()
         for i in range(len(data_unsorted["fixed_angle"])):
             sweep_dict = OrderedDict()
@@ -405,6 +421,10 @@ class HplFile:
                     sweep_dict[k] = data_unsorted[k][time_inds]
                 else:
                     sweep_dict[k] = data_unsorted[k]
+            # a ray of the sweep is a transition when it is off the fixed angle,
+            # measured the shorter way round (an RHI may point north)
+            off = (angle[time_inds] - data_unsorted["fixed_angle"][i] + 180) % 360
+            sweep_dict["antenna_transition"] = np.abs(off - 180) > threshold
             self._data[f"sweep_{i}"] = sweep_dict
         self._data["sweep_number"] = data_unsorted["sweep_number"]
         self._data["fixed_angle"] = data_unsorted["fixed_angle"]
@@ -419,7 +439,7 @@ class HplFile:
             self.data["sweep_data"][k] = self._data[sweep_number][k]
 
     def close(self):
-        if self._fp is not None:
+        if self._fp is not None and self._owns_fp:
             self._fp.close()
 
     __del__ = close
@@ -461,7 +481,7 @@ class HplArrayWrapper(BackendArray):
         return self.data[key]
 
 
-class HplStore(AbstractDataStore):
+class HplStore(_ManagedStoreMixin, AbstractDataStore):
     """Store for reading Furuno sweeps via wradlib."""
 
     def __init__(self, manager, group=None):
@@ -531,9 +551,9 @@ class HPLBackendEntrypoint(BackendEntrypoint):
 
     Keyword Arguments
     -----------------
-    first_dim : str
-        Can be ``time`` or ``auto`` first dimension. If set to ``auto``,
-        first dimension will be either ``azimuth`` or ``elevation`` depending on
+    ray_dim : str
+        Can be ``time`` or ``auto`` ray dimension. If set to ``auto``,
+        ray dimension will be either ``azimuth`` or ``elevation`` depending on
         type of sweep. Defaults to ``auto``.
     site_as_coords : bool
         Attach radar site-coordinates to Dataset, defaults to ``True``.
@@ -544,6 +564,13 @@ class HPLBackendEntrypoint(BackendEntrypoint):
     description = "Backend for reading Halo Photonics Doppler lidar processed data"
     url = "https://xradar.rtfd.io/en/latest/io.html#metek"
     supports_groups = True
+
+    def guess_can_open(self, filename_or_obj):
+        """Halo Photonics ``.hpl`` (text header starting with ``Filename:``)."""
+        if _input_kind(filename_or_obj) not in ("path", "text"):
+            return False
+        head = _read_head(filename_or_obj, 64)
+        return head is not None and head.startswith(b"Filename:")
 
     def open_dataset(
         self,
@@ -561,7 +588,8 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         site_as_coords=True,
@@ -572,6 +600,9 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         transition_threshold_azi=0.01,
         transition_threshold_el=0.005,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         store_entrypoint = StoreBackendEntrypoint()
 
         store = HplStore.open(
@@ -613,7 +644,7 @@ class HPLBackendEntrypoint(BackendEntrypoint):
                 ds = ds.swap_dims({"time": dim0})
             ds = _apply_reindex_coord(ds, reindex_coord)
         # handling first dimension
-        if first_dim == "auto":
+        if ray_dim == "auto":
             if "time" in ds.dims:
                 ds = ds.swap_dims({"time": dim0})
             ds = ds.sortby(dim0)
@@ -642,7 +673,8 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         invalid_netcdf=None,
         phony_dims="access",
         decode_vlen_strings=True,
-        first_dim="auto",
+        ray_dim=None,
+        first_dim=None,
         reindex_coord=None,
         reindex_angle=False,
         site_coords=True,
@@ -655,6 +687,9 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         transition_threshold_azi=0.01,
         transition_threshold_el=0.005,
     ):
+        ray_dim = _deprecate_first_dim(first_dim, ray_dim)
+        ray_dim = _validate_ray_dim(ray_dim)
+
         sweeps = _resolve_sweeps(sweep, lambda: _get_hpl_group_names(filename_or_obj))
 
         ds_kwargs = dict(
@@ -669,7 +704,7 @@ class HPLBackendEntrypoint(BackendEntrypoint):
             invalid_netcdf=invalid_netcdf,
             phony_dims=phony_dims,
             decode_vlen_strings=decode_vlen_strings,
-            first_dim=first_dim,
+            ray_dim=ray_dim,
             reindex_coord=_get_reindex_coord(reindex_coord, reindex_angle),
             site_as_coords=site_coords,
             latitude=latitude,
@@ -679,9 +714,10 @@ class HPLBackendEntrypoint(BackendEntrypoint):
             transition_threshold_el=transition_threshold_el,
         )
 
-        ls_ds = [
-            self.open_dataset(filename_or_obj, group=swp, **ds_kwargs) for swp in sweeps
-        ]
+        ls_ds = _open_sweeps(
+            lambda swp: self.open_dataset(filename_or_obj, group=swp, **ds_kwargs),
+            sweeps,
+        )
         groups_dict = _build_groups_dict(
             ls_ds, optional=optional, optional_groups=optional_groups
         )
@@ -693,7 +729,7 @@ class HPLBackendEntrypoint(BackendEntrypoint):
 
     def open_datatree(self, filename_or_obj, **kwargs):
         groups_dict = self.open_groups_as_dict(filename_or_obj, **kwargs)
-        return DataTree.from_dict(groups_dict)
+        return datatree_from_dict_with_io_cleanup(groups_dict)
 
 
 _HPL_PARAMS_DOC = """
@@ -704,9 +740,15 @@ longitude : float, optional
 altitude : float, optional
     Override the site altitude above sea level (meters).
 transition_threshold_azi : float, optional
-    Azimuth-jump threshold (deg) for sweep boundary detection.
+    Azimuth change (deg) between rays above which the antenna counts as moving,
+    defaults to 0.01. A file with at most two such changes is an RHI. An RHI ray
+    further than this off the fixed azimuth is flagged in ``antenna_transition``.
 transition_threshold_el : float, optional
-    Elevation-jump threshold (deg) for sweep boundary detection.
+    Elevation change (deg) between rays up to which the antenna counts as holding
+    its elevation, which gives the fixed elevations, defaults to 0.005. A ray
+    further than this off the fixed elevation is flagged in
+    ``antenna_transition``. Angles are rounded to 0.1 degrees first, so the
+    defaults flag any ray off the fixed angle.
 """
 
 HPLBackendEntrypoint.open_groups_as_dict.__doc__ = _compose_docstring(
