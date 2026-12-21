@@ -78,9 +78,9 @@ def test_open_windcube_datatree(windcube_file):
         # RHI, DBS split into inclined and vertical beams, PPI
         assert len(sweeps) == 4
         np.testing.assert_allclose(
-            dtree.ds.sweep_fixed_angle.values, [90.0, 75.0, 90.0, 20.0]
+            dtree.to_dataset().sweep_fixed_angle.values, [90.0, 75.0, 90.0, 20.0]
         )
-        modes = [str(dtree[s].ds.sweep_mode.values) for s in sweeps]
+        modes = [str(dtree[s].to_dataset().sweep_mode.values) for s in sweeps]
         assert modes == [
             "rhi",
             "doppler_beam_swinging",
@@ -89,19 +89,19 @@ def test_open_windcube_datatree(windcube_file):
         ]
         for i, s in enumerate(sweeps):
             for var in ("sweep_number", "sweep_fixed_angle", "follow_mode", "prt_mode"):
-                assert var in dtree[s].ds
-            assert int(dtree[s].ds.sweep_number) == i
+                assert var in dtree[s].to_dataset()
+            assert int(dtree[s].to_dataset().sweep_number) == i
             # the group of the file and the vendor mode are kept
-            attrs = dtree[s].ds.sweep_mode.attrs
+            attrs = dtree[s].to_dataset().sweep_mode.attrs
             assert attrs["windcube_group_name"] == (
                 ["Sweep_7-1", "Sweep_7-2", "Sweep_7-2", "Sweep_7-3"][i]
             )
-        assert str(dtree["sweep_0"].ds.prt_mode.values) == "fixed"
+        assert str(dtree["sweep_0"].to_dataset().prt_mode.values) == "fixed"
 
 
 def test_open_windcube_rhi(windcube_file):
     with xd.open_datatree(windcube_file, engine="windcube") as dtree:
-        ds = dtree["sweep_0"].ds
+        ds = dtree["sweep_0"].to_dataset()
         # invalid first ray dropped, over-the-top RHI unfolded to 0..180 degrees
         assert ds.sizes["elevation"] == 13
         np.testing.assert_allclose(ds.elevation.values, np.arange(0, 181, 15.0))
@@ -117,17 +117,20 @@ def test_open_windcube_rhi(windcube_file):
 
 def test_open_windcube_ray_dim_time(windcube_file):
     with xd.open_datatree(windcube_file, engine="windcube", ray_dim="time") as dtree:
-        ds = dtree["sweep_0"].ds
+        ds = dtree["sweep_0"].to_dataset()
         assert "time" in ds.dims and "elevation" not in ds.dims
         # the elevations are unfolded in any case
         assert float(ds.elevation.max()) == 180.0
-        assert "time" in dtree["sweep_3"].ds.dims
+        assert "time" in dtree["sweep_3"].to_dataset().dims
 
 
 def test_open_windcube_dbs(windcube_file):
     with xd.open_datatree(windcube_file, engine="windcube") as dtree:
         # the beams come in the order they were measured
-        inclined, vertical = dtree["sweep_1"].ds, dtree["sweep_2"].ds
+        inclined, vertical = (
+            dtree["sweep_1"].to_dataset(),
+            dtree["sweep_2"].to_dataset(),
+        )
         assert inclined.sizes["time"] == 4
         assert vertical.sizes["time"] == 1
         np.testing.assert_allclose(vertical.range.values, GATES)
@@ -167,7 +170,7 @@ def test_open_windcube_engine_missing_group(windcube_file, group):
 def test_open_windcube_sweep_selection_forms(windcube_file, sweep):
     with xd.open_datatree(windcube_file, engine="windcube", sweep=sweep) as dtree:
         assert _sweeps(dtree) == ["sweep_0"]
-        ds = dtree["sweep_0"].ds
+        ds = dtree["sweep_0"].to_dataset()
         assert str(ds.sweep_mode.values) == "doppler_beam_swinging"
         assert float(ds.sweep_fixed_angle) == 75.0
         # the sweep is numbered like its group
@@ -177,8 +180,11 @@ def test_open_windcube_sweep_selection_forms(windcube_file, sweep):
 def test_open_windcube_sweep_selection(windcube_file):
     with xd.open_datatree(windcube_file, engine="windcube", sweep=[0, 3]) as dtree:
         assert _sweeps(dtree) == ["sweep_0", "sweep_1"]
-        assert str(dtree["sweep_1"].ds.sweep_mode.values) == "azimuth_surveillance"
-        assert int(dtree["sweep_1"].ds.sweep_number) == 1
+        assert (
+            str(dtree["sweep_1"].to_dataset().sweep_mode.values)
+            == "azimuth_surveillance"
+        )
+        assert int(dtree["sweep_1"].to_dataset().sweep_number) == 1
 
 
 @pytest.mark.parametrize("sweep", [9, [0, 9], "sweep_9", "other"])
@@ -199,11 +205,11 @@ def test_open_windcube_is_lazy(windcube_file):
             assert not isinstance(ds[name].variable._data, np.ndarray), name
     with xd.open_datatree(windcube_file, engine="windcube") as dtree:
         for sweep in _sweeps(dtree):
-            data = dtree[sweep].ds.radial_wind_speed.variable._data
+            data = dtree[sweep].to_dataset().radial_wind_speed.variable._data
             assert not isinstance(data, np.ndarray), sweep
         # values are right once loaded: the second DBS part has the last ray
         np.testing.assert_array_equal(
-            dtree["sweep_2"].ds.radial_wind_speed.values,
+            dtree["sweep_2"].to_dataset().radial_wind_speed.values,
             (np.arange(50, dtype="f8").reshape(5, 10)[[4]]),
         )
 
@@ -238,9 +244,9 @@ def test_open_windcube_filelike(windcube_file):
 
 def test_open_windcube_site_coords(windcube_file):
     with xd.open_datatree(windcube_file, engine="windcube", site_coords=False) as dt:
-        assert "latitude" not in dt["sweep_0"].ds.coords
+        assert "latitude" not in dt["sweep_0"].to_dataset().coords
     with xd.open_datatree(windcube_file, engine="windcube") as dt:
-        assert float(dt.ds.latitude) == pytest.approx(28.6)
+        assert float(dt.to_dataset().latitude) == pytest.approx(28.6)
 
 
 def test_windcube_unfold_rhi_one_sided():
@@ -299,7 +305,7 @@ def test_open_windcube_unknown_sweep_mode(tmp_path):
     )
     with pytest.warns(UserWarning, match="unknown WindCube sweep mode"):
         with xd.open_datatree(path, engine="windcube") as dtree:
-            ds = dtree["sweep_0"].ds
+            ds = dtree["sweep_0"].to_dataset()
     # not a vendor name in sweep_mode, the vendor name is kept in the attribute
     assert str(ds.sweep_mode.values) == "azimuth_surveillance"
     assert ds.sweep_mode.attrs["windcube_sweep_mode"] == "stare_xyz"
@@ -335,7 +341,7 @@ def test_open_windcube_dbs_with_masked_gate(tmp_path):
     )
     with xd.open_datatree(path, engine="windcube") as dtree:
         assert _sweeps(dtree) == ["sweep_0"]
-        ds = dtree["sweep_0"].ds
+        ds = dtree["sweep_0"].to_dataset()
         assert ds.sizes["time"] == 3
         assert np.isfinite(ds.range.values).all()
         assert float(ds.sweep_fixed_angle) == 75.0
@@ -352,11 +358,13 @@ def test_open_windcube_rhi_with_two_geometries(tmp_path):
     with xd.open_datatree(path, engine="windcube") as dtree:
         assert _sweeps(dtree) == ["sweep_0", "sweep_1"]
         for sweep in ("sweep_0", "sweep_1"):
-            ds = dtree[sweep].ds
+            ds = dtree[sweep].to_dataset()
             assert float(ds.sweep_fixed_angle) == 135.0
             assert str(ds.sweep_mode.values) == "rhi"
         # no elevation was unfolded
-        np.testing.assert_allclose(dtree["sweep_1"].ds.elevation.values, [30.0, 40.0])
+        np.testing.assert_allclose(
+            dtree["sweep_1"].to_dataset().elevation.values, [30.0, 40.0]
+        )
 
 
 def test_open_windcube_all_angles_invalid(tmp_path):
@@ -371,7 +379,7 @@ def test_open_windcube_all_angles_invalid(tmp_path):
     # the group without valid angles is left out
     with xd.open_datatree(path, engine="windcube") as dtree:
         assert _sweeps(dtree) == ["sweep_0"]
-        assert dtree["sweep_0"].ds.sizes["azimuth"] == 12
+        assert dtree["sweep_0"].to_dataset().sizes["azimuth"] == 12
     only = write_windcube(
         tmp_path / "only_nan.nc", [("fixed", 90.0, nan, nan, GATES, False)]
     )
@@ -438,7 +446,7 @@ def test_open_windcube_without_site(tmp_path):
     with pytest.warns(UserWarning, match="site coordinates are NaN"):
         with xd.open_datatree(path, engine="windcube") as dtree:
             for name in ("latitude", "longitude", "altitude"):
-                assert np.isnan(float(dtree.ds[name]))
+                assert np.isnan(float(dtree.to_dataset()[name]))
 
 
 @pytest.fixture
@@ -473,10 +481,10 @@ def test_open_windcube_time_reference(windcube_file_old):
         # inclined and vertical DBS beams, no inherited root "sweep" dimension
         assert len(sweeps) == 2
         for s in sweeps:
-            assert "sweep" not in dtree[s].ds.dims
+            assert "sweep" not in dtree[s].to_dataset().dims
         # seconds since the epoch given in ``time_reference``
         expected = np.datetime64(int(1.7442e9 * 1000), "ms")
-        assert dtree["sweep_0"].ds.time.values[0] == expected
+        assert dtree["sweep_0"].to_dataset().time.values[0] == expected
 
 
 def test_windcube_guess_can_open(windcube_file, windcube_file_old, tmp_path):
@@ -525,9 +533,11 @@ def test_open_windcube_real_file(name, closing):
     path = DATASETS.fetch(name)
     assert xd.io.discover_engine(path) == "windcube"
     dtree = closing(xr.open_datatree(path, engine="windcube"))
-    assert dtree.ds.sweep_fixed_angle.values.tolist() == [angle for _, angle in sweeps]
+    assert dtree.to_dataset().sweep_fixed_angle.values.tolist() == [
+        angle for _, angle in sweeps
+    ]
     for i, (sizes, angle) in enumerate(sweeps):
-        ds = dtree[f"sweep_{i}"].ds
+        ds = dtree[f"sweep_{i}"].to_dataset()
         assert dict(ds.radial_wind_speed.sizes) == sizes
         assert ds.sweep_mode.item() == mode
         assert ds.sweep_fixed_angle.item() == angle

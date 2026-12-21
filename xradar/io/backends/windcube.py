@@ -280,7 +280,7 @@ def _scan_tree(tree, filename_or_obj, decoders):
     without rays (interrupted scans) or without any ray with valid angles are
     left out.
     """
-    root = tree.ds
+    root = tree.to_dataset(inherit=False)
     names = [_decode(name) for name in np.atleast_1d(root["sweep_group_name"].values)]
     fixed_angles = np.atleast_1d(root["sweep_fixed_angle"].values)
     if len(names) != len(fixed_angles):
