@@ -564,6 +564,15 @@ def test_compose_docstring_skips_empty_extra_blocks():
     assert doc.count("Returns") == 1
 
 
+def test_compose_docstring_sweep_doc_needs_shared_entry(monkeypatch):
+    """`sweep_doc` raises when the shared ``sweep`` entry is not in the block."""
+    from xradar.io.backends import common
+
+    monkeypatch.setattr(common, "_SWEEP_PARAM_DOC", "sweep : not in the block\n")
+    with pytest.raises(ValueError, match="shared sweep entry not found"):
+        common._compose_docstring("Summary.", sweep_doc="sweep : int\n")
+
+
 # -- Engine registry ---------------------------------------------------------
 
 

@@ -806,3 +806,17 @@ def test_cfradial1_map_radar_calibration_names():
         "noise_power_h",
         "not_in_the_model",
     }
+
+
+def test_cfradial1_string_variables_are_decoded(odim_file, temp_file):
+    # the char arrays of the file came back as bytes (#554)
+    with xd.open_datatree(odim_file, engine="odim", sweep=[0]) as src:
+        xd.io.to_cfradial1(src, temp_file)
+    with xd.open_datatree(temp_file, engine="cfradial1", optional_groups=True) as tree:
+        for node in tree.subtree:
+            for name, var in node.to_dataset(inherit=False).variables.items():
+                assert var.dtype.kind != "S", (node.path, name)
+        assert tree["sweep_0"]["follow_mode"].values == "not_set"
+        assert tree["sweep_0"]["prt_mode"].values == "not_set"
+    with xr.open_dataset(temp_file, engine="cfradial1", group="sweep_0") as ds:
+        assert ds["follow_mode"].values == "not_set"

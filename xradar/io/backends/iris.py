@@ -2194,12 +2194,13 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "fkw": {"scale": 100.0, "offset": -32768.0, "mask": 0.0},
             },
         ),
+        # M212927EN-B Table 18 gives no size for 29 to 31 and 34: read as 16-bit words
         # Individual flag bits for each bin
-        (29, {"name": "DB_FLAGS", "func": None}),
+        (29, {"name": "DB_FLAGS", "dtype": "int16", "func": None}),
         # (See bit definitions below)
-        (30, {"name": "DB_FLAGS2", "func": None}),
+        (30, {"name": "DB_FLAGS2", "dtype": "int16", "func": None}),
         # Test of floating format
-        (31, {"name": "DB_FLOAT32", "func": None}),
+        (31, {"name": "DB_FLOAT32", "dtype": "int16", "func": None}),
         # Height (1/10 km) (1 byte)
         (
             32,
@@ -2221,7 +2222,7 @@ SIGMET_DATA_TYPES = OrderedDict(
             },
         ),
         # Data type is not applicable
-        (34, {"name": "DB_RAW", "func": None}),
+        (34, {"name": "DB_RAW", "dtype": "int16", "func": None}),
         # Wind Shear (1 byte)
         (
             35,
@@ -2239,7 +2240,7 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "name": "DB_DIVERGE2",
                 "dtype": "int16",
                 "func": decode_array,
-                "fkw": {"scale": 10e-7},
+                "fkw": {"scale": 1e7},
             },
         ),
         # Floated liquid (2 byte)
@@ -2253,9 +2254,9 @@ SIGMET_DATA_TYPES = OrderedDict(
             },
         ),
         # User type, unspecified data (1 byte)
-        (38, {"name": "DB_USER", "func": None}),
-        # Unspecified data, no color legend
-        (39, {"name": "DB_OTHER", "func": None}),
+        (38, {"name": "DB_USER", "dtype": "uint8", "func": None}),
+        # Unspecified data, no color legend (1 byte)
+        (39, {"name": "DB_OTHER", "dtype": "uint8", "func": None}),
         # Deformation (.001 10**-4) (2-byte)
         (
             40,
@@ -2263,7 +2264,7 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "name": "DB_DEFORM2",
                 "dtype": "int16",
                 "func": decode_array,
-                "fkw": {"scale": 10e-7},
+                "fkw": {"scale": 1e7},
             },
         ),
         # Vertical velocity (.01 m/s) (2-byte)
@@ -2722,8 +2723,7 @@ HCLASS_CLASSIFIERS = {
             4: ("PRE_CLASS_LARGE_DROPS", "large_drops"),
             5: ("PRE_CLASS_LIGHT_PRECIP", "light_precipitation"),
             6: ("PRE_CLASS_MODERATE_PRECIP", "moderate_precipitation"),
-            # named, but described as "Unused" in Table 11; the note below
-            # the table lists the classes up to heavy precipitation
+            # named, but described as "Unused" in Table 11
             7: ("PRE_CLASS_HEAVY_PRECIP", "heavy_precipitation"),
         },
     ),
@@ -2749,12 +2749,6 @@ def hclass_flag_attrs(identifiers, nbytes=1):
     The classifier of each segment is given by ``identifiers``, the classes
     are described with CF ``flag_masks``, ``flag_values`` and
     ``flag_meanings``, so that the data can be kept as stored.
-
-    The all-ones word (255 for 1 byte, 65535 for 2 bytes) is reserved for
-    "area not scanned". It gets the first flag, ``area_not_scanned``, which
-    masks the whole word. CF flags with masks are evaluated independently,
-    so this word also matches PrecipClassifier value 7
-    (``precip_heavy_precipitation``). Check ``area_not_scanned`` first.
 
     Parameters
     ----------
@@ -2789,12 +2783,6 @@ def hclass_flag_attrs(identifiers, nbytes=1):
             meanings.append(f"{prefix}_{meaning}")
     if not meanings:
         return {}
-    # reserved word for "area not scanned", whole word as mask and value
-    # 4.4.14 and 4.4.15 (IRIS Programming Guide M212927EN-B)
-    not_scanned = 2 ** (8 * nbytes) - 1
-    masks.insert(0, not_scanned)
-    values.insert(0, not_scanned)
-    meanings.insert(0, "area_not_scanned")
     return {
         "flag_masks": np.array(masks, dtype=dtype),
         "flag_values": np.array(values, dtype=dtype),
@@ -3552,7 +3540,14 @@ class IrisRecordFile(IrisFile, IrisProductHeader):
 
 
 class IrisRawFile(IrisRecordFile, IrisIngestHeader):
-    """Iris Raw File class."""
+    """Iris Raw File class.
+
+    With ``rawdata=True``, ``ele_start`` and ``ele_stop`` are the BIN2 counts
+    read as int16 (the guide types BIN2 as uint16), so elevations below 0
+    degrees are negative counts. ``elevation`` is their mean. Degrees are
+    ``360 * count / 2**16`` (IRIS Programming Guide M212927EN-B, 4.2). Cast
+    int16 counts to a wider type first: the product overflows.
+    """
 
     product_identifier = ["RAW"]
 
@@ -3884,12 +3879,8 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
             dec_data = self.decode_data(raw_data[:, :4], BIN2)
             azi_start = dec_data[:, 0]
             azi_stop = dec_data[:, 2]
-            # correct elevation for negative angles
-            # see https://github.com/wradlib/wradlib/issues/560
             ele_start = dec_data[:, 1]
-            ele_start[ele_start > 180] -= 360
             ele_stop = dec_data[:, 3]
-            ele_stop[ele_stop > 180] -= 360
 
             if self.rawdata:
                 # raw BIN2 counts, not degrees: keep the previous arithmetic
@@ -3901,7 +3892,13 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
                 az[az >= 360] -= 360
             else:
                 az = _azimuth_centers(azi_start, azi_stop)
-            el = (ele_start + ele_stop) / 2.0
+                # correct elevation for negative angles
+                # see https://github.com/wradlib/wradlib/issues/560
+                # (raw BIN2 counts are kept as stored, #635)
+                ele_start[ele_start > 180] -= 360
+                ele_stop[ele_stop > 180] -= 360
+            # raw BIN2 counts are int16: their sum wraps from 16384 (90 deg)
+            el = (ele_start.astype(np.float64) + ele_stop) / 2.0
 
             sweep_data["azi_start"] = azi_start
             sweep_data["azi_stop"] = azi_stop
@@ -3985,6 +3982,9 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
             # (DB_XHDR is already decoded into its structure)
             rays, bins = data.shape
             return data.view(f"(2,) {prod['dtype']}").reshape(rays, -1)[:, :bins]
+        elif data.dtype == np.int16 and "dtype" in prod:
+            # 16-bit types without decoding function (e.g. DB_HCLASS2)
+            return data.view(prod["dtype"])
         else:
             return data
 
@@ -4091,13 +4091,10 @@ class IrisArrayWrapper(BackendArray):
         # hint: source data for RAW files is int16
         # for now: assume floating point for all moments
         self.dtype = np.dtype("float32")
-        # and for undecoded moments use int16
+        # and for undecoded moments the declared dtype, int16 if none is declared
         prod = [v for v in datastore.root.data_types_dict if v["name"] == name]
         if prod and prod[0]["func"] is None:
-            self.dtype = np.dtype("int16")
-            # 8-bit types are unpacked to one value per range bin
-            if get_dtype_size(prod[0].get("dtype", "int16")) == 1:
-                self.dtype = np.dtype(prod[0]["dtype"])
+            self.dtype = np.dtype(prod[0].get("dtype", "int16"))
         if name == "DB_XHDR":
             self.dtype = np.dtype("O")
         if name in ["azimuth", "elevation"]:
