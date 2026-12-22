@@ -214,6 +214,19 @@ def test_native_range_failed_selection_closes_file(tmp_path, kwargs, error):
             opener(path, engine="nexradlevel2", **kwargs)
 
 
+def test_msg1_msg5_fixed_angle_not_scaled(monkeypatch):
+    # MSG_5 angles are in degrees, only the MSG_1 ray angle is in counts (#649).
+    volume = _msg1_volume((125, 250), (125, 250))
+    with open_dataset(volume, engine="nexradlevel2", group="sweep_0") as ds:
+        assert ds.sweep_fixed_angle == 100 * 180 / 32768
+    monkeypatch.setattr(
+        "xradar.io.backends.nexrad_level2._msg_5_cut",
+        lambda *args: {"elevation_angle": 0.5},
+    )
+    with open_dataset(volume, engine="nexradlevel2", group="sweep_0") as ds:
+        assert ds.sweep_fixed_angle == 0.5
+
+
 def test_native_range_groups_after_selective_read():
     volume = _msg1_volume((125, 1000), (125, 250))
     with NEXRADLevel2File(volume) as nex:
