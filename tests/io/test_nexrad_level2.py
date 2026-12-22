@@ -272,6 +272,8 @@ def test_msg1_missing_start_radial(nexradlevel2_msg1_file):
     assert list(dropped.children) == ["sweep_0", "sweep_2"]
     assert list(padded.children) == ["sweep_0", "sweep_1", "sweep_2"]
     assert list(selected.children) == ["sweep_2"]
+    # Message 1 is padded on its nominal 1 deg grid, not the measured spacing
+    assert padded["sweep_1"].dataset.sizes["azimuth"] == 360
     for tree in (dropped, padded, selected):
         for name in set(tree.children) - {"sweep_1"}:
             xarray.testing.assert_identical(tree[name].dataset, expected[name])
@@ -3365,6 +3367,27 @@ class TestRealChunkFiles:
         expected = intact["sweep_1"].dataset.DBZH.values
         assert found.shape == expected.shape
         assert (found == expected).all(axis=1).sum() == 600
+
+    def test_hole_across_two_cuts(self, nexrad_chunks_klot):
+        """A hole over the end of one cut and the start of the next (#607)."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:20]]
+        kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+        intact = xd.open_datatree(chunk_bytes, sweep=[1, 2], **kwargs)
+        # last chunk of the first cut, first chunk of the second one
+        del chunk_bytes[6:8]
+        with NEXRADLevel2File(b"".join(chunk_bytes), loaddata=False) as nex:
+            assert 1 in nex.incomplete_sweeps
+            rays = dict(zip(nex.data, nex.msg_31_header))[1]
+            assert [r["elevation_number"] for r in rays] == [2] * 600
+        with pytest.warns(UserWarning, match="sweep_1 is incomplete and is padded"):
+            dtree = xd.open_datatree(chunk_bytes, sweep=[1, 2], **kwargs)
+        found = dtree["sweep_1"].dataset.DBZH.values
+        expected = intact["sweep_1"].dataset.DBZH.values
+        assert found.shape == expected.shape
+        assert (found == expected).all(axis=1).sum() == 600
+        xarray.testing.assert_identical(
+            dtree["sweep_2"].dataset, intact["sweep_2"].dataset
+        )
 
     def test_partial_chunks_pad_mode(self, nexrad_chunks_klot):
         """Partial chunks with pad mode produce full azimuth grid with NaN."""

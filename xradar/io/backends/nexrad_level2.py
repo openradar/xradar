@@ -1355,9 +1355,9 @@ def _msg_5_cut(first_radial, elev_data):
     The radials carry the one-based number of their VCP cut
     (``elevation_number``, ICD 2620002 Table XVII-A) and MSG_5 lists the cuts
     in that order (Table XI). The sweep key cannot be used instead: it counts
-    start-of-elevation radials, so it runs ahead of the cut once the RDA
-    restarts one (#605). ``first_radial`` is None for a sweep fragment stored
-    without its start-of-elevation radial (chunk list with a hole).
+    the cuts found in the file, so it runs ahead of the cut once the RDA
+    restarts one (#605). ``first_radial`` is None for a fragment before the
+    first cut (chunk list with a hole).
     """
     if not elev_data or first_radial is None:
         return None
@@ -2374,9 +2374,10 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
             # nominal azimuth spacing of the incomplete sweeps, used for
             # padding; msg_31_header is compacted past interior gaps:
             # label -> position
+            # Message 1 radials have no such field, they are 1 deg (code 2)
             angle_resolution = {
                 sw: _AZIMUTH_RESOLUTION.get(
-                    nex.msg_31_header[pos][0].get("azimuth_resolution")
+                    nex.msg_31_header[pos][0].get("azimuth_resolution", 2)
                 )
                 for pos, sw in enumerate(present_keys)
                 if sw in incomplete and nex.msg_31_header[pos]
