@@ -296,8 +296,8 @@ class MRR2File:
                     self.sampling_rate = float(string_split[10])
                     self.mrr_service_version = string_split[12]
                     self.device_version = string_split[14]
-                    self.calibration_constant.append(int(string_split[16]))
-                    self._data["percentage_valid_spectra"].append(int(string_split[18]))
+                    self.calibration_constant.append(int(string_split[18]))
+                    self._data["percentage_valid_spectra"].append(int(string_split[20]))
                     self.n_gates = 31
                     spec_var = "spectral_reflectivity"
                 else:

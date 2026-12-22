@@ -358,6 +358,14 @@ def test_metek_sweep_metadata(file_fixture, request):
         assert ds["prt_mode"].values == "not_set"
 
 
+@pytest.mark.parametrize("file_fixture", ["metek_ave_gz_file", "metek_pro_gz_file"])
+def test_metek_percentage_valid_spectra(file_fixture, request):
+    # the header's MDQ value, not the calibration constant before it (#689)
+    fname = request.getfixturevalue(file_fixture)
+    with xr.open_dataset(fname, engine="metek") as ds:
+        np.testing.assert_array_equal(ds["percentage_valid_spectra"], 100)
+
+
 def test_metek_to_netcdf_roundtrip(metek_pro_gz_file, tmp_path):
     # time must not carry a "units" attribute, which blocks encoding (#453)
     dtree = metek.open_metek_datatree(metek_pro_gz_file)
