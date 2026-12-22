@@ -3808,3 +3808,32 @@ def test_nexradlevel2_store_transmit_power_range(power, kept):
         np.testing.assert_allclose(
             calibration["xmit_power_h"], 10 * np.log10(power * 1e6)
         )
+
+
+@pytest.mark.parametrize("data", [b"", b"AR2V0006.1"], ids=["empty", "10-bytes"])
+def test_unreadable_volume_header_warning_points_at_caller(data):
+    """The warning is reported at the user's call (#669)."""
+    for opener in (
+        lambda: xarray.open_datatree(data, engine="nexradlevel2"),
+        lambda: xd.open_datatree(data, engine="nexradlevel2"),
+        lambda: open_nexradlevel2_datatree(data),
+    ):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            with pytest.raises(EOFError):
+                opener()
+        found = [x for x in w if "Unable to read volume header" in str(x.message)]
+        assert found
+        assert {x.filename for x in found} == {__file__}
+
+
+def test_no_volume_header_warning_points_at_caller():
+    """The warning is reported where the reader is built (#669)."""
+    # a chunk has no volume header; the record itself is not read here
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        with NEXRADLevel2File(bytes(2432), has_volume_header=False):
+            pass
+    found = [x for x in w if "without volume header" in str(x.message)]
+    assert len(found) == 1
+    assert found[0].filename == __file__

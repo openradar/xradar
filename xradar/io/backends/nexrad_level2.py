@@ -307,6 +307,7 @@ class NEXRADFile:
             warnings.warn(
                 "Reading file without volume header (chunk file mode).",
                 UserWarning,
+                stacklevel=_external_stacklevel(),
             )
             return None
 
@@ -316,6 +317,7 @@ class NEXRADFile:
             warnings.warn(
                 f"Unable to read volume header: {e}. Reading as chunk file.",
                 UserWarning,
+                stacklevel=_external_stacklevel(),
             )
             self._filepos = 0  # Reset file position
             return None
