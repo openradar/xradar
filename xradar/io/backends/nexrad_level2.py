@@ -131,13 +131,14 @@ _GZIP_MAGIC = b"\x1f\x8b"
 
 
 def _is_chunk_path_list(files):
-    """Several paths, of which at least one has no volume header (not full volumes)."""
-
-    def has_header(file):
+    """Several paths, of which those without a volume header (at least one) are chunks."""
+    heads = []
+    for file in files:
         with open(file, "rb") as fh:
-            return fh.read(8).startswith(_VOLUME_HEADER_PREFIXES)
-
-    return len(files) > 1 and not all(has_header(file) for file in files)
+            heads.append(fh.read(8))
+    rest = [head for head in heads if not head.startswith(_VOLUME_HEADER_PREFIXES)]
+    # a real-time chunk is an LDM record: a 4-byte size, then bz2 data
+    return len(files) > 1 and bool(rest) and all(h[4:7] == b"BZh" for h in rest)
 
 
 def _concatenate_chunks(file_list):
