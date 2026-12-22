@@ -513,11 +513,8 @@ class MRR2ArrayWrapper(BackendArray):
     ):
         self.data = data
         self.shape = data.shape
-        # scalars (sweep metadata) and strings keep their dtype
-        if data.ndim == 0 or data.dtype.kind == "S":
-            self.dtype = data.dtype
-        else:
-            self.dtype = np.dtype("float64")
+        # object arrays (azimuth, elevation) are declared as float64
+        self.dtype = np.dtype("float64") if data.dtype == object else data.dtype
 
     def __getitem__(self, key: tuple):
         return indexing.explicit_indexing_adapter(
