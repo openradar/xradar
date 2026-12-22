@@ -756,12 +756,28 @@ def test_write_odim_integer_moment(file_store, temp_file, closing):
     # int64 ``gate_id`` without ``_Undetect``, its default must fit the dtype
     filename = file_store.fetch("gucxprecipradarcmacppiS2.c1.20220314.021559.nc")
     dtree = closing(xradar.io.open_cfradial1_datatree(filename, sweep=[0]))
+    u64 = dtree["sweep_0"]["gate_id"].astype("uint64").drop_encoding()
+    dtree["sweep_0"]["gate_id_u64"] = u64
     xradar.io.to_odim(dtree, temp_file, source="NOD:xxxxx")
     dtree2 = closing(open_odim_datatree(temp_file, reindex_angle=False))
     np.testing.assert_array_equal(
         dtree2["sweep_0"]["gate_id"].sortby("azimuth"),
         dtree["sweep_0"]["gate_id"].sortby("azimuth"),
     )
+    with h5py.File(temp_file) as h5:
+        data = [g["what"].attrs for g in h5["dataset1"].values() if "data" in g]
+        what = {w["quantity"]: (w["nodata"], w["undetect"]) for w in data}
+    for name, bits in [(b"gate_id", 63), (b"gate_id_u64", 64)]:
+        largest = np.nextafter(2.0**bits, 0)
+        assert what[name] == (largest, largest)
+
+
+def test_write_odim_string_dtype(odim_file, temp_file, closing):
+    dtree = closing(open_odim_datatree(odim_file, sweep=[0]))
+    dtree["sweep_0"]["DBZH"].encoding.update(dtype="uint8", _Undetect=0)
+    xradar.io.to_odim(dtree, temp_file, source="NOD:xxxxx")
+    dtree2 = closing(open_odim_datatree(temp_file, reindex_angle=False))
+    assert dtree2["sweep_0"]["DBZH"].attrs["_Undetect"] == 0
 
 
 def test_odim_optional_how(odim_file2, make_temp_file, closing):

@@ -90,7 +90,7 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
         value = source[keys[idx]]
         h5_data = destination.create_group(data_list[idx])
         enc = value.encoding
-        dtype = enc.get("dtype", value.dtype)
+        dtype = np.dtype(enc.get("dtype", value.dtype))
 
         # p. 21 ff
         h5_what = h5_data.create_group("what")
@@ -115,10 +115,8 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
 
         # moments handling
         val = value.sortby(dim0).values
-        fillval = _fillvalue * scale_factor
-        fillval += add_offset
         if val.dtype.kind == "f":  # integer arrays have no NaN to fill
-            val[np.isnan(val)] = fillval
+            val[np.isnan(val)] = _fillvalue * scale_factor + add_offset
         val = (val - add_offset) / scale_factor
         if np.issubdtype(dtype, np.integer):
             val = np.rint(val).astype(dtype)
