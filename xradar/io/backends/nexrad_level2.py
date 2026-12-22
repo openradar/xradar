@@ -778,8 +778,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
             sweep = self.data[cut]
             # get_sweep moves selected headers into sweep_data. Use the same
             # moment order regardless of which headers have already moved.
-            # A fragment stored without its start-of-elevation radial (chunk
-            # list with a hole) has no moment headers, hence no groups.
+            # A fragment before the first cut (chunk list with a hole) has no
+            # moment headers, hence no groups.
             headers = {
                 **sweep.get("msg_31_data_header", {}),
                 **sweep.get("sweep_data", {}),
@@ -1002,10 +1002,9 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 msg_31_header["filepos"] = self.filepos
                 # retrieve data/const headers from msg 31
                 # check if this is a new sweep
-                status = msg_31_header["radial_status"]
-                if status == 1:
-                    # 1 - intermediate radial
-                    pass
+                # the high bit only flags bad data (ICD 2620002AA, Table III-C)
+                status = msg_31_header["radial_status"] & 0x7F
+                # 1 - intermediate radial
                 # 0 - start of new elevation
                 # 3 - start of new volume
                 # 5 - start of new elevation, last elevation in VCP
@@ -2377,7 +2376,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
             # label -> position
             angle_resolution = {
                 sw: _AZIMUTH_RESOLUTION.get(
-                    nex.msg_31_header[pos][0]["azimuth_resolution"]
+                    nex.msg_31_header[pos][0].get("azimuth_resolution")
                 )
                 for pos, sw in enumerate(present_keys)
                 if sw in incomplete and nex.msg_31_header[pos]
@@ -2647,7 +2646,8 @@ def open_nexradlevel2_datatree(
 
     incomplete_sweep : {"drop", "pad"}, optional
         How to handle incomplete sweeps (sweeps that were force-closed because
-        the data ended mid-sweep, e.g. chunk files).
+        the data ended mid-sweep, e.g. chunk files). A sweep that lost its
+        start-of-elevation radial is incomplete too, anywhere in the volume.
         ``"drop"`` (default) excludes incomplete sweeps and emits a warning.
         ``"pad"`` includes them, reindexing to a full azimuth grid with
         NaN-filled rays for missing positions.

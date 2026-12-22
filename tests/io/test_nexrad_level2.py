@@ -252,6 +252,44 @@ def test_msg1_cut_with_only_its_end_radial():
         assert numbers == [[1, 1], [2], [3, 3]]
 
 
+def test_msg1_missing_start_radial(nexradlevel2_msg1_file):
+    # A Message 1 cut without its start radial does not stop the open (#607).
+    with NEXRADLevel2File(nexradlevel2_msg1_file, loaddata=False) as nex:
+        _ = nex.data_header
+        starts = [nex.data[cut]["filepos"] for cut in range(4)]
+    with open(nexradlevel2_msg1_file, "rb") as f:
+        intact = f.read(starts[3])  # the first three cuts
+    volume = intact[: starts[1]] + intact[starts[1] + 2432 :]
+    kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+    with xd.open_datatree(intact, **kwargs) as tree:
+        expected = {name: tree[name].load().dataset for name in tree.children}
+
+    with pytest.warns(UserWarning, match=r"Dropped 1 .* cut\(s\) \[1\]"):
+        dropped = xd.open_datatree(volume, **kwargs)
+    with pytest.warns(UserWarning, match="sweep_1 is incomplete and is padded"):
+        padded = xd.open_datatree(volume, incomplete_sweep="pad", **kwargs)
+    selected = xd.open_datatree(volume, sweep=[2], **kwargs)
+    assert list(dropped.children) == ["sweep_0", "sweep_2"]
+    assert list(padded.children) == ["sweep_0", "sweep_1", "sweep_2"]
+    assert list(selected.children) == ["sweep_2"]
+    for tree in (dropped, padded, selected):
+        for name in set(tree.children) - {"sweep_1"}:
+            xarray.testing.assert_identical(tree[name].dataset, expected[name])
+
+
+def test_bad_data_flag_keeps_sweep_bounds():
+    # 0x80 only flags bad data, the radial still starts or ends its cut.
+    grid = (125, 250)
+    volume = bytearray(_msg1_volume(grid, grid) + _msg1_volume(grid, grid, 2)[-4864:])
+    for record in range(1, 5):
+        volume[len(volume) - record * 2432 + 41] |= 0x80  # radial status
+    with NEXRADLevel2File(bytes(volume)) as nex:
+        assert nex.incomplete_sweeps == set()
+        numbers = [[r["elevation_number"] for r in rays] for rays in nex.msg_31_header]
+        assert numbers == [[1, 1], [2, 2]]
+        assert [r["radial_status"] for r in nex.msg_31_header[0]] == [0x83, 0x84]
+
+
 @pytest.mark.parametrize("cut_count,first_elevation", [(2, 1), (3, 1), (2, 2)])
 def test_native_range_scan_order(cut_count, first_elevation, monkeypatch):
     # A later cut must not change the names or metadata of an earlier grid.
