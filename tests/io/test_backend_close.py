@@ -120,8 +120,9 @@ def test_imd_volume_close_releases_all_files(
 @pytest.mark.skipif(not _PROC_FD.is_dir(), reason="needs /proc/self/fd")
 def test_imd_volume_sweep_keeps_only_selected_files_open(imd_volume_files, tmp_path):
     files = [_private_copy(f, tmp_path) for f in imd_volume_files[:3]]
-    volume = xd.io.open_imd_datatree(files, sweep=1)
-    assert [_open_handles(f) > 0 for f in files] == [False, True, False]
+    # input order differs from time order: the first sweep is the last file given
+    volume = xd.io.open_imd_datatree(files[::-1], sweep=0)
+    assert [_open_handles(f) > 0 for f in files] == [True, False, False]
     volume.close()
     assert [_open_handles(f) for f in files] == [0] * len(files)
 

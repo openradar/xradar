@@ -558,17 +558,18 @@ class IMDBackendEntrypoint(BackendEntrypoint):
 _IMD_PARAMS_DOC = """
     sweep : int, str or list, optional
         IMD files hold one sweep, so only ``None``, ``0`` or ``"sweep_0"``
-        are accepted. Defaults to ``None``.
+        are accepted. Defaults to ``None``. To select sweeps of a volume, pass
+        the list of files to :func:`open_imd_datatree`.
 """
 
 IMDBackendEntrypoint.open_groups_as_dict.__doc__ = _compose_docstring(
     "Open a single IMD (India Meteorological Department) NetCDF file as a\n"
     "    CfRadial2-shaped dict of group datasets. Single-file only — for\n"
     "    multi-file IMD volumes use :func:`open_imd_datatree`.",
-    _IMD_PARAMS_DOC,
     REINDEX_COORD_DOC,
     SITE_COORDS_PARAM_DOC,
     optional=False,
+    sweep_doc=_IMD_PARAMS_DOC,
 )
 IMDBackendEntrypoint.open_datatree.__doc__ = (
     "Open a single IMD NetCDF file as :py:class:`xarray.DataTree`. "
@@ -758,8 +759,8 @@ def _select_volume_files(sweep_trees, names, **cv_kwargs):
     missing = [name for name in names if name not in available]
     if missing:
         raise ValueError(
-            f"Sweep(s) {reprlib.repr(missing)} not found in volume, "
-            f"available: {reprlib.repr(available)}."
+            f"Sweep(s) {reprlib.repr(missing)} not found in volume, which has "
+            f"only {len(available)} sweep(s): {reprlib.repr(available)}."
         )
     numbers = [i for i, name in enumerate(available) if name in names]
     files = [int(volume[available[i]]["sweep_number"]) for i in numbers]
@@ -825,8 +826,9 @@ def open_imd_datatree(filename_or_obj, **kwargs):
           ``sweep=1`` is ``sweep_1`` of the tree opened with the same arguments
           but without ``sweep``, not a sweep of each file. The selected sweeps
           stay in time order and are named ``sweep_0``, ``sweep_1``, ...; their
-          ``sweep_number`` is the index in the volume. All files are opened
-          to find the order, those not selected are closed again.
+          ``sweep_number`` is the index in that tree, so it counts only the
+          sweeps which the filters below keep. All files are opened to find
+          the order, those not selected are closed again.
         - Single file: it holds one sweep, so only ``0`` or ``"sweep_0"``
           is valid.
 
@@ -876,7 +878,8 @@ def open_imd_datatree(filename_or_obj, **kwargs):
         if not files:
             raise ValueError("open_imd_datatree requires at least one file.")
         if len(files) == 1:
-            _resolve_single_sweep(sweep, "IMD", hint=_IMD_SWEEP_HINT)
+            hint = f"The volume has only 1 sweep, the list holds one file: {files[0]}"
+            _resolve_single_sweep(sweep, "IMD", hint=hint)
             return _open_single_imd_datatree(files[0], **kwargs)
 
         names = None if sweep is None else _resolve_sweeps(sweep, None)
@@ -936,7 +939,8 @@ def open_imd_volumes(paths, **kwargs):
     -----------------
     All kwargs are forwarded to :func:`open_imd_datatree` (applied per
     volume). Typical: ``ray_dim``, ``reindex_coord``, ``site_as_coords``,
-    ``optional_groups``, ``min_angle``, ``max_angle``.
+    ``optional_groups``, ``min_angle``, ``max_angle``. ``sweep`` selects
+    sweeps in each volume, so every volume must have them.
 
     Returns
     -------
