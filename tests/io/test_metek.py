@@ -364,6 +364,8 @@ def test_metek_percentage_valid_spectra(file_fixture, request):
     fname = request.getfixturevalue(file_fixture)
     with xr.open_dataset(fname, engine="metek") as ds:
         np.testing.assert_array_equal(ds["percentage_valid_spectra"], 100)
+    with metek.MRR2File(fname) as file:
+        assert set(file.calibration_constant) == {1265000}
 
 
 def test_metek_to_netcdf_roundtrip(metek_pro_gz_file, tmp_path):
