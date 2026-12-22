@@ -467,8 +467,8 @@ class MRR2File:
             (len(self._data["time"]), len(self._data["range"]))
         )
 
-        self._data["azimuth"] = np.zeros_like(self._data["time"])
-        self._data["elevation"] = 90 * np.ones_like(self._data["time"])
+        self._data["azimuth"] = np.zeros(len(self._data["time"]))
+        self._data["elevation"] = np.full(len(self._data["time"]), 90.0)
         # mandatory sweep metadata of the single vertically pointing sweep,
         # follow_mode and prt_mode are not in the file, "not_set" as for the other readers
         self._data["sweep_mode"] = np.array("vertical_pointing", dtype="|S32")
