@@ -2067,8 +2067,7 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
         if cut is not None:
             fixed_angle = cut["elevation_angle"]
         else:
-            fixed_angle = self.root.msg_31_header[header_idx][0]["elevation_angle"]
-            fixed_angle *= angle_scale
+            fixed_angle = elevation[0]
 
         # nyquist velocity and unambiguous range, constant over the sweep
         # MSG_31 RAD block (Table XVII-H) or MSG_1 header (Table III)

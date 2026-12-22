@@ -214,17 +214,19 @@ def test_native_range_failed_selection_closes_file(tmp_path, kwargs, error):
             opener(path, engine="nexradlevel2", **kwargs)
 
 
-def test_msg1_msg5_fixed_angle_not_scaled(monkeypatch):
+def test_msg1_msg5_fixed_angle_not_scaled():
     # MSG_5 angles are in degrees, only the MSG_1 ray angle is in counts (#649).
-    volume = _msg1_volume((125, 250), (125, 250))
-    with open_dataset(volume, engine="nexradlevel2", group="sweep_0") as ds:
+    volume = bytearray(_msg1_volume((125, 250), (125, 250), elevation_number=2))
+    with open_dataset(bytes(volume), engine="nexradlevel2", group="sweep_0") as ds:
         assert ds.sweep_fixed_angle == 100 * 180 / 32768
-    monkeypatch.setattr(
-        "xradar.io.backends.nexrad_level2._msg_5_cut",
-        lambda *args: {"elevation_angle": 0.5},
-    )
-    with open_dataset(volume, engine="nexradlevel2", group="sweep_0") as ds:
-        assert ds.sweep_fixed_angle == 0.5
+    # Write a MSG_5 with two cuts into metadata record 132 (ICD Table XI).
+    pos = 24 + 132 * 2432
+    struct.pack_into(">HBBHHIHH", volume, pos + 12, 68, 0, 5, 1, 18000, 0, 1, 1)
+    struct.pack_into(">HHHH", volume, pos + 28, 57, 2, 12, 2)
+    struct.pack_into(">H", volume, pos + 50, 88)
+    struct.pack_into(">H", volume, pos + 96, 160)
+    with open_dataset(bytes(volume), engine="nexradlevel2", group="sweep_0") as ds:
+        assert ds.sweep_fixed_angle == 160 * 180 / 32768
 
 
 def test_native_range_groups_after_selective_read():
