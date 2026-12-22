@@ -2754,6 +2754,12 @@ def hclass_flag_attrs(identifiers, nbytes=1):
     are described with CF ``flag_masks``, ``flag_values`` and
     ``flag_meanings``, so that the data can be kept as stored.
 
+    Two words are reserved (IRIS Programming Guide 4.4.14, 4.4.15): 0 is
+    "no data" and all-ones (255 / 65535) is "area not scanned". No flag stands
+    for "area not scanned", and all-ones also matches flags such as
+    ``precip_heavy_precipitation``, so mask it first, e.g.
+    ``ds.DB_HCLASS2.where(ds.DB_HCLASS2 != 65535)``.
+
     Parameters
     ----------
     identifiers : sequence of int
