@@ -795,6 +795,19 @@ def test_odim_optional_how(odim_file2, make_temp_file, closing):
         assert "stopelA" not in ds_how
 
 
+def test_write_odim_what_date_time(odim_file2, temp_file, closing):
+    # nominal date and time are one instant, the start of the volume (#672)
+    dtree = closing(open_odim_datatree(odim_file2))
+    start = str(dtree["time_coverage_start"].values)
+    assert start != str(dtree["time_coverage_end"].values)
+
+    xradar.io.to_odim(dtree, temp_file)
+
+    with h5py.File(temp_file) as f:
+        assert f["what"].attrs["date"].decode() == start[:10].replace("-", "")
+        assert f["what"].attrs["time"].decode() == start[11:19].replace(":", "")
+
+
 def test_write_odim_source_from_attrs(odim_file, odim_file2, make_temp_file, closing):
     # identifiers stored by the ODIM reader are written back (#98)
     dtree = closing(open_odim_datatree(odim_file2))
