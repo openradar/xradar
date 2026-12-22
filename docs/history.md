@@ -2,7 +2,7 @@
 
 ## Development (unreleased)
 
-* FIX: the Metek reader declares integer variables (``spectrum_index``, ``percentage_valid_spectra``, ``number_valid_spectra``, ``total_number_spectra``) as ``int64``, the dtype they load with, not ``float64``; the exporters now write them as ``int64`` too ({issue}`679`, {pull}`685`) by [@aladinor](https://github.com/aladinor)
+* FIX: the Metek reader declares integer variables (``spectrum_index``, ``percentage_valid_spectra``, ``number_valid_spectra``, ``total_number_spectra``) as ``int64``, the dtype they load with, not ``float64``; files written with ``to_netcdf`` and ``to_cfradial1`` now hold them as ``int64``; ``to_cfradial2`` writes only ``spectrum_index`` ({issue}`679`, {pull}`685`) by [@aladinor](https://github.com/aladinor)
 * DOC: IRIS HydroClass (``DB_HCLASS``, ``DB_HCLASS2``): document the reserved words for "area not scanned" (255 / 65535) and "no data" (0) ({issue}`629`, {pull}`632`) by [@aladinor](https://github.com/aladinor)
 * DOC: NEXRAD Level II docstrings explain that ``sweep=`` selects recorded cuts and ``group=`` output groups ({issue}`616`, {pull}`620`) by [@aladinor](https://github.com/aladinor)
 * TST: NEXRAD Level 2 native range groups: tests for closing the file when an open creates no sweep group, for ``nexrad_elevation_number`` staying off the root, and for the nominal angle resolution of a split cut in pad mode ({issue}`617`, {pull}`621`) by [@aladinor](https://github.com/aladinor)

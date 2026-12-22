@@ -359,12 +359,22 @@ def test_metek_sweep_metadata(file_fixture, request):
 
 
 @pytest.mark.parametrize(
-    "file_fixture", ["metek_ave_gz_file", "metek_pro_gz_file", "metek_raw_gz_file"]
+    "file_fixture, counts",
+    [
+        ("metek_ave_gz_file", ["percentage_valid_spectra"]),
+        ("metek_pro_gz_file", ["percentage_valid_spectra"]),
+        ("metek_raw_gz_file", ["number_valid_spectra", "total_number_spectra"]),
+    ],
 )
-def test_metek_declared_dtypes(file_fixture, request):
+def test_metek_declared_dtypes(file_fixture, counts, request):
     # the integer variables were declared as float64 (#679)
     fname = request.getfixturevalue(file_fixture)
     with xr.open_dataset(fname, engine="metek") as ds:
+        for name in ["spectrum_index", *counts]:
+            assert ds[name].dtype == "int64", name
+        # object arrays in the reader, declared as float64
+        for name in ["azimuth", "elevation"]:
+            assert ds[name].dtype == "float64", name
         for name in ds.variables:
             # azimuth/elevation are #673, sweep_mode is #660
             if name in ("azimuth", "elevation", "sweep_mode"):
