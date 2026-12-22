@@ -74,8 +74,8 @@ from .common import (
 def _decode_string_variables(ds):
     """Decode all byte string variables of ``ds`` in place.
 
-    The char arrays of a CfRadial1 file are read as bytes. The dataset is
-    changed in place, so that it keeps its ``close``.
+    The char arrays of a CfRadial1 or CfRadial2 file are read as bytes. The
+    dataset is changed in place, so that it keeps its ``close``.
     """
     for name, var in list(ds.variables.items()):
         if var.dtype.kind != "S":

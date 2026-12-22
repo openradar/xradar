@@ -708,3 +708,19 @@ def test_open_cfradial2_sweep_group_name_with_numbers(tmp_path):
 
     with xd.open_datatree(path, engine="cfradial2") as dtree:
         assert list(dtree.match("sweep_*")) == [f"sweep_{i}" for i in range(nsweeps)]
+
+
+def test_cfradial2_string_variables_are_decoded(file_store):
+    # the char arrays of the file came back as bytes (#680)
+    path = file_store.fetch("cfrad2.20080604_002217_000_SPOL_v36_SUR.nc")
+    with xd.open_datatree(path, engine="cfradial2", optional_groups=True) as tree:
+        for node in tree.subtree:
+            for name, var in node.to_dataset(inherit=False).variables.items():
+                assert var.dtype.kind != "S", (node.path, name)
+        assert tree["time_coverage_start"].item() == "2008-06-04T00:15:03Z"
+        assert tree["platform_type"].item() == "fixed"
+        assert tree["sweep_0"]["prt_mode"].item() == "not_set"
+    with xr.open_dataset(path, engine="cfradial2", group="sweep_0") as ds:
+        assert ds["prt_mode"].item() == "not_set"
+    with xr.open_dataset(path, engine="cfradial2", group="/") as ds:
+        assert ds["platform_type"].item() == "fixed"
