@@ -95,8 +95,7 @@ def check_output(dtype, fill_value, out_shape) -> tuple[np.dtype, int]:
     fill an integer inside the dtype's range, and the shape a non-empty
     ``(rays, gates)``.
     Anything else in an array's metadata is out of contract and raises
-    ``ValueError`` (what the radish fast path refuses too), rather than
-    decoding into wrapped or truncated values.
+    ``ValueError``, rather than decoding into wrapped or truncated values.
     """
     dtype = np.dtype(dtype)
     if dtype not in (np.uint8, np.uint16, np.int16) or not dtype.isnative:
