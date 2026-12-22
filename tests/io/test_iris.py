@@ -808,13 +808,14 @@ def test_site_coords_fold(lon, lat, expected):
     # BIN4 angles are decoded to [0, 360), southern latitudes must fold
     # by latitude, not longitude (#391)
     obj = SimpleNamespace(
+        rawdata=False,
         ingest_header={
             "ingest_configuration": {
                 "longitude_radar": lon,
                 "latitude_radar": lat,
                 "altitude_radar": 12300,
             }
-        }
+        },
     )
     lon_out, lat_out, alt = iris.IrisRawFile.site_coords.fget(obj)
     np.testing.assert_allclose((lon_out, lat_out), expected)
@@ -838,6 +839,206 @@ def test_iris_8bit_without_decoding(iris0_file):
     # classes, no packed words
     assert values.max() < 256
     assert {0, 9, 17}.issubset(np.unique(values))
+
+
+@pytest.mark.parametrize("nbins", [5, 6])
+@pytest.mark.parametrize(
+    "name",
+    # DB_XHDR is a structure, DB_HCLASS is tested on a file above; pin the #628 types
+    sorted(
+        {
+            e["name"]
+            for e in iris.SIGMET_DATA_TYPES.values()
+            if e["func"] is None
+            and e["name"] not in ("DB_XHDR", "DB_HCLASS")
+            and iris.get_dtype_size(e.get("dtype", "int16")) == 1
+        }
+        | {"DB_USER", "DB_OTHER"}
+    ),
+)
+def test_iris_8bit_types_without_decoding(name, nbins):
+    # 1-byte types without decoding function, DB_USER and DB_OTHER were
+    # returned as packed int16 words (#628)
+    values = np.array(
+        [[1, 2, 0x7F, 0x80, 0xFF, 3], [0xFE, 0x81, 0, 4, 5, 0x90]], dtype="uint8"
+    )[:, :nbins]
+    # a ray holds one word per range bin, the bytes fill the first words
+    words = np.zeros((2, nbins), dtype="int16")
+    words.view("uint8")[:, :nbins] = values
+    stub = SimpleNamespace(_rawdata=False)
+    data = iris.IrisRawFile.decode_data(stub, words, _ENTRIES[name])
+    assert data.dtype == np.uint8
+    assert data.shape == (2, nbins)
+    np.testing.assert_array_equal(data, values)
+    # the lazy array declares the dtype it loads
+    root = SimpleNamespace(
+        product_hdr={"product_end": {"number_bins": nbins}},
+        data_types_dict=[_ENTRIES[name]],
+    )
+    var = {"sweep_number": 1, "number_rays_file_written": 2}
+    wrapper = iris.IrisArrayWrapper(SimpleNamespace(_group=1, root=root), name, var)
+    assert wrapper.dtype == data.dtype
+    assert wrapper.shape == data.shape
+
+
+@pytest.mark.parametrize(
+    "file_fixture, sweep, ray, start, stop",
+    [
+        # sweep 5 is at 5.0 deg
+        ("iris0_file", 5, 0, 911, 911),
+        # start != stop
+        ("iris_raw_na_file", 11, 126, 2000, 1995),
+        # the sweep dips below 0 deg
+        ("iris_arouca_file", 1, 178, -19, -19),
+    ],
+)
+def test_rawdata_elevation_is_the_bin2_count(
+    file_fixture, sweep, ray, start, stop, request
+):
+    """With ``rawdata=True`` the elevations are the BIN2 counts as stored
+    (int16 words), degrees = 360 * count / 2**16, cast first (IRIS Programming Guide
+    M212927EN-B, 4.2), not shifted by 360 like decoded degrees above 180
+    (#635). The decoded elevations, negative ones included, are unchanged.
+    The pinned counts are the ray-header words of the file."""
+    path = request.getfixturevalue(file_fixture)
+    with (
+        iris.IrisRawFile(path, loaddata=False, rawdata=True) as raw,
+        iris.IrisRawFile(path, loaddata=False) as decoded,
+    ):
+        for num, sweep_info in raw.data.items():
+            # any type reads the ray headers
+            name = next(iter(sweep_info["ingest_data_hdrs"]))
+            raw.get_moment(num, name)
+            decoded.get_moment(num, name)
+            r = raw.data[num]["sweep_data"]
+            d = decoded.data[num]["sweep_data"]
+            for key in ["ele_start", "ele_stop"]:
+                expected = np.round(d[key] * 2**16 / 360)
+                np.testing.assert_array_equal(r[key], expected, err_msg=f"{num} {key}")
+            np.testing.assert_allclose(
+                r["elevation"] * 360 / 2**16, d["elevation"], rtol=1e-12, atol=1e-12
+            )
+        r = raw.data[sweep]["sweep_data"]
+        assert (r["ele_start"][ray], r["ele_stop"][ray]) == (start, stop)
+        assert r["ele_start"].dtype == r["ele_stop"].dtype == np.int16
+        assert r["elevation"].dtype == np.float64
+        assert r["elevation"][ray] == (start + stop) / 2
+        d = decoded.data[sweep]["sweep_data"]
+        assert d["ele_start"][ray] == start * 360 / 2**16
+
+
+def test_rawdata_elevation_mean_past_zenith(iris0_file, monkeypatch):
+    """With ``rawdata=True`` the mean ``elevation`` of two int16 BIN2 counts
+    does not wrap from count 16384 (90 deg) up (#635)."""
+    decode = iris.IrisRawFile.decode_data
+
+    def zenith(self, data, prod):
+        out = decode(self, data, prod)
+        if prod is iris.BIN2 and out.ndim == 2 and out.shape[1] == 4:
+            # ele_start and ele_stop of the first two rays: 90.0 and 91.7 deg
+            out = out.copy()
+            out[:2, 1] = [16384, 16700]
+            out[:2, 3] = [16384, 16701]
+        return out
+
+    monkeypatch.setattr(iris.IrisRawFile, "decode_data", zenith)
+    with iris.IrisRawFile(iris0_file, loaddata=False, rawdata=True) as raw:
+        raw.get_moment(1, "DB_DBZ")
+        elevation = raw.data[1]["sweep_data"]["elevation"][:2]
+    np.testing.assert_array_equal(elevation, [16384.0, 16700.5])
+
+
+@pytest.mark.parametrize(
+    "file_fixture, sweep, ray, start, stop, azimuth",
+    [
+        ("iris0_file", 5, 200, -29191, -29035, -29113.0),
+        # across north (count 0)
+        ("iris0_file", 5, 0, -56, 91, 17.5),
+        # across the int16 wrap (180 deg)
+        ("iris0_file", 5, 180, 32706, -32674, -32752.0),
+        # counter-clockwise
+        ("iris1_file", 1, 82, 15047, 14949, 14998.0),
+    ],
+)
+def test_rawdata_azimuth_is_the_bin2_mean(
+    file_fixture, sweep, ray, start, stop, azimuth, request
+):
+    """With ``rawdata=True`` the mean ``azimuth`` is in BIN2 counts, signed
+    like ``azi_start`` and ``azi_stop``, and takes the wrap at 2**16 counts
+    the shorter way round: ``360 * azimuth / 2**16`` is the decoded azimuth
+    (#639). The pinned counts are the ray-header words of the file."""
+    path = request.getfixturevalue(file_fixture)
+    with (
+        iris.IrisRawFile(path, loaddata=False, rawdata=True) as raw,
+        iris.IrisRawFile(path, loaddata=False) as decoded,
+    ):
+        for num, sweep_info in raw.data.items():
+            name = next(iter(sweep_info["ingest_data_hdrs"]))
+            raw.get_moment(num, name)
+            decoded.get_moment(num, name)
+            az = raw.data[num]["sweep_data"]["azimuth"]
+            assert az.dtype == np.float64
+            assert np.all((az >= -(2**15)) & (az < 2**15))
+            diff = (az * 360 / 2**16 - decoded.data[num]["sweep_data"]["azimuth"]) % 360
+            np.testing.assert_allclose(np.minimum(diff, 360 - diff), 0, atol=1e-9)
+        r = raw.data[sweep]["sweep_data"]
+        assert (r["azi_start"][ray], r["azi_stop"][ray]) == (start, stop)
+        assert r["azimuth"][ray] == azimuth
+
+
+@pytest.mark.parametrize(
+    "file_fixture, lon, lat",
+    [
+        ("iris0_file", 3396806122, 111323166),
+        ("iris1_file", 304449474, 697721136),
+        ("iris_arouca_file", 4196186362, 487300070),
+    ],
+)
+def test_rawdata_site_coords_are_the_bin4_counts(file_fixture, lon, lat, request):
+    """With ``rawdata=True`` longitude and latitude are the BIN4 counts as
+    stored, not shifted by 360 like decoded degrees above 180 (#639)."""
+    path = request.getfixturevalue(file_fixture)
+    # ingest_header is record 2: 12-byte structure_header, then
+    # ingest_configuration with latitude and longitude at 168 (4.3.14)
+    with open(path, "rb") as fh:
+        fh.seek(6144 + 12 + 168)
+        assert struct.unpack("<II", fh.read(8)) == (lat, lon)
+    with (
+        iris.IrisRawFile(path, loaddata=False, rawdata=True) as raw,
+        iris.IrisRawFile(path, loaddata=False) as decoded,
+    ):
+        assert raw.site_coords[:2] == (lon, lat)
+        lon_deg, lat_deg, _ = decoded.site_coords
+    folded = [(360 * c / 2**32 + 180) % 360 - 180 for c in (lon, lat)]
+    np.testing.assert_allclose((lon_deg, lat_deg), folded)
+
+
+@pytest.mark.parametrize(
+    "file_fixture, dtime_ms",
+    [
+        ("iris1_file", [3672, 3730, 3790]),
+        ("iris_arouca_file", [14624, 14664, 14706]),
+    ],
+)
+def test_rawdata_opens_extended_header(file_fixture, dtime_ms, request):
+    """With ``rawdata=True`` files with ``DB_XHDR`` open (#639): the moment
+    keeps the stored words, ``dtime_ms`` (SINT4, 4.3.8) is read from them.
+    The pinned times are the extended-header words of the file."""
+    path = request.getfixturevalue(file_fixture)
+    with (
+        iris.IrisRawFile(path, rawdata=True) as raw,
+        iris.IrisRawFile(path) as decoded,
+    ):
+        r = raw.data[1]["sweep_data"]
+        d = decoded.data[1]["sweep_data"]
+        assert r.keys() == d.keys()
+        xhdr = r["DB_XHDR"]
+        assert xhdr.dtype == np.int16
+        assert xhdr.shape == (d["DB_XHDR"].shape[0], raw.nbins)
+        np.testing.assert_array_equal(r["dtime_ms"], d["dtime_ms"])
+        np.testing.assert_array_equal(r["dtime_ms"][:3], dtime_ms)
+        # the first stored word is the low word of dtime_ms
+        np.testing.assert_array_equal(xhdr[:3, 0], dtime_ms)
 
 
 @pytest.mark.parametrize(
@@ -1161,6 +1362,12 @@ def test_no_data_masks_follow_the_manual():
     assert sum(map(len, groups)) == len(set().union(*groups))
 
 
+def test_every_type_declares_a_dtype():
+    """Without a dtype the reader takes int16 words: DB_USER and DB_OTHER
+    (1 byte) were returned as packed words (#628)."""
+    assert [n for n, e in _ENTRIES.items() if "dtype" not in e] == []
+
+
 @pytest.mark.parametrize(
     "entry",
     [e for e in _ENTRIES.values() if e["func"] is not None],
@@ -1251,6 +1458,20 @@ def test_shear_is_unsigned():
     )
 
 
+@pytest.mark.parametrize(
+    "name, raw, expected",
+    [
+        # M212927EN-B, 4.4.9: signed 16 bit scaled to 10**-7
+        ("DB_DEFORM2", [0, 1, 32766], [0.0, 0.001e-4, 32.766e-4]),
+        # M212927EN-B, 4.4.10: as 4.4.9, negative is convergence
+        ("DB_DIVERGE2", [-32768, 0, 1, 32766], [-32.768e-4, 0.0, 0.001e-4, 32.766e-4]),
+    ],
+)
+def test_deform2_diverge2_scale(name, raw, expected):
+    """Raw 1 is 1e-7, not 1e6 (#633)."""
+    np.testing.assert_allclose(_decode_raw(_ENTRIES[name], raw), expected, rtol=1e-6)
+
+
 def test_decoders_keep_a_caller_mask_and_take_scalars():
     """A mask the caller passes in is merged with the no-data words, and a
     single raw word decodes too."""
@@ -1321,3 +1542,15 @@ def test_open_datatree_does_not_leave_the_file_open(iris0_file, engine):
         xd.open_datatree(iris0_file, engine=engine).close()
         gc.collect()
     assert not [w for w in record if w.category is ResourceWarning]
+
+
+@pytest.mark.parametrize("name", ["DB_HCLASS2", "DB_TEMPERATURE16", "DB_USER2"])
+def test_undecoded_16bit_types_are_unsigned(name):
+    # these words came back as int16, negative from 0x8000 on (#599)
+    prod = next(v for v in iris.SIGMET_DATA_TYPES.values() if v["name"] == name)
+    words = np.array([[0, 1, 0x7FFF, 0x8000, 0xFFFF]], dtype="uint16")
+    # only the raw data switch of the file is used for these types
+    raw_file = SimpleNamespace(_rawdata=False)
+    data = iris.IrisRawFile.decode_data(raw_file, words.view("int16"), prod)
+    assert data.dtype == np.uint16
+    np.testing.assert_array_equal(data, words)

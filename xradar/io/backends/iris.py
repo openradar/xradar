@@ -180,30 +180,34 @@ def decode_bin_angle(bin_angle, mode=None):
     return 360.0 * bin_angle / 2 ** (mode * 8)
 
 
-def _azimuth_centers(start, stop):
+def _azimuth_centers(start, stop, period=360):
     """Beam center azimuth of each ray from its start and stop azimuth.
 
     Works for either rotation direction (sector sweeps alternate): a ray
     across north is unwrapped the shorter way round.
-    A ray exactly 180 degrees wide is ambiguous and is not unwrapped.
+    A ray exactly half a period wide is ambiguous and is not unwrapped.
 
     Parameters
     ----------
     start, stop : :class:`numpy:numpy.ndarray`
-        Start and stop azimuth of each ray in degrees, [0, 360).
+        Start and stop azimuth of each ray in degrees, [0, 360), or in
+        ``[0, period)``.
+    period : int or float
+        Full circle in the unit of ``start`` and ``stop``. Defaults to 360
+        (degrees). Use 2**16 for BIN2 counts.
 
     Returns
     -------
     az : :class:`numpy:numpy.ndarray`
-        Beam center azimuth in degrees, [0, 360).
+        Beam center azimuth, [0, period).
     """
     # at most one applies: a clockwise or a counter-clockwise ray across north
-    stop = np.where(start - stop > 180, stop + 360, stop)
-    stop = np.where(stop - start > 180, stop - 360, stop)
+    stop = np.where(start - stop > period / 2, stop + period, stop)
+    stop = np.where(stop - start > period / 2, stop - period, stop)
     az = (start + stop) / 2.0
-    # negatives first: one closer to 0 than half an ulp rounds up to 360
-    az[az < 0] += 360
-    az[az >= 360] -= 360
+    # negatives first: one closer to 0 than half an ulp rounds up to period
+    az[az < 0] += period
+    az[az >= period] -= period
     return az
 
 
@@ -2194,12 +2198,13 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "fkw": {"scale": 100.0, "offset": -32768.0, "mask": 0.0},
             },
         ),
+        # M212927EN-B Table 18 gives no size for 29 to 31 and 34: read as 16-bit words
         # Individual flag bits for each bin
-        (29, {"name": "DB_FLAGS", "func": None}),
+        (29, {"name": "DB_FLAGS", "dtype": "int16", "func": None}),
         # (See bit definitions below)
-        (30, {"name": "DB_FLAGS2", "func": None}),
+        (30, {"name": "DB_FLAGS2", "dtype": "int16", "func": None}),
         # Test of floating format
-        (31, {"name": "DB_FLOAT32", "func": None}),
+        (31, {"name": "DB_FLOAT32", "dtype": "int16", "func": None}),
         # Height (1/10 km) (1 byte)
         (
             32,
@@ -2221,7 +2226,7 @@ SIGMET_DATA_TYPES = OrderedDict(
             },
         ),
         # Data type is not applicable
-        (34, {"name": "DB_RAW", "func": None}),
+        (34, {"name": "DB_RAW", "dtype": "int16", "func": None}),
         # Wind Shear (1 byte)
         (
             35,
@@ -2239,7 +2244,7 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "name": "DB_DIVERGE2",
                 "dtype": "int16",
                 "func": decode_array,
-                "fkw": {"scale": 10e-7},
+                "fkw": {"scale": 1e7},
             },
         ),
         # Floated liquid (2 byte)
@@ -2253,9 +2258,9 @@ SIGMET_DATA_TYPES = OrderedDict(
             },
         ),
         # User type, unspecified data (1 byte)
-        (38, {"name": "DB_USER", "func": None}),
-        # Unspecified data, no color legend
-        (39, {"name": "DB_OTHER", "func": None}),
+        (38, {"name": "DB_USER", "dtype": "uint8", "func": None}),
+        # Unspecified data, no color legend (1 byte)
+        (39, {"name": "DB_OTHER", "dtype": "uint8", "func": None}),
         # Deformation (.001 10**-4) (2-byte)
         (
             40,
@@ -2263,7 +2268,7 @@ SIGMET_DATA_TYPES = OrderedDict(
                 "name": "DB_DEFORM2",
                 "dtype": "int16",
                 "func": decode_array,
-                "fkw": {"scale": 10e-7},
+                "fkw": {"scale": 1e7},
             },
         ),
         # Vertical velocity (.01 m/s) (2-byte)
@@ -2748,6 +2753,12 @@ def hclass_flag_attrs(identifiers, nbytes=1):
     The classifier of each segment is given by ``identifiers``, the classes
     are described with CF ``flag_masks``, ``flag_values`` and
     ``flag_meanings``, so that the data can be kept as stored.
+
+    Two words are reserved (IRIS Programming Guide 4.4.14, 4.4.15): 0 is
+    "no data" and all-ones (255 / 65535) is "area not scanned". No flag stands
+    for "area not scanned", and all-ones also matches flags such as
+    ``precip_heavy_precipitation``, so mask it first, e.g.
+    ``ds.DB_HCLASS2.where(ds.DB_HCLASS2 != 65535)``.
 
     Parameters
     ----------
@@ -3539,7 +3550,19 @@ class IrisRecordFile(IrisFile, IrisProductHeader):
 
 
 class IrisRawFile(IrisRecordFile, IrisIngestHeader):
-    """Iris Raw File class."""
+    """Iris Raw File class.
+
+    With ``rawdata=True``, ``azi_start``, ``azi_stop``, ``ele_start`` and
+    ``ele_stop`` are the BIN2 counts read as int16 (the guide types BIN2 as
+    uint16), so angles of 180 degrees and more (elevations below 0 degrees)
+    are negative counts. ``azimuth`` and ``elevation`` are their float64
+    means, ``azimuth`` across the wrap of the counts too, in
+    ``[-2**15, 2**15)``. Degrees are ``360 * count / 2**16`` (IRIS
+    Programming Guide M212927EN-B, 4.2). Cast int16 counts to a wider type
+    first: the product overflows. ``site_coords`` gives longitude and
+    latitude as the stored BIN4 counts (4.3.14). ``DB_XHDR`` keeps the
+    stored words, ``dtime_ms`` is read from them (4.3.8).
+    """
 
     product_identifier = ["RAW"]
 
@@ -3865,30 +3888,36 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
 
         # get millisecond times if available
         if moment == "DB_XHDR":
+            if self.rawdata:
+                # the moment keeps the stored words, read the times from them
+                data = data[:, : len_ext_hdr // 2].copy().view(dtype)
             sweep_data["dtime_ms"] = np.squeeze(data.T["dtime_ms"])
 
         if sweep_data.get("azimuth", False) is False:
             dec_data = self.decode_data(raw_data[:, :4], BIN2)
             azi_start = dec_data[:, 0]
             azi_stop = dec_data[:, 2]
-            # correct elevation for negative angles
-            # see https://github.com/wradlib/wradlib/issues/560
             ele_start = dec_data[:, 1]
-            ele_start[ele_start > 180] -= 360
             ele_stop = dec_data[:, 3]
-            ele_stop[ele_stop > 180] -= 360
 
             if self.rawdata:
-                # raw BIN2 counts, not degrees: keep the previous arithmetic
-                # (counter-clockwise rays are not handled)
-                zero_index = np.where(azi_start - azi_stop > 5)
-                azi_stop2 = azi_stop.copy()
-                azi_stop2[zero_index[0]] += 360
-                az = (azi_start + azi_stop2) / 2.0
-                az[az >= 360] -= 360
+                # BIN2 counts: the period is 2**16 counts, not 360 (#639)
+                az = _azimuth_centers(
+                    azi_start.view(np.uint16).astype(np.float64),
+                    azi_stop.view(np.uint16).astype(np.float64),
+                    period=2**16,
+                )
+                # signed, like the int16 words azi_start and azi_stop
+                az[az >= 2**15] -= 2**16
             else:
                 az = _azimuth_centers(azi_start, azi_stop)
-            el = (ele_start + ele_stop) / 2.0
+                # correct elevation for negative angles
+                # see https://github.com/wradlib/wradlib/issues/560
+                # (raw BIN2 counts are kept as stored, #635)
+                ele_start[ele_start > 180] -= 360
+                ele_stop[ele_stop > 180] -= 360
+            # raw BIN2 counts are int16: their sum wraps from 16384 (90 deg)
+            el = (ele_start.astype(np.float64) + ele_stop) / 2.0
 
             sweep_data["azi_start"] = azi_start
             sweep_data["azi_stop"] = azi_stop
@@ -3972,6 +4001,9 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
             # (DB_XHDR is already decoded into its structure)
             rays, bins = data.shape
             return data.view(f"(2,) {prod['dtype']}").reshape(rays, -1)[:, :bins]
+        elif data.dtype == np.int16 and "dtype" in prod:
+            # 16-bit types without decoding function (e.g. DB_HCLASS2)
+            return data.view(prod["dtype"])
         else:
             return data
 
@@ -4034,8 +4066,10 @@ class IrisRawFile(IrisRecordFile, IrisIngestHeader):
         lon = ing_conf["longitude_radar"]
         lat = ing_conf["latitude_radar"]
         # BIN4 binary angles are decoded to [0, 360), fold into [-180, 180]
-        lon = lon if lon <= 180 else lon - 360
-        lat = lat if lat <= 180 else lat - 360
+        # (raw BIN4 counts are kept as stored, #639)
+        if not self.rawdata:
+            lon = lon if lon <= 180 else lon - 360
+            lat = lat if lat <= 180 else lat - 360
 
         return (
             lon,
@@ -4078,13 +4112,10 @@ class IrisArrayWrapper(BackendArray):
         # hint: source data for RAW files is int16
         # for now: assume floating point for all moments
         self.dtype = np.dtype("float32")
-        # and for undecoded moments use int16
+        # and for undecoded moments the declared dtype, int16 if none is declared
         prod = [v for v in datastore.root.data_types_dict if v["name"] == name]
         if prod and prod[0]["func"] is None:
-            self.dtype = np.dtype("int16")
-            # 8-bit types are unpacked to one value per range bin
-            if get_dtype_size(prod[0].get("dtype", "int16")) == 1:
-                self.dtype = np.dtype(prod[0]["dtype"])
+            self.dtype = np.dtype(prod[0].get("dtype", "int16"))
         if name == "DB_XHDR":
             self.dtype = np.dtype("O")
         if name in ["azimuth", "elevation"]:
