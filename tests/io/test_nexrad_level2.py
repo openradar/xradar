@@ -3817,6 +3817,7 @@ def test_unreadable_volume_header_warning_points_at_caller(data):
         lambda: xarray.open_datatree(data, engine="nexradlevel2"),
         lambda: xd.open_datatree(data, engine="nexradlevel2"),
         lambda: open_nexradlevel2_datatree(data),
+        lambda: xarray.open_dataset(data, engine="nexradlevel2", group="sweep_0"),
     ):
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
