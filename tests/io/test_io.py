@@ -900,8 +900,26 @@ def test_write_odim_time_microseconds(uf_file_2, tmp_path, closing):
     xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
     dtree2 = closing(xr.open_datatree(path, engine="odim"))
     time2 = dtree2["sweep_0"].dataset.time
-    diff = time2.values.min() - time.values.min()
-    assert abs(diff) < np.timedelta64(1, "s")
+    diff = (time2.values - time.values) / np.timedelta64(1, "s")
+    np.testing.assert_allclose(diff, 0, atol=1e-3)
+
+
+def test_write_odim_undecoded_time(odim_file, tmp_path, closing):
+    # numbers must not be read as nanoseconds since 1970
+    dtree = closing(xr.open_datatree(odim_file, engine="odim", decode_times=False))
+    path = tmp_path / "odim.h5"
+    with pytest.raises(TypeError, match="sweep_0: to_odim needs decoded times"):
+        xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+    assert not path.exists()
+
+
+def test_write_odim_no_moments(metek_pro_gz_file, tmp_path, closing):
+    # Metek moments are (time, range), ODIM needs (azimuth, range)
+    dtree = closing(xr.open_datatree(metek_pro_gz_file, engine="metek"))
+    path = tmp_path / "metek.h5"
+    with pytest.raises(ValueError, match="sweep_0: no variable with dimensions"):
+        xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+    assert not path.exists()
 
 
 def test_write_odim_source(rainbow_file2, temp_file):

@@ -2,7 +2,7 @@
 
 ## Development (unreleased)
 
-* FIX: ``to_odim`` no longer raises ``TypeError`` when ``time`` is not in nanoseconds, e.g. ``datetime64[us]`` from the HPL, Metek and UF readers ({issue}`658`, {pull}`667`) by [@aladinor](https://github.com/aladinor)
+* FIX: ``to_odim`` converts ``time`` to nanoseconds, so readers with ``datetime64[us]`` such as HPL and UF no longer raise ``TypeError``. It now raises a clear error, before the file is created, for undecoded times (``decode_times=False``) and for sweeps without moments on (azimuth or elevation, range), e.g. from Metek or opened with ``first_dim="time"``; the latter were written without data ({issue}`658`, {pull}`667`) by [@aladinor](https://github.com/aladinor)
 * DOC: IRIS HydroClass (``DB_HCLASS``, ``DB_HCLASS2``): document the reserved words for "area not scanned" (255 / 65535) and "no data" (0) ({issue}`629`, {pull}`632`) by [@aladinor](https://github.com/aladinor)
 * DOC: NEXRAD Level II docstrings explain that ``sweep=`` selects recorded cuts and ``group=`` output groups ({issue}`616`, {pull}`620`) by [@aladinor](https://github.com/aladinor)
 * TST: NEXRAD Level 2 native range groups: tests for closing the file when an open creates no sweep group, for ``nexrad_elevation_number`` staying off the root, and for the nominal angle resolution of a split cut in pad mode ({issue}`617`, {pull}`621`) by [@aladinor](https://github.com/aladinor)

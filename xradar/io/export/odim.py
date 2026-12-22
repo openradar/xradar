@@ -197,6 +197,23 @@ def to_odim(
             f"got {source!r}."
         )
 
+    grps = list(dtree.match("sweep_*"))
+
+    # check all sweeps before the file is created
+    for grp in grps:
+        ds = dtree[grp].to_dataset(inherit="all_coords")
+        if not np.issubdtype(ds.time.dtype, np.datetime64):
+            raise TypeError(
+                f"{grp}: to_odim needs decoded times (datetime64), got "
+                f"{ds.time.dtype}. Open the file with decode_times=True."
+            )
+        dim0 = "elevation" if ds.sweep_mode == "rhi" else "azimuth"
+        if not any({dim0, "range"} == set(var.dims) for var in ds.values()):
+            raise ValueError(
+                f"{grp}: no variable with dimensions ({dim0}, range), "
+                "to_odim has no moments to write."
+            )
+
     h5 = h5py.File(filename, "w")
 
     # root group, only Conventions for ODIM_H5
@@ -208,8 +225,6 @@ def to_odim(
 
     h5_how = h5.create_group("how")
     _write_odim(how, h5_how)
-
-    grps = list(dtree.match("sweep_*"))
 
     # what group, object, version, date, time, source, mandatory
     # p. 10 f
