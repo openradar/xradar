@@ -165,6 +165,13 @@ def get_second_angle(ds):
     return get_secondary_angle(ds)
 
 
+def _scan_rays(ds):
+    """Return ``ds`` without the rays flagged in ``antenna_transition``."""
+    if "antenna_transition" not in ds.variables:
+        return ds
+    return ds.isel({get_primary_angle(ds): ds["antenna_transition"].values != 1})
+
+
 def remove_duplicate_rays(ds):
     """Remove duplicate rays.
 
@@ -176,20 +183,27 @@ def remove_duplicate_rays(ds):
     Returns
     -------
     ds : xarray.Dataset
-        Dataset with duplicate rays removed. The first ray of each angle is kept
-        and the rays stay in their order. Rays with a NaN angle are kept.
+        Dataset with duplicate rays removed. The first ray of each angle is kept,
+        a ray flagged in ``antenna_transition`` only if there is no other, and
+        the rays stay in their order. Rays with a NaN angle are kept.
     """
     first_angle = get_primary_angle(ds)
+    order = np.arange(ds.sizes[first_angle])
+    if "antenna_transition" in ds.variables:
+        # flagged rays last, np.unique returns the first ray of each angle
+        order = np.argsort(ds["antenna_transition"].values == 1, kind="stable")
 
     # np.unique counts all NaN angles as one value by default (equal_nan=True),
     # which would drop every ray with a NaN angle but the first; keep them all
-    _, idx = np.unique(ds[first_angle], return_index=True, equal_nan=False)
+    _, idx = np.unique(
+        ds[first_angle].values[order], return_index=True, equal_nan=False
+    )
     if len(idx) < len(ds[first_angle]):
         # todo:
         # if times have been calculated with wrong number of rays
         # (ODIM_H5, we would need to recalculate the times
         # how should we find out?
-        ds = ds.isel({first_angle: np.sort(idx)})
+        ds = ds.isel({first_angle: np.sort(order[idx])})
 
     return ds
 
@@ -256,6 +270,7 @@ def reindex_angle(
 ):
     """Reindex along first angle.
 
+    Rays flagged in ``antenna_transition`` are not part of the scan and are left out.
     Duplicate rays are removed first, see :py:func:`remove_duplicate_rays`.
     Missing values will be filled by variable's ``_FillValue``.
 
@@ -305,7 +320,7 @@ def reindex_angle(
         dtype=ds[first_angle].dtype,
     )
 
-    ds = remove_duplicate_rays(ds).sortby(first_angle)
+    ds = remove_duplicate_rays(_scan_rays(ds)).sortby(first_angle)
     ds = _reindex_angle(ds, ang, tolerance, method=method)
 
     # check secondary angle coordinate (no nan)
@@ -391,12 +406,10 @@ def _sector_limits(ds, first_angle, angle_res):
     The edges hold every measured ray and are multiples of ``angle_res``. A sector
     that covers the full circle (a ray at either end may miss) goes from 0 to 360.
     The direction is the net travel from the first to the last measured ray, so
-    the antenna may turn around within the sweep. Rays without time and rays
-    flagged in ``antenna_transition`` are not part of the scan and are left out.
+    the antenna may turn around within the sweep. Rays without time are not part
+    of the scan and are left out.
     """
     measured = ds.time.notnull().values & np.isfinite(ds[first_angle].values)
-    if "antenna_transition" in ds.variables:
-        measured &= ds["antenna_transition"].values != 1
     order = np.argsort(ds.time.values[measured], kind="stable")
     path = ds[first_angle].values[measured][order].astype("float64")
     if first_angle == "azimuth":
@@ -433,8 +446,10 @@ def extract_angle_parameters(ds):
     Returns
     -------
     angle_dict : dict
-        Dictionary with parameters. The angle and time ranges, ``a1gate`` and the
-        ``*_are_unique`` checks describe all rays of ``ds``. The angle parameters
+        Dictionary with parameters. Rays flagged in ``antenna_transition`` are not
+        part of the scan and are left out of all of them, ``a1gate_idx`` counts
+        the remaining rays. The angle and time ranges, ``a1gate`` and the
+        ``*_are_unique`` checks describe all scan rays. The angle parameters
         from ``uniform_angle_spacing`` on are estimated without duplicate rays,
         see :py:func:`remove_duplicate_rays`. ``angle_res`` is always positive,
         the sweep direction is ``direction`` (1 for clockwise or ascending, -1
@@ -443,7 +458,7 @@ def extract_angle_parameters(ds):
         ``expected_number_rays``. For ``sector``, ``manual_ppi`` and
         ``manual_rhi`` sweeps the start and stop angle hold every measured ray
         and ``direction`` is the net travel of the rays in time order, rays
-        without time or flagged in ``antenna_transition`` left out.
+        without time left out.
 
     Raises
     ------
@@ -454,6 +469,7 @@ def extract_angle_parameters(ds):
         azimuth as its first dimension.
     """
     angle_dict = {}
+    ds = _scan_rays(ds)
 
     # 1. get primary and secondary angle (az/el)
     first_angle = get_primary_angle(ds)
@@ -497,7 +513,7 @@ def extract_angle_parameters(ds):
     angle_dict.update(a1gate_idx=a1gate_idx, a1gate_val=a1gate_val)
 
     # duplicate rays would skew the angle parameters below; sector edges take all
-    # rays, the first stored copy of an angle may be an antenna transition ray
+    # rays
     rays = ds
     if not angles_are_unique:
         ds = remove_duplicate_rays(ds)

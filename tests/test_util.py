@@ -772,6 +772,45 @@ def test_extract_angle_parameters_real_sector(file_store, closing, name, start, 
     out = util.reindex_angle(ds, *_limits(angle_dict))
     assert out.sizes["azimuth"] == expected
     assert out.time.notnull().all()
+    # no cell holds a transition ray (#592)
+    flagged = ds.time.values[ds.antenna_transition.values == 1]
+    assert flagged.size
+    assert not np.isin(out.time.values, flagged).any()
+    np.testing.assert_allclose(out.elevation, ds.sweep_fixed_angle, atol=0.2)
+
+
+def test_reindex_angle_real_rhi_leaves_out_antenna_transition(file_store, closing):
+    # DOW8 RHI from 2 to 70 degrees, the transition rays before it start at 0
+    name = "cfrad.20211011_223602.712_to_20211011_223612.091_DOW8_RHI.nc"
+    ds = closing(
+        xr.open_dataset(file_store.fetch(name), engine="cfradial1", group="sweep_0")
+    )
+    angle_dict = util.extract_angle_parameters(ds)
+    assert _limits(angle_dict) == [2, 70, 0.5, 1]
+    out = util.reindex_angle(ds, *_limits(angle_dict))
+    flagged = ds.time.values[ds.antenna_transition.values == 1]
+    assert flagged.size
+    assert not np.isin(out.time.values, flagged).any()
+    np.testing.assert_allclose(out.azimuth, ds.sweep_fixed_angle, atol=0.2)
+
+
+def test_reindex_angle_hpl_rhi_keeps_rays(hpl_file1, closing):
+    # every ray of an RHI changes elevation, none is a transition ray (#594)
+    ds = closing(xr.open_dataset(hpl_file1, engine="hpl", group="sweep_0"))
+    ds = ds.swap_dims(azimuth="elevation").assign_coords(sweep_mode="rhi")
+    out = util.reindex_angle(ds, *_limits(util.extract_angle_parameters(ds)))
+    assert out.sizes["elevation"] == 360
+    assert out.time.notnull().all()
+
+
+def test_remove_duplicate_rays_keeps_scan_ray():
+    # stored first, the transition rays pass 10.5 to 19.5 degrees, where the scan
+    # has rays too, and 200.75 degrees, where it has none
+    azimuth = np.r_[np.arange(10.5, 20), 200.75, np.arange(0.5, 360)]
+    flagged = np.arange(azimuth.size) < 11
+    ds = _ppi(azimuth=azimuth).assign(antenna_transition=("azimuth", flagged))
+    out = util.remove_duplicate_rays(ds)
+    xr.testing.assert_identical(out, ds.isel(azimuth=slice(10, None)))
 
 
 @pytest.mark.parametrize("low", [-0.25, -0.1, 0])
