@@ -335,6 +335,21 @@ def test_parity_undecoded_1byte_types(
     _assert_sweep_parity(ds.dataset, eager.dataset)
 
 
+def test_parity_undecoded_int16_type(iris1_file, local_registry, monkeypatch, closing):
+    """DB_FLAGS is declared int16 and no test file holds it: read the DB_VEL2
+    words of a file, which reach past 0x8000, as if they were."""
+    monkeypatch.setitem(
+        SIGMET_DATA_TYPES,
+        _CODE_BY_NAME["DB_VEL2"],
+        SIGMET_DATA_TYPES[_CODE_BY_NAME["DB_FLAGS"]],
+    )
+    ds = _open_tree(IrisParser()(f"file://{iris1_file}", local_registry))["sweep_0"]
+    eager = closing(open_iris_datatree(iris1_file, sweep=[0]))["sweep_0"]
+    assert ds["DB_FLAGS"].dtype == eager["DB_FLAGS"].dtype == np.int16
+    assert (eager["DB_FLAGS"] < 0).any()  # words >= 0x8000
+    _assert_sweep_parity(ds.dataset, eager.dataset)
+
+
 def test_parity_surgavere_16bit(s16_store, s16_truth):
     """All-16-bit volume with DB_XHDR and a missing ray: the full
     iris_mapping gives the *2 types their CfRadial names, XHDR is framing

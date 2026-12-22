@@ -49,6 +49,7 @@ from virtualizarr.manifests import (
 from virtualizarr.manifests.utils import create_v3_array_metadata
 
 from xradar.io.backends.iris import (
+    SIGMET_DATA_TYPES,
     _dual_prf_factor,
     _elevation_centers,
     _moment_cf_attrs,
@@ -200,6 +201,10 @@ def _sweep_group(
                 f"bits_per_bin={dth.bits_per_bin}"
             )
         dtype = np.dtype("uint8") if dth.bits_per_bin == 8 else np.dtype("uint16")
+        entry = SIGMET_DATA_TYPES.get(dth.type_code, {})
+        if dth.bits_per_bin == 16 and not entry.get("func"):
+            # undecoded words keep the eager table's dtype (DB_FLAGS: int16)
+            dtype = np.dtype(entry.get("dtype", "int16"))
         # numpy flag arrays (HydroClass) become JSON lists for zarr.json
         cf_attrs = to_json_safe(_moment_cf_attrs(dth.type_name, echo_class_identifiers))
         attrs: dict = {

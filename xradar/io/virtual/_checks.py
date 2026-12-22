@@ -91,16 +91,17 @@ def _as_int(fill_value) -> int:
 def check_output(dtype, fill_value, out_shape) -> tuple[np.dtype, int]:
     """Validate the array a moment is decoded into; return (dtype, fill).
 
-    Moments are raw ``uint8``/``uint16`` words, the fill an integer inside
-    the dtype's range, and the shape a non-empty ``(rays, gates)``.
+    Moments are raw ``uint8``/``uint16``/``int16`` words, the
+    fill an integer inside the dtype's range, and the shape a non-empty
+    ``(rays, gates)``.
     Anything else in an array's metadata is out of contract and raises
     ``ValueError`` (what the radish fast path refuses too), rather than
     decoding into wrapped or truncated values.
     """
     dtype = np.dtype(dtype)
-    if dtype.kind != "u" or dtype.itemsize not in (1, 2) or not dtype.isnative:
+    if dtype not in (np.uint8, np.uint16, np.int16) or not dtype.isnative:
         raise ValueError(
-            f"radar moments decode into native uint8/uint16 arrays, not {dtype}"
+            f"radar moments decode into native uint8/uint16/int16 arrays, not {dtype}"
         )
     fill = _as_int(fill_value)
     info = np.iinfo(dtype)

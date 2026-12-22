@@ -415,7 +415,7 @@ def test_fill_value_must_be_an_integer(fill):
 @pytest.mark.parametrize(
     "dtype, fill, shape, match",
     [
-        ("int16", 0, (2, 3), "uint8/uint16"),
+        ("int8", 0, (2, 3), "uint8/uint16"),
         (">u2", 0, (2, 3), "uint8/uint16"),
         ("uint32", 0, (2, 3), "uint8/uint16"),
         ("uint8", 256, (2, 3), "not a valid uint8"),
