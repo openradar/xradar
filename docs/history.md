@@ -2,7 +2,7 @@
 
 ## Development (unreleased)
 
-* FIX: ``open_imd_datatree`` and ``open_datatree`` with a list of files and ``engine="imd"`` accept ``sweep`` (only ``None``, ``0`` or ``"sweep_0"``, as ``engine="imd"`` does) instead of passing it to the netCDF4 backend ({issue}`627`) by [@Cherith1222](https://github.com/Cherith1222)
+* FIX: ``open_imd_datatree`` and ``xd.open_datatree`` with ``engine="imd"`` and a list of files accept ``sweep``, which selects sweeps of the combined volume (``sweep=1`` is ``sweep_1`` of the full volume), instead of passing it to the netCDF4 backend; for a single file only ``0`` or ``"sweep_0"`` is valid. The arguments of the reader are also accepted in ``backend_kwargs`` ({issue}`627`, {pull}`XXX`) by [@Cherith1222](https://github.com/Cherith1222) and [@aladinor](https://github.com/aladinor)
 * DOC: IRIS HydroClass (``DB_HCLASS``, ``DB_HCLASS2``): document the reserved words for "area not scanned" (255 / 65535) and "no data" (0) ({issue}`629`, {pull}`632`) by [@aladinor](https://github.com/aladinor)
 * DOC: NEXRAD Level II docstrings explain that ``sweep=`` selects recorded cuts and ``group=`` output groups ({issue}`616`, {pull}`620`) by [@aladinor](https://github.com/aladinor)
 * TST: NEXRAD Level 2 native range groups: tests for closing the file when an open creates no sweep group, for ``nexrad_elevation_number`` staying off the root, and for the nominal angle resolution of a split cut in pad mode ({issue}`617`, {pull}`621`) by [@aladinor](https://github.com/aladinor)
