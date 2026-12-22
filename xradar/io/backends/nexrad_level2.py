@@ -212,6 +212,11 @@ RANGE_FOLDED = 1
 #: CFP codes 0-7 are flags (filter not applied, point filter, dual pol
 #: only, reserved), its data start at 8 (Table XVII-I, note 30)
 CFP_FIRST_DATA = 8
+CFP_FLAGS = {
+    0: "clutter_filter_not_applied",
+    1: "point_clutter_filter_applied",
+    2: "dual_pol_variables_filtered_only",
+}
 
 # NEXRAD Level II file structures and sizes
 # The deails on these structures are documented in:
@@ -1993,9 +1998,8 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
     def open_store_variable(self, name, var):
         dim = "azimuth"
 
-        data = indexing.LazilyOuterIndexedArray(
-            NexradLevel2ArrayWrapper(self, name, var)
-        )
+        array = NexradLevel2ArrayWrapper(self, name, var)
+        data = indexing.LazilyOuterIndexedArray(array)
         encoding = {"group": self._sweep_number, "source": self._filename}
 
         mname = nexrad_mapping.get(name, name)
@@ -2005,6 +2009,10 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
         attrs["add_offset"] = -var["offset"] / var["scale"]
         # below threshold (and range folded, see NexradLevel2ArrayWrapper)
         attrs["_FillValue"] = BELOW_THRESHOLD
+        # the raw codes keep the clutter filter flags: describe them (note 30)
+        if name == "CFP" and not array.mask_range_folded:
+            attrs["flag_values"] = np.array(list(CFP_FLAGS), dtype=array.dtype.type)
+            attrs["flag_meanings"] = " ".join(CFP_FLAGS.values())
         attrs["coordinates"] = (
             "elevation azimuth range latitude longitude altitude time"
         )

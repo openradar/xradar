@@ -1271,6 +1271,39 @@ def test_nexradlevel2_mask_cfp_flags(nexradlevel2_ldm_stride_file, closing):
     assert float(ds.CCORH.min()) >= 0.0
 
 
+def test_nexradlevel2_raw_cfp_codes_describe_clutter_filter(
+    nexradlevel2_ldm_stride_file, tmp_path, closing
+):
+    """Raw CFP codes name the filter flags (ICD Table XVII-I, note 30)."""
+    kwargs = {"engine": "nexradlevel2", "group": "sweep_0"}
+    path = nexradlevel2_ldm_stride_file
+    raw = closing(open_dataset(path, mask_and_scale=False, **kwargs))
+    ds = closing(open_dataset(path, **kwargs))
+    attrs = raw.CCORH.attrs
+    assert attrs["flag_values"].tolist() == [0, 1, 2]
+    assert attrs["flag_values"].dtype == raw.CCORH.dtype
+    assert attrs["flag_meanings"].split() == [
+        "clutter_filter_not_applied",
+        "point_clutter_filter_applied",
+        "dual_pol_variables_filtered_only",
+    ]
+    # a second fill value would warn on decoding and block writing
+    assert "missing_value" not in attrs
+    # the default open masks all flags, there is no code left to describe
+    assert not {"flag_values", "flag_meanings"} & set(ds.CCORH.attrs)
+
+    # raw and decoded raw codes can be written
+    cfp = raw[["CCORH"]].drop_attrs(deep=False)
+    cfp.to_netcdf(tmp_path / "raw.nc")
+    xarray.decode_cf(cfp).to_netcdf(tmp_path / "decoded.nc")
+    with open_dataset(tmp_path / "raw.nc", mask_and_scale=False) as written:
+        np.testing.assert_array_equal(written.CCORH, raw.CCORH)
+        assert written.CCORH.attrs["flag_values"].tolist() == [0, 1, 2]
+    # masked by hand, see docs/importers.md
+    masked = xarray.decode_cf(cfp.where(cfp.CCORH >= 8)).CCORH
+    np.testing.assert_allclose(masked, ds.CCORH)
+
+
 def test_open_nexradlevel2_datatree_optional_groups(nexradlevel2_file):
     """Test that optional_groups=True includes metadata subgroups."""
     dtree = open_nexradlevel2_datatree(

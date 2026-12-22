@@ -247,6 +247,20 @@ raw = xr.open_dataset(filename, engine="nexradlevel2", group="sweep_1", mask_and
 range_folded = raw.VRADH == 1
 ```
 
+The low codes of ``CCORH`` (clutter filter power removed) are flags: clutter
+filter not applied (``0``), point clutter filter applied (``1``) and only the
+dual pol variables filtered (``2``). Code ``0`` is also the ``_FillValue``, and
+``3`` to ``7`` are reserved (ICD 2620002AA, Table XVII-I, note 30). All of them
+are ``NaN`` by default. With ``mask_and_scale=False`` the codes ``0`` to ``2`` are
+described with ``flag_values`` and ``flag_meanings``. xarray does not mask
+``flag_values``: decoding the raw codes yourself still gives -7 and -6 at the
+codes ``1`` and ``2``. Mask them first:
+
+```python
+raw = xr.open_dataset(filename, engine="nexradlevel2", group="sweep_0", mask_and_scale=False)
+ccorh = xr.decode_cf(raw[["CCORH"]].where(raw.CCORH >= 8)).CCORH
+```
+
 ### open_nexradlevel2_datatree
 
 With {func}`~xradar.io.backends.nexrad_level2.open_nexradlevel2_datatree`
