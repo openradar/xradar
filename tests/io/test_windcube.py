@@ -27,6 +27,7 @@ from tests.windcube_data import (
     DBS_RNG,
     GATES,
     PPI_AZ,
+    write_default_file,
     write_root,
     write_sweep,
     write_windcube,
@@ -115,6 +116,51 @@ def test_open_windcube_rhi(windcube_file):
         assert rws.attrs["long_name"] == "radial_wind_speed"
 
 
+def test_open_windcube_rhi_unfolded_direction(windcube_file):
+    # (az 270, el 45) and (az 90, el 135) are the same direction: the unfolded
+    # rays are in the plane of the fixed angle, so x goes from + through 0 to -
+    with xd.open_datatree(windcube_file, engine="windcube") as dtree:
+        ds = dtree["sweep_0"].to_dataset()
+        np.testing.assert_allclose(ds.azimuth.values, 90.0)
+        x = np.cos(np.deg2rad(ds.elevation.values)) * np.sin(
+            np.deg2rad(ds.azimuth.values)
+        )
+        np.testing.assert_allclose(x, np.cos(np.deg2rad(ds.elevation.values)))
+        assert x[0] > 0 > x[-1]
+        assert np.all(np.diff(x) < 0)
+
+
+def test_windcube_unfold_rhi_keeps_direction():
+    ds = xr.Dataset(
+        {
+            "azimuth": ("time", np.array([90.0, 270.0])),
+            "elevation": ("time", np.array([45.0, 45.0])),
+        }
+    )
+    out = _unfold_rhi(ds, 90.0)
+    np.testing.assert_allclose(out.azimuth, [90.0, 90.0])
+    np.testing.assert_allclose(out.elevation, [45.0, 135.0])
+
+
+def test_open_windcube_instrument_type_is_lidar(windcube_file):
+    with xd.open_datatree(windcube_file, engine="windcube") as dtree:
+        assert str(dtree.to_dataset().instrument_type.values) == "lidar"
+
+
+def test_open_windcube_mask_and_scale(tmp_path):
+    path = write_default_file(tmp_path / "fill.nc")
+    with h5netcdf.File(path, "a") as f:
+        rws = f["Sweep_7-3"]["radial_wind_speed"]
+        rws.attrs["_FillValue"] = np.float64(-999.0)
+        rws[0, 0] = -999.0
+    with xd.open_datatree(path, engine="windcube") as dtree:
+        assert np.isnan(dtree["sweep_3"].to_dataset().radial_wind_speed.values).any()
+    with xd.open_datatree(path, engine="windcube", mask_and_scale=False) as dtree:
+        values = dtree["sweep_3"].to_dataset().radial_wind_speed.values
+        assert not np.isnan(values).any()
+        assert (values == -999.0).any()
+
+
 def test_open_windcube_ray_dim_time(windcube_file):
     with xd.open_datatree(windcube_file, engine="windcube", ray_dim="time") as dtree:
         ds = dtree["sweep_0"].to_dataset()
@@ -199,14 +245,31 @@ def test_open_windcube_sweep_selection_negative(windcube_file):
         xd.open_datatree(windcube_file, engine="windcube", sweep=-1)
 
 
+def _is_lazy(variable):
+    """True if the data is not loaded: the innermost array is not an ndarray.
+
+    ``variable._data`` is never an ndarray itself, xarray wraps it, so unwrap
+    down to the backend array.
+    """
+    data = variable.variable._data
+    while hasattr(data, "array"):
+        data = data.array
+    return not isinstance(data, np.ndarray)
+
+
+def test_is_lazy_helper_sees_loaded_data(windcube_file):
+    with xr.open_dataset(windcube_file, engine="windcube", group="sweep_3") as ds:
+        assert _is_lazy(ds.radial_wind_speed)
+        assert not _is_lazy(ds.radial_wind_speed.load())
+
+
 def test_open_windcube_is_lazy(windcube_file):
     with xr.open_dataset(windcube_file, engine="windcube", group="sweep_3") as ds:
         for name in ("radial_wind_speed", "cnr"):
-            assert not isinstance(ds[name].variable._data, np.ndarray), name
+            assert _is_lazy(ds[name]), name
     with xd.open_datatree(windcube_file, engine="windcube") as dtree:
         for sweep in _sweeps(dtree):
-            data = dtree[sweep].to_dataset().radial_wind_speed.variable._data
-            assert not isinstance(data, np.ndarray), sweep
+            assert _is_lazy(dtree[sweep].to_dataset().radial_wind_speed), sweep
         # values are right once loaded: the second DBS part has the last ray
         np.testing.assert_array_equal(
             dtree["sweep_2"].to_dataset().radial_wind_speed.values,
@@ -265,6 +328,8 @@ def test_windcube_unfold_rhi_one_sided():
     [
         ("volume", np.arange(0, 360, 10.0), 20.0, "azimuth_surveillance"),
         ("ppi", np.arange(0, 90, 10.0), 20.0, "sector"),
+        # a VAD of 8 beams over three turns repeats its azimuths
+        ("vad", np.tile(np.arange(0, 360, 45.0), 3), 60.0, "azimuth_surveillance"),
         # full circle with a few dropped rays is no sector
         (
             "volume",
@@ -541,5 +606,5 @@ def test_open_windcube_real_file(name, closing):
         assert dict(ds.radial_wind_speed.sizes) == sizes
         assert ds.sweep_mode.item() == mode
         assert ds.sweep_fixed_angle.item() == angle
-        assert not isinstance(ds.radial_wind_speed.variable._data, np.ndarray)
+        assert _is_lazy(ds.radial_wind_speed)
         assert ds.time.dtype.kind == "M"

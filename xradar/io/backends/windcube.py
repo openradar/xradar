@@ -158,7 +158,8 @@ def _cfradial_sweep_mode(mode, azimuth, elevation):
         )
     # full circle unless a gap exceeds both twice the typical azimuth spacing
     # and 30 degrees (a few dropped rays don't make a sector)
-    az = np.sort(np.asarray(azimuth) % 360)
+    # (turns of a VAD repeat the azimuths: use each azimuth once)
+    az = np.unique(np.asarray(azimuth) % 360)
     gaps = np.diff(np.concatenate([az, az[:1] + 360]))
     if gaps.size > 1 and gaps.max() <= max(2 * np.median(gaps), 30.0) + 1e-6:
         return "azimuth_surveillance"
@@ -181,13 +182,19 @@ def _unfold_rhi(ds, fixed_angle):
     """Unfold an over-the-top RHI into elevations from 0 to 180 degrees.
 
     Rays measured at the opposite azimuth (``fixed_angle + 180``) get the
-    elevation ``180 - elevation``; the measured azimuths are kept.
+    elevation ``180 - elevation`` and the azimuth ``azimuth - 180``, so that
+    they point in the same direction as measured and all rays of the sweep
+    are in the plane of the fixed angle.
     """
     opposite = np.abs(((ds.azimuth.values - fixed_angle) + 180) % 360 - 180) > 90
     if not opposite.any():
         return ds
     elevation = np.where(opposite, 180.0 - ds.elevation.values, ds.elevation.values)
-    return ds.assign(elevation=ds.elevation.copy(data=elevation))
+    azimuth = np.where(opposite, (ds.azimuth.values - 180.0) % 360, ds.azimuth.values)
+    return ds.assign(
+        elevation=ds.elevation.copy(data=elevation),
+        azimuth=ds.azimuth.copy(data=azimuth),
+    )
 
 
 def _fill_masked_gates(row):
@@ -261,11 +268,12 @@ def _decode_times(ds, **decoders):
     return xr.decode_cf(ds, **decoders)
 
 
-def _open_tree(filename_or_obj):
+def _open_tree(filename_or_obj, mask_and_scale=True):
     """Open the file lazily, the caller closes it."""
     return xr.open_datatree(
         filename_or_obj,
         engine="h5netcdf",
+        mask_and_scale=mask_and_scale,
         decode_times=False,
         decode_timedelta=False,
         # the returned datasets are cached by xarray's open_datatree already
@@ -507,7 +515,7 @@ class WindCubeBackendEntrypoint(BackendEntrypoint):
             use_cftime,
             decode_timedelta,
         )
-        tree = _open_tree(filename_or_obj)
+        tree = _open_tree(filename_or_obj, mask_and_scale)
         try:
             sweeps, root = _scan_tree(tree, filename_or_obj, decoders)
             if not sweeps:
@@ -559,7 +567,7 @@ class WindCubeBackendEntrypoint(BackendEntrypoint):
             use_cftime,
             decode_timedelta,
         )
-        tree = _open_tree(filename_or_obj)
+        tree = _open_tree(filename_or_obj, mask_and_scale)
         try:
             sweeps, root = _scan_tree(tree, filename_or_obj, decoders)
             if not sweeps:
@@ -578,9 +586,12 @@ class WindCubeBackendEntrypoint(BackendEntrypoint):
                 # the file is closed with the tree (once, whichever node closes)
                 ds.set_close(tree._close)
                 ls_ds.append(ds)
-            return _build_groups_dict(
+            groups = _build_groups_dict(
                 ls_ds, optional=optional, optional_groups=optional_groups
             )
+            # a Doppler lidar, the root builder assumes a radar
+            groups["/"]["instrument_type"] = xr.Variable((), "lidar")
+            return groups
         except Exception:
             tree.close()
             raise
