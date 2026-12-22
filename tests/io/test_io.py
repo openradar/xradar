@@ -752,18 +752,46 @@ def test_odim_roundtrip(odim_file2, temp_file, compression, compression_opts, cl
         xr.testing.assert_equal(dtree[d0].dataset, dtree2[d1].dataset)
 
 
-def test_write_odim_keeps_undetect(odim_file3, temp_file, closing):
-    # the reader keeps ``_Undetect`` in the attrs (#693)
+def _odim_nodata_undetect(filename):
+    """Return (nodata, undetect) of the first sweep, by quantity."""
+    with h5py.File(filename) as h5:
+        data = [g["what"].attrs for g in h5["dataset1"].values() if "data" in g]
+        return {w["quantity"]: (w["nodata"], w["undetect"]) for w in data}
+
+
+def test_write_odim_keeps_undetect(odim_file, odim_file3, temp_file, closing):
+    # odim_file: undetect == nodata, and CLASS with gain 1 and offset 0 (#693)
+    for filename, mask_and_scale in [
+        (odim_file, True),
+        (odim_file3, True),
+        (odim_file3, False),
+    ]:
+        dtree = closing(
+            open_odim_datatree(filename, sweep=[0], mask_and_scale=mask_and_scale)
+        )
+        xradar.io.to_odim(dtree, temp_file, source="NOD:xxxxx")
+        assert _odim_nodata_undetect(temp_file) == _odim_nodata_undetect(filename)
+
+
+def test_write_odim_changed_moment_drops_undetect(odim_file3, temp_file, closing):
+    # the raw undetect of the source has no meaning in another packing (#693)
     dtree = closing(open_odim_datatree(odim_file3, sweep=[0]))
+    ds = dtree["sweep_0"].to_dataset()
+    packing = {"dtype": np.dtype("int16"), "scale_factor": 0.01, "_FillValue": -32768}
+    ds["DBZH"] = ds["DBZH"] + 1
+    ds["DBZH"].encoding = packing
+    ds["VRADH"].encoding = packing
+    dtree["sweep_0"] = xr.DataTree(ds)
     xradar.io.to_odim(dtree, temp_file, source="NOD:xxxxx")
-    what = []
-    for path in [odim_file3, temp_file]:
-        with h5py.File(path) as h5:
-            data = [g["what"].attrs for g in h5["dataset1"].values() if "data" in g]
-            what.append(
-                {w["quantity"]: (w["nodata"], w["undetect"]) for w in data},
-            )
-    assert what[1] == what[0]
+    what = _odim_nodata_undetect(temp_file)
+    assert what[b"DBZH"] == what[b"VRADH"] == (-32768, 32767)
+
+
+def test_write_odim_gamic_undetect(gamic_file, temp_file, closing):
+    # raw 0 is nodata and undetect, 255 and 65535 are measured values
+    dtree = closing(open_gamic_datatree(gamic_file, sweep=[9]))
+    xradar.io.to_odim(dtree, temp_file, source="NOD:xxxxx")
+    assert set(_odim_nodata_undetect(temp_file).values()) == {(0, 0)}
 
 
 def test_odim_optional_how(odim_file2, make_temp_file, closing):
