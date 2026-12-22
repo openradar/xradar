@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: the CfRadial2 reader adds no ``units`` attribute to a decoded ``time``, so the tree can be written with ``to_netcdf`` and ``to_cfradial1`` again; with ``decode_times=False`` ``time`` keeps the units of the file instead of getting "seconds since 1970-01-01" ({issue}`687`, {pull}`XXX`) by [@aladinor](https://github.com/aladinor)
 * DOC: IRIS HydroClass (``DB_HCLASS``, ``DB_HCLASS2``): document the reserved words for "area not scanned" (255 / 65535) and "no data" (0) ({issue}`629`, {pull}`632`) by [@aladinor](https://github.com/aladinor)
 * DOC: NEXRAD Level II docstrings explain that ``sweep=`` selects recorded cuts and ``group=`` output groups ({issue}`616`, {pull}`620`) by [@aladinor](https://github.com/aladinor)
 * TST: NEXRAD Level 2 native range groups: tests for closing the file when an open creates no sweep group, for ``nexrad_elevation_number`` staying off the root, and for the nominal angle resolution of a split cut in pad mode ({issue}`617`, {pull}`621`) by [@aladinor](https://github.com/aladinor)

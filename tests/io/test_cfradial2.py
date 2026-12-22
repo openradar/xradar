@@ -584,6 +584,18 @@ def test_cfradial2_reader_string_time_coverage_has_no_units(cfradial2_file):
                 assert "units" not in dtree.dataset[name].attrs
 
 
+def test_cfradial2_reader_time_units(file_store, tmp_path):
+    filename = file_store.fetch("cfrad2.20080604_002217_000_SPOL_v36_SUR.nc")
+    # decoded time keeps "units" in the encoding only, else it can't be written
+    with xd.open_datatree(filename, engine="cfradial2") as dtree:
+        assert "units" not in dtree["sweep_0"]["time"].attrs
+        dtree.to_netcdf(tmp_path / "out.nc")
+    # undecoded time keeps the units of the file
+    with xd.open_datatree(filename, engine="cfradial2", decode_times=False) as dtree:
+        units = dtree["sweep_0"]["time"].attrs["units"]
+        assert units == "seconds since 2008-06-04T00:15:03+00:00"
+
+
 def test_cfradial2_root_attrs_only_time_coverage_gets_string_time_attrs():
     # string typed variables other than time_coverage_* keep their own attributes
     ds = xr.Dataset(
