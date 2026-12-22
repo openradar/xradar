@@ -200,6 +200,7 @@ def to_odim(
     grps = list(dtree.match("sweep_*"))
 
     # check all sweeps before the file is created
+    has_moments = False
     for grp in grps:
         ds = dtree[grp].to_dataset(inherit="all_coords")
         if not np.issubdtype(ds.time.dtype, np.datetime64):
@@ -208,11 +209,12 @@ def to_odim(
                 f"{ds.time.dtype}. Open the file with decode_times=True."
             )
         dim0 = "elevation" if ds.sweep_mode == "rhi" else "azimuth"
-        if not any({dim0, "range"} == set(var.dims) for var in ds.values()):
-            raise ValueError(
-                f"{grp}: no variable with dimensions ({dim0}, range), "
-                "to_odim has no moments to write."
-            )
+        has_moments |= any({dim0, "range"} == set(var.dims) for var in ds.values())
+    if not has_moments:
+        raise ValueError(
+            "to_odim writes variables on (azimuth, range) or (elevation, range), "
+            "but no sweep has one; open a CfRadial2 file with ray_dim='auto'."
+        )
 
     h5 = h5py.File(filename, "w")
 
