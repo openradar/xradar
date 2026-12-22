@@ -172,6 +172,15 @@ metadata. Finally, the xarray machinery returns a {py:class}`xarray:xarray.Datas
 with wanted group (eg. ``0``). Depending on the used backend kwargs several
 more functions are applied on that {py:class}`xarray:xarray.Dataset`.
 
+HydroClass data (``DB_HCLASS``, ``DB_HCLASS2``) is kept as stored, including the
+two reserved words (IRIS Programming Guide 4.4.14, 4.4.15): 0 is "no data" and
+all-ones (255 / 65535) is "area not scanned". All-ones also matches CF flags such
+as ``precip_heavy_precipitation``, so mask it before reading the flags:
+
+```python
+hclass = ds.DB_HCLASS2.where(ds.DB_HCLASS2 != 65535)  # 255 for DB_HCLASS
+```
+
 ### open_iris_datatree
 
 With {func}`~xradar.io.backends.iris.open_iris_datatree` all groups (eg. ``1``)

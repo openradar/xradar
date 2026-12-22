@@ -48,10 +48,10 @@ def test_open_cfradial1_datatree(cfradial1_file, closing):
     # root vars
     rvars = dtree.data_vars
     assert rvars["volume_number"] == 36
-    assert rvars["platform_type"] == b"fixed"
-    assert rvars["instrument_type"] == b"radar"
-    assert rvars["time_coverage_start"] == b"2008-06-04T00:15:03Z"
-    assert rvars["time_coverage_end"] == b"2008-06-04T00:22:17Z"
+    assert rvars["platform_type"] == "fixed"
+    assert rvars["instrument_type"] == "radar"
+    assert rvars["time_coverage_start"] == "2008-06-04T00:15:03Z"
+    assert rvars["time_coverage_end"] == "2008-06-04T00:22:17Z"
     # station coords are now coordinates on root, not data_vars
     rcoords = dtree.dataset.coords
     np.testing.assert_almost_equal(rcoords["latitude"].values, np.array(22.526699))
@@ -1044,10 +1044,10 @@ def test_cfradial_n_points_file(cfradial1n_file, closing):
     # root vars
     rvars = dtree.data_vars
     assert rvars["volume_number"] == 1
-    assert rvars["platform_type"] == b"fixed"
-    assert rvars["instrument_type"] == b"radar"
-    assert rvars["time_coverage_start"] == b"2024-05-22T16:00:47Z"
-    assert rvars["time_coverage_end"] == b"2024-05-22T16:03:20Z"
+    assert rvars["platform_type"] == "fixed"
+    assert rvars["instrument_type"] == "radar"
+    assert rvars["time_coverage_start"] == "2024-05-22T16:00:47Z"
+    assert rvars["time_coverage_end"] == "2024-05-22T16:03:20Z"
     # station coords are now coordinates on root, not data_vars
     rcoords = dtree.dataset.coords
     np.testing.assert_almost_equal(rcoords["latitude"].values, np.array(45.6272661))
