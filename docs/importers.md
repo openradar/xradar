@@ -204,6 +204,8 @@ Each sweep carries the ``nyquist_velocity`` (m s-1) and ``unambiguous_range``
 radar data header (MSG_1). Both are along the ray dimension, as in CfRadial,
 because the PRF can change between azimuth sectors of one sweep. Use e.g.
 ``ds.nyquist_velocity.max()`` for a single value.
+``select_sweep_dataset_vars(..., optional_metadata=True)`` and
+``resample_coord`` no longer carry them; select them by name.
 
 One NEXRAD elevation cut can record reflectivity, radial velocity and spectrum
 width on different range grids. The reader puts moments with the same first

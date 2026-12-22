@@ -12,6 +12,7 @@ import os
 import struct
 import warnings
 from collections import OrderedDict
+from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import numpy as np
@@ -1164,10 +1165,12 @@ def test_open_nexradlevel2_msg1_datatree(nexradlevel2_msg1_file):
     [(0, 8.81, 466000.0), (1, 35.09, 117000.0), (9, 29.97, 137000.0)],
 )
 def test_nexradlevel2_nyquist_unambiguous_range(
-    nexradlevel2_file, sweep, nyquist, unambiguous_range
+    nexradlevel2_file, sweep, nyquist, unambiguous_range, closing
 ):
     """Nyquist velocity and unambiguous range from the MSG_31 RAD block."""
-    ds = open_dataset(nexradlevel2_file, engine="nexradlevel2", group=f"sweep_{sweep}")
+    ds = closing(
+        open_dataset(nexradlevel2_file, engine="nexradlevel2", group=f"sweep_{sweep}")
+    )
     for name in ("nyquist_velocity", "unambiguous_range"):
         assert ds[name].dims == ds.elevation.dims == ("azimuth",)
         assert ds[name].dtype == "float64"
@@ -1183,7 +1186,9 @@ def test_nexradlevel2_nyquist_unambiguous_range(
         rad = nex.msg_31_data_header[sweep]["msg_31_data_header"]["RAD"]
         np.testing.assert_allclose(ds.nyquist_velocity, rad["nyquist_vel"] / 100.0)
 
-    dtree = xd.open_datatree(nexradlevel2_file, sweep=[sweep], engine="nexradlevel2")
+    dtree = closing(
+        xd.open_datatree(nexradlevel2_file, sweep=[sweep], engine="nexradlevel2")
+    )
     xarray.testing.assert_identical(
         dtree[f"sweep_{sweep}"].dataset.nyquist_velocity.variable,
         ds.nyquist_velocity.variable,
@@ -1242,6 +1247,30 @@ def test_nexradlevel2_sector_prf(nexrad_chunks_klot, ray_dim, dim):
         np.testing.assert_allclose(ds[name], np.where(sector, inside, outside))
 
 
+@pytest.mark.parametrize("sweeps", [[0], [0, 1]])
+def test_nexradlevel2_sector_prf_to_cfradial1(
+    nexrad_chunks_klot, tmp_path, closing, sweeps
+):
+    """to_cfradial1 keeps the values of every ray (#642)."""
+    volume = _patch_rad_blocks(nexrad_chunks_klot[:13], _second_prf)
+    dtree = xd.open_datatree(volume, sweep=sweeps, engine="nexradlevel2")
+    path = tmp_path / "cfradial1.nc"
+    xd.io.to_cfradial1(dtree, path)
+    result = closing(xd.open_datatree(path, engine="cfradial1"))
+    # values outside the patched sector, per sweep
+    outside = [(8.32, 467000.0), (33.21, 117000.0)]
+    for sweep, (nyquist, unambiguous_range) in zip(sweeps, outside):
+        ds = result[f"sweep_{sweep}"].dataset
+        sector = ((ds.azimuth >= 90) & (ds.azimuth < 180)).values
+        assert 0 < sector.sum() < sector.size == 720
+        np.testing.assert_allclose(
+            ds.nyquist_velocity, np.where(sector, 24.01, nyquist)
+        )
+        np.testing.assert_allclose(
+            ds.unambiguous_range, np.where(sector, 162000.0, unambiguous_range)
+        )
+
+
 def test_nexradlevel2_sector_prf_pad(nexrad_chunks_klot):
     """The values stay on their rays in pad mode, padded rays get NaN (#642)."""
     volume = _patch_rad_blocks(nexrad_chunks_klot[:10], _second_prf)
@@ -1278,10 +1307,10 @@ def test_nexradlevel2_ray_without_rad_block(nexrad_chunks_klot):
     np.testing.assert_allclose(ds.unambiguous_range, np.where(sector, np.nan, 467000.0))
 
 
-def test_nexradlevel2_msg1_nyquist_unambiguous_range(nexradlevel2_msg1_file):
+def test_nexradlevel2_msg1_nyquist_unambiguous_range(nexradlevel2_msg1_file, closing):
     """Nyquist velocity and unambiguous range from the MSG_1 headers."""
-    dtree = xd.open_datatree(
-        nexradlevel2_msg1_file, sweep=[0, 1, 9], engine="nexradlevel2"
+    dtree = closing(
+        xd.open_datatree(nexradlevel2_msg1_file, sweep=[0, 1, 9], engine="nexradlevel2")
     )
     # surveillance-only cut has no Nyquist velocity
     # Original cut 9 follows five split cuts and itself has two native grids.
@@ -1297,6 +1326,29 @@ def test_nexradlevel2_msg1_nyquist_unambiguous_range(nexradlevel2_msg1_file):
         np.testing.assert_allclose(ds.unambiguous_range, unambiguous_range)
     for group in ("sweep_14", "sweep_15"):
         assert dtree[group].attrs["nexrad_elevation_number"] == 10
+
+
+def test_nexradlevel2_msg1_sector_prf(nexradlevel2_msg1_file):
+    """Each ray gets the values of its own MSG_1 header (ICD 2620002, Table III)."""
+    volume = bytearray(Path(nexradlevel2_msg1_file).read_bytes())
+    # 24 bytes volume header, then 2432 byte records, message data at byte 28
+    for pos in range(24, len(volume) - 2431, 2432):
+        if volume[pos + 15] != 1:
+            continue
+        msg = pos + 28
+        (azimuth,) = struct.unpack_from(">H", volume, msg + 8)
+        if 90 <= azimuth * 180 / 32768 < 180:
+            struct.pack_into(">h", volume, msg + 6, 1620)
+            struct.pack_into(">h", volume, msg + 60, 2401)
+    ds = xd.open_datatree(bytes(volume), sweep=[1], engine="nexradlevel2")[
+        "sweep_1"
+    ].dataset
+    sector = ((ds.azimuth >= 90) & (ds.azimuth < 180)).values
+    assert 0 < sector.sum() < sector.size
+    np.testing.assert_allclose(ds.nyquist_velocity, np.where(sector, 24.01, 25.37))
+    np.testing.assert_allclose(
+        ds.unambiguous_range, np.where(sector, 162000.0, 148000.0)
+    )
 
 
 @pytest.mark.parametrize("moment", ["DBZH", "VRADH", "WRADH"])
@@ -3760,7 +3812,6 @@ def test_get_dynamic_scan_type():
 def test_open_nexradlevel2_datatree_gzip(nexradlevel2_msg1_file, source):
     # gzip-wrapped archives (e.g. *.gz in unidata-nexrad-level2) are not
     # decompressed by the reader, but give a clear error (#382)
-    from pathlib import Path
 
     gzfile = DATASETS.fetch("KLIX20050828_180149.gz")
     inputs = {
