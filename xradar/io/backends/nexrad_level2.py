@@ -2359,8 +2359,8 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         # present_keys below.
         with NEXRADLevel2File(filename_or_obj, loaddata=False) as nex:
             incomplete = nex.incomplete_sweeps
-            # 001 to 999, rolled over; 0 without a (numeric) volume header field
-            extension = (nex.volume_header or {}).get("extension", b"")
+            # 001 to 999, rolled over; 0 if the volume header field is not a number
+            extension = nex.volume_header["extension"]
             volume_number = int(extension) if extension.isdigit() else 0
             # Use sparse sweep keys: upstream-dropped interior cuts leave
             # gaps like [0..9, 11] that range(act_sweeps) would mis-index.

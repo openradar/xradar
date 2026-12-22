@@ -1127,6 +1127,7 @@ def test_open_nexradlevel2_msg1_datatree(nexradlevel2_msg1_file):
     assert "radar_parameters" not in dtree.children
     assert "georeferencing_correction" not in dtree.children
     assert "radar_calibration" not in dtree.children
+    assert dtree["volume_number"] == 201
 
     # Check if at least one sweep group is attached (e.g., "/sweep_0")
     sweep_groups = [key for key in dtree.match("sweep_*")]
@@ -3226,6 +3227,7 @@ class TestRealChunkFiles:
         assert len(sweep_keys) > 0
         assert "DBZH" in dtree["sweep_0"].data_vars
         assert dtree.attrs["scan_name"].startswith("VCP-")
+        assert dtree["volume_number"] == 901
 
     def test_partial_chunks_drop_mode(self, nexrad_chunks_klot):
         """Partial chunks with drop mode have fewer sweeps than full volume."""
