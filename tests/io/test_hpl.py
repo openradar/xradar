@@ -24,7 +24,7 @@ def test_open_datatree_hpl(hpl_file2):
     assert dtree["sweep_0"]["mean_doppler_velocity"].max() == 19.5306
 
     # regression test for https://github.com/openradar/xradar/issues/296
-    assert dtree["sweep_0"]["sweep_mode"].dtype.kind == "S"
+    assert dtree["sweep_0"]["sweep_mode"].dtype.kind == "U"
     assert dtree["sweep_0"]["sweep_number"].dtype.kind == "i"
     assert "units" not in dtree["sweep_0"]["time"].attrs
 
@@ -63,11 +63,13 @@ def test_open_rhi(hpl_file1):
         backend_kwargs=dict(latitude=41.24276244459537, longitude=-70.1070364814594),
     ) as ds:
 
-        assert ds["mean_doppler_velocity"].dims == ("azimuth", "range")
+        assert ds["mean_doppler_velocity"].dims == ("elevation", "range")
         assert ds["mean_doppler_velocity"].max() == 19.5306
+        # sweep_mode is str, so the RHI gets elevation as ray dimension (#651)
+        assert ds.sweep_mode.item() == "rhi"
+        xd.util.extract_angle_parameters(ds)
         # the elevation of an RHI changes from ray to ray, the azimuth stays and
         # no ray is a transition (#593)
-        assert ds.sweep_mode.astype(str).item() == "rhi"
         assert (ds.azimuth == ds.sweep_fixed_angle).all()
         assert not ds.antenna_transition.any()
 
