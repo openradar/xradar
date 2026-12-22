@@ -3808,3 +3808,13 @@ def test_nexradlevel2_store_transmit_power_range(power, kept):
         np.testing.assert_allclose(
             calibration["xmit_power_h"], 10 * np.log10(power * 1e6)
         )
+
+
+@pytest.mark.parametrize("open_datatree", [xd.open_datatree, xarray.open_datatree])
+@pytest.mark.parametrize("name", ["nonsense", "max_angle"])
+def test_nexradlevel2_open_datatree_unknown_keyword(
+    open_datatree, name, nexradlevel2_file
+):
+    # max_angle selects sweeps of a list of files, not of a single file (#688)
+    with pytest.raises(TypeError, match=f"unexpected keyword argument '{name}'"):
+        open_datatree(nexradlevel2_file, engine="nexradlevel2", sweep=[0], **{name: 1})
