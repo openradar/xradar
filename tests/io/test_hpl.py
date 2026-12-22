@@ -74,6 +74,17 @@ def test_open_rhi(hpl_file1):
         assert not ds.antenna_transition.any()
 
 
+def test_hpl_rhi_to_cfradial2(hpl_file1, tmp_path):
+    # the export of an RHI raised while sweep_mode was bytes (#651)
+    path = tmp_path / "rhi.nc"
+    with xd.open_datatree(hpl_file1, engine="hpl") as dtree:
+        xd.io.to_cfradial2(dtree, path)
+    with xd.open_datatree(path, engine="cfradial2", ray_dim="auto") as dtree:
+        ds = dtree["sweep_0"].dataset
+        assert ds.sweep_mode.item() == "rhi"
+        assert ds.mean_doppler_velocity.dims == ("elevation", "range")
+
+
 def test_hpl_open_mfdataset_context_manager(hpl_file1):
     with open_mfdataset(
         [hpl_file1],
