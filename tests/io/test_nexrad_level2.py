@@ -3321,10 +3321,10 @@ class TestRealChunkFiles:
             dtree = xd.open_datatree(chunk_bytes, sweep=[0, 1, 2], **kwargs)
         # the other sweeps keep their rays
         for name in ("sweep_0", "sweep_2"):
-            xarray.testing.assert_identical(dtree[name].ds, intact[name].ds)
+            xarray.testing.assert_identical(dtree[name].dataset, intact[name].dataset)
         # sweep 1 has its own 600 rays, the 120 lost ones are filled
-        found = dtree["sweep_1"].ds.DBZH.values
-        expected = intact["sweep_1"].ds.DBZH.values
+        found = dtree["sweep_1"].dataset.DBZH.values
+        expected = intact["sweep_1"].dataset.DBZH.values
         assert found.shape == expected.shape
         assert (found == expected).all(axis=1).sum() == 600
 
