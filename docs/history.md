@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: NEXRAD Level 2 ``nyquist_velocity`` and ``unambiguous_range`` are per ray (along the ray dimension) in every sweep, as CfRadial defines them; the value of the first ray was used for the whole sweep, which is wrong when the PRF changes by azimuth sector. This breaks code that expects a scalar: ``float(ds.nyquist_velocity)`` no longer works, use e.g. ``ds.nyquist_velocity.max()`` or ``ds.nyquist_velocity.isel(azimuth=0)`` ({issue}`642`, {pull}`XXX`) by [@aladinor](https://github.com/aladinor)
 * DOC: IRIS HydroClass (``DB_HCLASS``, ``DB_HCLASS2``): document the reserved words for "area not scanned" (255 / 65535) and "no data" (0) ({issue}`629`, {pull}`632`) by [@aladinor](https://github.com/aladinor)
 * DOC: NEXRAD Level II docstrings explain that ``sweep=`` selects recorded cuts and ``group=`` output groups ({issue}`616`, {pull}`620`) by [@aladinor](https://github.com/aladinor)
 * TST: NEXRAD Level 2 native range groups: tests for closing the file when an open creates no sweep group, for ``nexrad_elevation_number`` staying off the root, and for the nominal angle resolution of a split cut in pad mode ({issue}`617`, {pull}`621`) by [@aladinor](https://github.com/aladinor)

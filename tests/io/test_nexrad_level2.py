@@ -4,6 +4,7 @@
 
 """Tests for `xradar.io.nexrad_archive` module."""
 
+import bz2
 import contextlib
 import gc
 import io
@@ -1167,36 +1168,135 @@ def test_nexradlevel2_nyquist_unambiguous_range(
 ):
     """Nyquist velocity and unambiguous range from the MSG_31 RAD block."""
     ds = open_dataset(nexradlevel2_file, engine="nexradlevel2", group=f"sweep_{sweep}")
-    assert ds.nyquist_velocity.dims == ()
+    for name in ("nyquist_velocity", "unambiguous_range"):
+        assert ds[name].dims == ds.elevation.dims == ("azimuth",)
+        assert ds[name].dtype == "float64"
     assert ds.nyquist_velocity.attrs == {
         "standard_name": "nyquist_velocity",
         "units": "m s-1",
     }
+    # one PRF in the whole sweep
     np.testing.assert_allclose(ds.nyquist_velocity, nyquist)
-    assert ds.unambiguous_range.dims == ()
     assert ds.unambiguous_range.attrs["units"] == "meters"
     np.testing.assert_allclose(ds.unambiguous_range, unambiguous_range)
     with NEXRADLevel2File(nexradlevel2_file, loaddata=False) as nex:
         rad = nex.msg_31_data_header[sweep]["msg_31_data_header"]["RAD"]
         np.testing.assert_allclose(ds.nyquist_velocity, rad["nyquist_vel"] / 100.0)
 
-    dtree = open_nexradlevel2_datatree(nexradlevel2_file, sweep=[sweep])
-    np.testing.assert_allclose(dtree[f"sweep_{sweep}"].nyquist_velocity, nyquist)
+    dtree = xd.open_datatree(nexradlevel2_file, sweep=[sweep], engine="nexradlevel2")
+    xarray.testing.assert_identical(
+        dtree[f"sweep_{sweep}"].dataset.nyquist_velocity.variable,
+        ds.nyquist_velocity.variable,
+    )
+
+
+def _patch_rad_blocks(chunk_files, edit):
+    """Volume of ``chunk_files`` with ``edit(rad)`` applied to the RAD block of the
+    rays between 90 and 180 degrees azimuth (ICD 2620002, Table XVII-H)."""
+    volume = b"".join(f.read_bytes() for f in chunk_files)
+    with NEXRADLevel2File(volume, loaddata=False) as nex:
+        assert nex.data_header  # decompresses all records
+        records = [bytearray(nex._ldm[i]) for i in sorted(nex._ldm)]
+    out = volume[:24]
+    for record in records:
+        pos = 0
+        while pos + 28 <= len(record):
+            size, _, msg_type = struct.unpack_from(">HBB", record, pos + 12)
+            if msg_type != 31:
+                pos += 2432
+                continue
+            msg = pos + 28
+            (azimuth,) = struct.unpack_from(">f", record, msg + 12)
+            (pointer,) = struct.unpack_from(">I", record, msg + 40)
+            rad = memoryview(record)[msg + pointer :]
+            assert rad[:4] == b"RRAD"
+            if 90 <= azimuth < 180:
+                edit(rad)
+            rad.release()
+            pos += 12 + 2 * size
+        compressed = bz2.compress(record)
+        out += struct.pack(">i", len(compressed)) + compressed
+    return out
+
+
+def _second_prf(rad):
+    struct.pack_into(">h", rad, 6, 1620)
+    struct.pack_into(">h", rad, 16, 2401)
+
+
+@pytest.mark.parametrize("ray_dim, dim", [("auto", "azimuth"), ("time", "time")])
+def test_nexradlevel2_sector_prf(nexrad_chunks_klot, ray_dim, dim):
+    """Nyquist velocity and unambiguous range change within a sweep (#642)."""
+    volume = _patch_rad_blocks(nexrad_chunks_klot[:10], _second_prf)
+    ds = xd.open_datatree(volume, sweep=[0], ray_dim=ray_dim, engine="nexradlevel2")[
+        "sweep_0"
+    ].dataset
+    sector = ((ds.azimuth >= 90) & (ds.azimuth < 180)).values
+    assert 0 < sector.sum() < sector.size == 720
+    for name, inside, outside in (
+        ("nyquist_velocity", 24.01, 8.32),
+        ("unambiguous_range", 162000.0, 467000.0),
+    ):
+        assert ds[name].dims == (dim,)
+        assert ds[name].dtype == "float64"
+        np.testing.assert_allclose(ds[name], np.where(sector, inside, outside))
+
+
+def test_nexradlevel2_sector_prf_pad(nexrad_chunks_klot):
+    """The values stay on their rays in pad mode, padded rays get NaN (#642)."""
+    volume = _patch_rad_blocks(nexrad_chunks_klot[:10], _second_prf)
+    with pytest.warns(UserWarning, match="is padded to a full angle grid"):
+        dtree = xd.open_datatree(volume, incomplete_sweep="pad", engine="nexradlevel2")
+    ds = dtree["sweep_1"].dataset
+    # the 360 recorded rays of sweep_1 are between 28.2 and 207.7 degrees
+    azimuth = ds.azimuth.values
+    assert azimuth.size == 720
+    for name, inside, outside in (
+        ("nyquist_velocity", 24.01, 33.21),
+        ("unambiguous_range", 162000.0, 117000.0),
+    ):
+        assert ds[name].dims == ("azimuth",)
+        values = ds[name].values
+        assert np.isnan(values[(azimuth < 28) | (azimuth > 208)]).all()
+        np.testing.assert_allclose(values[(azimuth > 90.5) & (azimuth < 179.5)], inside)
+        np.testing.assert_allclose(values[(azimuth > 28.5) & (azimuth < 89.5)], outside)
+        np.testing.assert_allclose(
+            values[(azimuth > 180.5) & (azimuth < 207.5)], outside
+        )
+
+
+def test_nexradlevel2_ray_without_rad_block(nexrad_chunks_klot):
+    """The RAD pointer is only used if it points to a RAD block."""
+
+    def rename(rad):
+        rad[:4] = b"RXXX"
+
+    volume = _patch_rad_blocks(nexrad_chunks_klot[:10], rename)
+    ds = xd.open_datatree(volume, sweep=[0], engine="nexradlevel2")["sweep_0"].dataset
+    sector = ((ds.azimuth >= 90) & (ds.azimuth < 180)).values
+    np.testing.assert_allclose(ds.nyquist_velocity, np.where(sector, np.nan, 8.32))
+    np.testing.assert_allclose(ds.unambiguous_range, np.where(sector, np.nan, 467000.0))
 
 
 def test_nexradlevel2_msg1_nyquist_unambiguous_range(nexradlevel2_msg1_file):
-    """Nyquist velocity and unambiguous range from the MSG_1 header."""
-    dtree = open_nexradlevel2_datatree(nexradlevel2_msg1_file, sweep=[0, 1, 9])
+    """Nyquist velocity and unambiguous range from the MSG_1 headers."""
+    dtree = xd.open_datatree(
+        nexradlevel2_msg1_file, sweep=[0, 1, 9], engine="nexradlevel2"
+    )
     # surveillance-only cut has no Nyquist velocity
-    assert np.isnan(dtree["sweep_0"].nyquist_velocity)
-    np.testing.assert_allclose(dtree["sweep_0"].unambiguous_range, 466000.0)
-    np.testing.assert_allclose(dtree["sweep_1"].nyquist_velocity, 25.37)
-    np.testing.assert_allclose(dtree["sweep_1"].unambiguous_range, 148000.0)
     # Original cut 9 follows five split cuts and itself has two native grids.
+    for group, nyquist, unambiguous_range in (
+        ("sweep_0", np.nan, 466000.0),
+        ("sweep_1", 25.37, 148000.0),
+        ("sweep_14", 27.41, 137000.0),
+        ("sweep_15", 27.41, 137000.0),
+    ):
+        ds = dtree[group].dataset
+        assert ds.nyquist_velocity.dims == ds.unambiguous_range.dims == ("azimuth",)
+        np.testing.assert_allclose(ds.nyquist_velocity, nyquist)
+        np.testing.assert_allclose(ds.unambiguous_range, unambiguous_range)
     for group in ("sweep_14", "sweep_15"):
         assert dtree[group].attrs["nexrad_elevation_number"] == 10
-        np.testing.assert_allclose(dtree[group].nyquist_velocity, 27.41)
-        np.testing.assert_allclose(dtree[group].unambiguous_range, 137000.0)
 
 
 @pytest.mark.parametrize("moment", ["DBZH", "VRADH", "WRADH"])
