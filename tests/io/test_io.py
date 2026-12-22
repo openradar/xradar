@@ -890,6 +890,20 @@ def test_odim_total_power_roundtrip(odim_file, tmp_path):
     )
 
 
+def test_write_odim_time_microseconds(uf_file_2, tmp_path, closing):
+    # UF gives time in datetime64[us], to_odim assumed nanoseconds (#658)
+    dtree = closing(xr.open_datatree(uf_file_2, engine="uf"))
+    time = dtree["sweep_0"].dataset.time
+    assert time.dtype == "datetime64[us]"
+    path = tmp_path / "uf.h5"
+    # optional_how also writes the ray times (startazT, stopazT)
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
+    dtree2 = closing(xr.open_datatree(path, engine="odim"))
+    time2 = dtree2["sweep_0"].dataset.time
+    diff = time2.values.min() - time.values.min()
+    assert abs(diff) < np.timedelta64(1, "s")
+
+
 def test_write_odim_source(rainbow_file2, temp_file):
     dtree = open_rainbow_datatree(rainbow_file2)
     with pytest.raises(ValueError):

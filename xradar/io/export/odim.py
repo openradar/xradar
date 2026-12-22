@@ -242,6 +242,8 @@ def to_odim(
     for idx in range(len(ds_list)):
         ds = dtree[grps[idx]].to_dataset(inherit="all_coords")
         dim0 = "elevation" if ds.sweep_mode == "rhi" else "azimuth"
+        # astype("O") below only gives int for nanoseconds (#658)
+        ds = ds.assign_coords(time=ds.time.astype("datetime64[ns]"))
 
         # datasetN group
         h5_dataset = h5.create_group(ds_list[idx])
