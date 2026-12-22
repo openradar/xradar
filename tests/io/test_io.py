@@ -752,6 +752,18 @@ def test_odim_roundtrip(odim_file2, temp_file, compression, compression_opts, cl
         xr.testing.assert_equal(dtree[d0].dataset, dtree2[d1].dataset)
 
 
+def test_write_odim_integer_moment(file_store, temp_file, closing):
+    # int64 ``gate_id`` without ``_Undetect``, its default must fit the dtype
+    filename = file_store.fetch("gucxprecipradarcmacppiS2.c1.20220314.021559.nc")
+    dtree = closing(xradar.io.open_cfradial1_datatree(filename, sweep=[0]))
+    xradar.io.to_odim(dtree, temp_file, source="NOD:xxxxx")
+    dtree2 = closing(open_odim_datatree(temp_file, reindex_angle=False))
+    np.testing.assert_array_equal(
+        dtree2["sweep_0"]["gate_id"].sortby("azimuth"),
+        dtree["sweep_0"]["gate_id"].sortby("azimuth"),
+    )
+
+
 def test_odim_optional_how(odim_file2, make_temp_file, closing):
     temp_file = make_temp_file()
     dtree = closing(open_odim_datatree(odim_file2))
