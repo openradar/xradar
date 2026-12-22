@@ -841,6 +841,46 @@ def test_iris_8bit_without_decoding(iris0_file):
     assert {0, 9, 17}.issubset(np.unique(values))
 
 
+@pytest.mark.parametrize("nbins", [5, 6])
+@pytest.mark.parametrize(
+    "name",
+    # DB_XHDR is a structure, DB_HCLASS is tested on a file above; pin the #628 types
+    sorted(
+        {
+            e["name"]
+            for e in iris.SIGMET_DATA_TYPES.values()
+            if e["func"] is None
+            and e["name"] not in ("DB_XHDR", "DB_HCLASS")
+            and iris.get_dtype_size(e.get("dtype", "int16")) == 1
+        }
+        | {"DB_USER", "DB_OTHER"}
+    ),
+)
+def test_iris_8bit_types_without_decoding(name, nbins):
+    # 1-byte types without decoding function, DB_USER and DB_OTHER were
+    # returned as packed int16 words (#628)
+    values = np.array(
+        [[1, 2, 0x7F, 0x80, 0xFF, 3], [0xFE, 0x81, 0, 4, 5, 0x90]], dtype="uint8"
+    )[:, :nbins]
+    # a ray holds one word per range bin, the bytes fill the first words
+    words = np.zeros((2, nbins), dtype="int16")
+    words.view("uint8")[:, :nbins] = values
+    stub = SimpleNamespace(_rawdata=False)
+    data = iris.IrisRawFile.decode_data(stub, words, _ENTRIES[name])
+    assert data.dtype == np.uint8
+    assert data.shape == (2, nbins)
+    np.testing.assert_array_equal(data, values)
+    # the lazy array declares the dtype it loads
+    root = SimpleNamespace(
+        product_hdr={"product_end": {"number_bins": nbins}},
+        data_types_dict=[_ENTRIES[name]],
+    )
+    var = {"sweep_number": 1, "number_rays_file_written": 2}
+    wrapper = iris.IrisArrayWrapper(SimpleNamespace(_group=1, root=root), name, var)
+    assert wrapper.dtype == data.dtype
+    assert wrapper.shape == data.shape
+
+
 @pytest.mark.parametrize(
     "file_fixture, sweep, ray, start, stop",
     [
@@ -1322,6 +1362,12 @@ def test_no_data_masks_follow_the_manual():
     assert sum(map(len, groups)) == len(set().union(*groups))
 
 
+def test_every_type_declares_a_dtype():
+    """Without a dtype the reader takes int16 words: DB_USER and DB_OTHER
+    (1 byte) were returned as packed words (#628)."""
+    assert [n for n, e in _ENTRIES.items() if "dtype" not in e] == []
+
+
 @pytest.mark.parametrize(
     "entry",
     [e for e in _ENTRIES.values() if e["func"] is not None],
@@ -1496,3 +1542,15 @@ def test_open_datatree_does_not_leave_the_file_open(iris0_file, engine):
         xd.open_datatree(iris0_file, engine=engine).close()
         gc.collect()
     assert not [w for w in record if w.category is ResourceWarning]
+
+
+@pytest.mark.parametrize("name", ["DB_HCLASS2", "DB_TEMPERATURE16", "DB_USER2"])
+def test_undecoded_16bit_types_are_unsigned(name):
+    # these words came back as int16, negative from 0x8000 on (#599)
+    prod = next(v for v in iris.SIGMET_DATA_TYPES.values() if v["name"] == name)
+    words = np.array([[0, 1, 0x7FFF, 0x8000, 0xFFFF]], dtype="uint16")
+    # only the raw data switch of the file is used for these types
+    raw_file = SimpleNamespace(_rawdata=False)
+    data = iris.IrisRawFile.decode_data(raw_file, words.view("int16"), prod)
+    assert data.dtype == np.uint16
+    np.testing.assert_array_equal(data, words)
