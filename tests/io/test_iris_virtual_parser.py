@@ -275,15 +275,13 @@ def _assert_sweep_parity(ds: xr.Dataset, xds: xr.Dataset):
             continue
         if var not in xds.data_vars:
             continue
-        if attrs["sigmet_data_type"] in ("DB_HCLASS", "DB_HCLASS2"):
-            # categorical, no decoder: the raw class word per bin must match
-            # the eager reader exactly (it unpacks 1-byte words per range bin
-            # since #444; it gives the 2-byte words as int16)
-            assert ds[var].dtype.kind == "u", var  # the table's unsigned words
+        code = _CODE_BY_NAME[attrs["sigmet_data_type"]]
+        if SIGMET_DATA_TYPES[code]["func"] is None:
+            # no decoder (e.g. HydroClass): the raw word per bin and its dtype
+            # must match the eager reader exactly
+            assert ds[var].dtype == xds[var].dtype, var
             np.testing.assert_array_equal(
-                ds[var].values[order].astype("int64"),
-                xds[var].values[xorder].astype("int64"),
-                err_msg=var,
+                ds[var].values[order], xds[var].values[xorder], err_msg=var
             )
             checked += 1
             continue
@@ -317,6 +315,24 @@ def test_parity_all_sweeps_corozal(cor_tree, cor_truth):
     }
     for name in cor_tree.children:
         _assert_sweep_parity(cor_tree[name].dataset, cor_truth[name].dataset)
+
+
+@pytest.mark.filterwarnings("ignore:invalid value:RuntimeWarning")  # eager sqrt
+@pytest.mark.parametrize("name", ["DB_USER", "DB_OTHER"])
+def test_parity_undecoded_1byte_types(
+    name, iris0_file, local_registry, monkeypatch, closing
+):
+    """No test file holds these 1-byte types (#628): read the DB_HCLASS words
+    of a file as if they were."""
+    monkeypatch.setitem(
+        SIGMET_DATA_TYPES,
+        _CODE_BY_NAME["DB_HCLASS"],
+        SIGMET_DATA_TYPES[_CODE_BY_NAME[name]],
+    )
+    ds = _open_tree(IrisParser()(f"file://{iris0_file}", local_registry))["sweep_0"]
+    eager = closing(open_iris_datatree(iris0_file, sweep=[0]))["sweep_0"]
+    assert ds[name].dtype == eager[name].dtype == np.uint8
+    _assert_sweep_parity(ds.dataset, eager.dataset)
 
 
 def test_parity_surgavere_16bit(s16_store, s16_truth):
