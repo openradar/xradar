@@ -752,6 +752,20 @@ def test_odim_roundtrip(odim_file2, temp_file, compression, compression_opts, cl
         xr.testing.assert_equal(dtree[d0].dataset, dtree2[d1].dataset)
 
 
+def test_write_odim_keeps_undetect(odim_file3, temp_file, closing):
+    # the reader keeps ``_Undetect`` in the attrs (#693)
+    dtree = closing(open_odim_datatree(odim_file3, sweep=[0]))
+    xradar.io.to_odim(dtree, temp_file, source="NOD:xxxxx")
+    what = []
+    for path in [odim_file3, temp_file]:
+        with h5py.File(path) as h5:
+            data = [g["what"].attrs for g in h5["dataset1"].values() if "data" in g]
+            what.append(
+                {w["quantity"]: (w["nodata"], w["undetect"]) for w in data},
+            )
+    assert what[1] == what[0]
+
+
 def test_odim_optional_how(odim_file2, make_temp_file, closing):
     temp_file = make_temp_file()
     dtree = closing(open_odim_datatree(odim_file2))

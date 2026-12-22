@@ -100,6 +100,14 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
         # set some defaults, if not available
         scale_factor = float(enc.get("scale_factor", 1.0))
         add_offset = float(enc.get("add_offset", 0.0))
+        # keep the reader's raw ``_Undetect`` if the packing read with it is kept
+        raw = value.attrs.get("_Undetect")
+        packed = {"scale_factor", "_FillValue"} <= enc.keys()
+        if raw is not None and "_Undetect" not in enc and packed:
+            if np.issubdtype(dtype, np.integer) and raw != enc["_FillValue"]:
+                info = np.iinfo(dtype)
+                if info.min <= raw <= info.max and raw == int(raw):
+                    undetect = float(raw)
         _fillvalue = float(enc.get("_FillValue", undetect))
         what = {
             "quantity": FM301_TO_ODIM_NAMES.get(value.name, value.name),
