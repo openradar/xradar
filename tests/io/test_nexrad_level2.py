@@ -2233,6 +2233,42 @@ class TestConcatenateChunks:
         with pytest.raises(ValueError, match="No chunk contains a volume header"):
             xd.open_datatree(nexrad_chunks_klot[1:3], engine="nexradlevel2")
 
+    def test_xd_open_datatree_chunk_paths_volume_kwargs(self, nexrad_chunks_klot):
+        """The create_volume arguments are refused for chunks, not ignored (#674)."""
+        with pytest.raises(TypeError, match="not valid for a list of NEXRAD chunks"):
+            xd.open_datatree(nexrad_chunks_klot[:8], engine="nexradlevel2", min_angle=5)
+
+    def test_xd_open_datatree_full_volumes(self, nexradlevel2_file):
+        """A list of full volumes is stacked and filtered, not joined (#674)."""
+        files = [nexradlevel2_file, nexradlevel2_file]
+        with xd.open_datatree(
+            files, engine="nexradlevel2", sweep=[0, 4], max_angle=1
+        ) as dtree:
+            # the lowest cut of each file; cut 4 is above max_angle
+            angles = [
+                dtree[key]["sweep_fixed_angle"].item()
+                for key in dtree.match("sweep_*").children
+            ]
+            np.testing.assert_allclose(angles, [0.48, 0.48], atol=0.01)
+
+    def test_xd_open_datatree_archive2_volumes(self, tmp_path):
+        """The older ARCHIVE2 header also marks a full volume (#674)."""
+        path = tmp_path / "volume"
+        path.write_bytes(_msg1_volume((0, 1000), (0, 1000)))
+        with xd.open_datatree([path, path], engine="nexradlevel2") as dtree:
+            assert len(dtree.match("sweep_*").children) == 2
+
+    def test_xd_open_datatree_one_path_list(self, nexradlevel2_file):
+        """A list of one path is opened like the path (#674)."""
+        files = [nexradlevel2_file]
+        with (
+            xd.open_datatree(files, engine="nexradlevel2", sweep=[0]) as dtree,
+            xd.open_datatree(files[0], engine="nexradlevel2", sweep=[0]) as expected,
+        ):
+            xarray.testing.assert_identical(dtree, expected)
+        with pytest.raises(TypeError, match="only valid when opening multiple files"):
+            xd.open_datatree(files, engine="nexradlevel2", max_angle=1)
+
 
 class TestSweepCompleteness:
     """Tests for sweep completeness tracking."""

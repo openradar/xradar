@@ -124,8 +124,20 @@ class NexradSplitCutWarning(UserWarning):
 
 #: NEXRAD volume header magic prefix
 _VOLUME_HEADER_PREFIX = b"AR2V"
+#: first bytes of a file which starts with a volume header, also of older archives
+_VOLUME_HEADER_PREFIXES = (_VOLUME_HEADER_PREFIX, b"ARCHIVE2")
 #: gzip magic number, only used for a hint when the input is not readable
 _GZIP_MAGIC = b"\x1f\x8b"
+
+
+def _is_chunk_path_list(files):
+    """Several paths, of which at least one has no volume header (not full volumes)."""
+
+    def has_header(file):
+        with open(file, "rb") as fh:
+            return fh.read(8).startswith(_VOLUME_HEADER_PREFIXES)
+
+    return len(files) > 1 and not all(has_header(file) for file in files)
 
 
 def _concatenate_chunks(file_list):
@@ -2222,7 +2234,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         if _input_kind(filename_or_obj) not in ("path", "bytes", "chunks"):
             return False
         head = _read_head(filename_or_obj, 8)
-        return head is not None and head.startswith((b"AR2V", b"ARCHIVE2"))
+        return head is not None and head.startswith(_VOLUME_HEADER_PREFIXES)
 
     def open_dataset(
         self,
