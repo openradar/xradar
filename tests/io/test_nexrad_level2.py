@@ -327,8 +327,8 @@ def test_open_nexradlevel2_file(file_fixture, request):
         # volume header
         assert fh.volume_header["tape"] == b"AR2V0006."
         assert fh.volume_header["extension"] == b"736"
-        assert fh.volume_header["date"] == 977403904
-        assert fh.volume_header["time"] == 274675715
+        assert fh.volume_header["date"] == 16954
+        assert fh.volume_header["time"] == 54026000
         assert fh.volume_header["icao"] == b"KLBB"
 
         # meta_header 15
@@ -869,8 +869,8 @@ def test_open_nexradlevel2_msg1_file(nexradlevel2_msg1_file):
         # volume header
         assert fh.volume_header["tape"] == b"AR2V0001."
         assert fh.volume_header["extension"] == b"201"
-        assert fh.volume_header["date"] == 3761373184
-        assert fh.volume_header["time"] == 3362708995
+        assert fh.volume_header["date"] == 13024
+        assert fh.volume_header["time"] == 64909000
         assert fh.volume_header["icao"] == b"KLIX"
 
         # meta_header 15
@@ -1075,6 +1075,27 @@ def test_open_nexradlevel2_datatree(nexradlevel2_file):
     # actual_elevation_cuts reflects sweeps in the file, not user selection
     assert dtree.attrs["actual_elevation_cuts"] == dtree.attrs["number_elevation_cuts"]
     assert dtree.attrs["mpda_vcp"] is False
+
+
+def test_nexradlevel2_volume_header(nexradlevel2_file):
+    with NEXRADLevel2File(nexradlevel2_file, loaddata=False) as nex:
+        header = nex.volume_header
+    # day 1 is 1970-01-01, time in milliseconds past midnight
+    start = np.datetime64("1969-12-31", "ms") + np.timedelta64(header["date"], "D")
+    start += np.timedelta64(header["time"], "ms")
+    # KATX20130717_195021_V06
+    assert str(start).startswith("2013-07-17T19:50:2")
+    with open_nexradlevel2_datatree(nexradlevel2_file, sweep=[0]) as dtree:
+        assert dtree["volume_number"] == int(header["extension"]) == 501
+
+
+@pytest.mark.parametrize("extension", [b"   ", b"\x00\x00\x00"])
+def test_nexradlevel2_volume_number_not_a_number(nexradlevel2_file, extension):
+    with open(nexradlevel2_file, "rb") as f:
+        data = f.read()
+    data = data[:9] + extension + data[12:]
+    with open_nexradlevel2_datatree(data, sweep=[0]) as dtree:
+        assert dtree["volume_number"] == 0
 
 
 def test_open_nexradlevel2_msg1_datatree(nexradlevel2_msg1_file):

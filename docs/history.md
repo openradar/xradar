@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: NEXRAD Level II ``volume_header`` ``date`` and ``time`` are read as big-endian, as in the ICD, and ``volume_number`` of the DataTree is the number in the volume header instead of always 0 ({issue}`645`, {pull}`XXX`) by [@aladinor](https://github.com/aladinor)
 * DOC: NEXRAD Level II docstrings explain that ``sweep=`` selects recorded cuts and ``group=`` output groups ({issue}`616`, {pull}`620`) by [@aladinor](https://github.com/aladinor)
 * TST: NEXRAD Level 2 native range groups: tests for closing the file when an open creates no sweep group, for ``nexrad_elevation_number`` staying off the root, and for the nominal angle resolution of a split cut in pad mode ({issue}`617`, {pull}`621`) by [@aladinor](https://github.com/aladinor)
 * ENH: the NEXRAD Level II split-cut warning is a ``NexradSplitCutWarning`` (a ``UserWarning`` subclass) that can be filtered by category ({issue}`615`, {pull}`619`) by [@aladinor](https://github.com/aladinor)
