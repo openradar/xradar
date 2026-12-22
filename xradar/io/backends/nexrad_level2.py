@@ -746,7 +746,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
         """Return set of sweep indices that are incomplete.
 
         A sweep is incomplete when it was force-closed because the data
-        ended mid-sweep (e.g. chunk files that don't cover a full VCP).
+        ended mid-sweep (e.g. chunk files that don't cover a full VCP), or when
+        its start-of-elevation radial is missing.
         """
         # Trigger data_header parsing so self._data is populated
         _ = self.data_header
@@ -1005,18 +1006,17 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 if status == 1:
                     # 1 - intermediate radial
                     pass
-                if status in [2, 4]:
-                    # 2 - end of elevation
-                    # 4 - end of volume
-                    sweep["record_end"] = self.rh.recnum
-                    sweep["intermediate_records"] = sweep_intermediate_records
-                    sweep["complete"] = True
-                    self._data[current_sweep] = sweep
-                    _msg_31_header.append(sweep_msg_31_header)
-                if status in [0, 3, 5]:
-                    # 0 - start of new elevation
-                    # 3 - start of new volume
-                    # 5 - start of new elevation, last elevation in VCP
+                # 0 - start of new elevation
+                # 3 - start of new volume
+                # 5 - start of new elevation, last elevation in VCP
+                has_start = status in [0, 3, 5]
+                # the start radial can be missing, then the elevation number
+                # of the radials tells that a new cut has begun
+                if has_start or (
+                    sweep_msg_31_header
+                    and msg_31_header["elevation_number"]
+                    != sweep_msg_31_header[-1]["elevation_number"]
+                ):
                     current_sweep += 1
                     # create new sweep object
                     sweep = OrderedDict()
@@ -1025,6 +1025,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
                     sweep["record_number"] = self.rh.recnum
                     sweep["filepos"] = self.filepos
                     sweep["msg_31_header"] = msg_31_header
+                    # a cut without its start radial has lost rays
+                    sweep["complete"] = has_start
                     # add msg_type for later reconstruction
                     sweep["msg_type"] = msg_type
                     # new message 31 data
@@ -1121,6 +1123,13 @@ class NEXRADLevel2File(NEXRADRecordFile):
                         sweep["msg_31_data_header"] = block_header
                         _msg_31_data_header.append(sweep)
                 sweep_msg_31_header.append(msg_31_header)
+                if status in [2, 4]:
+                    # 2 - end of elevation
+                    # 4 - end of volume
+                    sweep["record_end"] = self.rh.recnum
+                    sweep["intermediate_records"] = sweep_intermediate_records
+                    self._data[current_sweep] = sweep
+                    _msg_31_header.append(sweep_msg_31_header)
             else:
                 sweep_intermediate_records.append(msg_header)
 

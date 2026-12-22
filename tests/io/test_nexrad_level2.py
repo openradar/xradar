@@ -239,6 +239,19 @@ def test_native_range_compatible_grids():
         assert "nexrad_elevation_number" not in sweep.attrs
 
 
+def test_msg1_cut_with_only_its_end_radial():
+    # Without its start radial a cut is told by its elevation number (#607).
+    grid = (125, 250)
+    volume = _msg1_volume(grid, grid)
+    for elevation_number in (2, 3):
+        volume += _msg1_volume(grid, grid, elevation_number)[-4864:]
+    volume = volume[:-9728] + volume[-7296:]  # drop the start radial of cut 2
+    with NEXRADLevel2File(volume) as nex:
+        assert nex.incomplete_sweeps == {1}
+        numbers = [[r["elevation_number"] for r in rays] for rays in nex.msg_31_header]
+        assert numbers == [[1, 1], [2], [3, 3]]
+
+
 @pytest.mark.parametrize("cut_count,first_elevation", [(2, 1), (3, 1), (2, 2)])
 def test_native_range_scan_order(cut_count, first_elevation, monkeypatch):
     # A later cut must not change the names or metadata of an earlier grid.
@@ -3294,6 +3307,26 @@ class TestRealChunkFiles:
         else:
             assert sweeps == ["sweep_1"]
             assert dtree["sweep_1"].dataset.sizes["azimuth"] == 720
+
+    def test_missing_start_radial(self, nexrad_chunks_klot):
+        """A cut without its start radial stays a sweep of its own (#607)."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:20]]
+        kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+        intact = xd.open_datatree(chunk_bytes, sweep=[0, 1, 2], **kwargs)
+        del chunk_bytes[7]  # holds the start-of-elevation radial of sweep 1
+        with NEXRADLevel2File(b"".join(chunk_bytes), loaddata=False) as nex:
+            assert 1 in nex.incomplete_sweeps
+            assert [len(rays) for rays in nex.msg_31_header[:3]] == [720, 600, 720]
+        with pytest.warns(UserWarning, match="sweep_1 is incomplete and is padded"):
+            dtree = xd.open_datatree(chunk_bytes, sweep=[0, 1, 2], **kwargs)
+        # the other sweeps keep their rays
+        for name in ("sweep_0", "sweep_2"):
+            xarray.testing.assert_identical(dtree[name].ds, intact[name].ds)
+        # sweep 1 has its own 600 rays, the 120 lost ones are filled
+        found = dtree["sweep_1"].ds.DBZH.values
+        expected = intact["sweep_1"].ds.DBZH.values
+        assert found.shape == expected.shape
+        assert (found == expected).all(axis=1).sum() == 600
 
     def test_partial_chunks_pad_mode(self, nexrad_chunks_klot):
         """Partial chunks with pad mode produce full azimuth grid with NaN."""
