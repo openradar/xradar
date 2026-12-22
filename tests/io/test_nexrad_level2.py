@@ -11,6 +11,7 @@ import os
 import struct
 import warnings
 from collections import OrderedDict
+from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import numpy as np
@@ -2214,6 +2215,23 @@ class TestConcatenateChunks:
         assert list(dtree_direct.match("sweep_*").keys()) == list(
             dtree_tuple.match("sweep_*").keys()
         )
+
+    @pytest.mark.parametrize("kind", [str, Path])
+    def test_xd_open_datatree_chunk_paths(self, nexrad_chunks_klot, kind):
+        """xd.open_datatree joins chunk paths like xr.open_datatree (#674)."""
+        # the S chunk and the first seven I chunks
+        chunks = [kind(path) for path in nexrad_chunks_klot[:8]]
+        with (
+            xd.open_datatree(chunks, engine="nexradlevel2") as dtree,
+            xarray.open_datatree(chunks, engine="nexradlevel2") as expected,
+        ):
+            assert "sweep_0" in dtree.children
+            xarray.testing.assert_identical(dtree, expected)
+
+    def test_xd_open_datatree_chunk_paths_without_header(self, nexrad_chunks_klot):
+        """Chunk paths without the S chunk give the error of the backend (#674)."""
+        with pytest.raises(ValueError, match="No chunk contains a volume header"):
+            xd.open_datatree(nexrad_chunks_klot[1:3], engine="nexradlevel2")
 
 
 class TestSweepCompleteness:

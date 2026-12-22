@@ -70,7 +70,8 @@ def open_datatree(filename_or_obj, *, engine=None, **kwargs):
     numbered in this order. The keyword arguments ``time_coverage_start``,
     ``time_coverage_end``, ``min_angle``, ``max_angle`` and ``volume_number``
     of :func:`xradar.util.create_volume` select and label the sweeps, all other
-    arguments are used for each file.
+    arguments are used for each file. With ``engine="nexradlevel2"`` a list
+    holds the chunks of one volume in order, which the backend joins.
 
     Parameters
     ----------
@@ -111,7 +112,8 @@ def open_datatree(filename_or_obj, *, engine=None, **kwargs):
         supported = ", ".join(sorted(_ENGINE_REGISTRY))
         raise ValueError(f"Unknown engine {engine!r}. Supported engines: {supported}")
     open_file = _partial(_xr_open_datatree, engine=_ENGINE_REGISTRY[engine])
-    if files is None:
+    # NEXRAD Level II: a list holds the chunks of one volume, the backend joins them
+    if files is None or engine == "nexradlevel2":
         return open_file(filename_or_obj, **kwargs)
     if engine == "imd":
         return open_imd_datatree(files, **kwargs)
