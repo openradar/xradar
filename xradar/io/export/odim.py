@@ -220,8 +220,9 @@ def to_odim(
         what["object"] = "SCAN"
     # todo: parameterize version
     what["version"] = "H5rad 2.2"
-    what["date"] = str(root["time_coverage_start"].values)[:10].replace("-", "")
-    what["time"] = str(root["time_coverage_start"].values)[11:19].replace(":", "")
+    start = str(root["time_coverage_start"].values)
+    what["date"] = start[:10].replace("-", "")
+    what["time"] = start[11:19].replace(":", "")
 
     what["source"] = source
 
