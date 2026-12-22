@@ -2764,7 +2764,7 @@ def open_sweeps_as_dict(
                     f"stop_angle={reindex_kwargs['stop_angle']}) with NaN-filled "
                     f"rays.{ignored}",
                     UserWarning,
-                    stacklevel=2,
+                    stacklevel=_external_stacklevel(),
                 )
                 group_ds = group_ds.pipe(util.reindex_angle, **reindex_kwargs)
                 group_ds = group_ds.pipe(util.ipol_time, **reindex_kwargs)
