@@ -166,10 +166,16 @@ def get_second_angle(ds):
 
 
 def _scan_rays(ds):
-    """Return ``ds`` without the rays flagged in ``antenna_transition``."""
-    if "antenna_transition" not in ds.variables:
+    """Return ``ds`` without the rays flagged in ``antenna_transition``.
+
+    All rays are kept if none would be left, or if the flag has more dimensions than
+    the rays (sweeps stacked along ``volume_time``).
+    """
+    first_angle = get_primary_angle(ds)
+    flag = ds.variables.get("antenna_transition")
+    if flag is None or flag.dims != (first_angle,) or (flag.values == 1).all():
         return ds
-    return ds.isel({get_primary_angle(ds): ds["antenna_transition"].values != 1})
+    return ds.isel({first_angle: flag.values != 1})
 
 
 def remove_duplicate_rays(ds):
@@ -189,9 +195,10 @@ def remove_duplicate_rays(ds):
     """
     first_angle = get_primary_angle(ds)
     order = np.arange(ds.sizes[first_angle])
-    if "antenna_transition" in ds.variables:
+    flag = ds.variables.get("antenna_transition")
+    if flag is not None and flag.dims == (first_angle,):
         # flagged rays last, np.unique returns the first ray of each angle
-        order = np.argsort(ds["antenna_transition"].values == 1, kind="stable")
+        order = np.argsort(flag.values == 1, kind="stable")
 
     # np.unique counts all NaN angles as one value by default (equal_nan=True),
     # which would drop every ray with a NaN angle but the first; keep them all
@@ -270,7 +277,8 @@ def reindex_angle(
 ):
     """Reindex along first angle.
 
-    Rays flagged in ``antenna_transition`` are not part of the scan and are left out.
+    Rays flagged in ``antenna_transition`` are not part of the scan and are left out,
+    unless all rays are flagged or the flag has a further dimension (stacked sweeps).
     Duplicate rays are removed first, see :py:func:`remove_duplicate_rays`.
     Missing values will be filled by variable's ``_FillValue``.
 
@@ -447,10 +455,11 @@ def extract_angle_parameters(ds):
     -------
     angle_dict : dict
         Dictionary with parameters. Rays flagged in ``antenna_transition`` are not
-        part of the scan and are left out of all of them, ``a1gate_idx`` counts
-        the remaining rays. The angle and time ranges, ``a1gate`` and the
-        ``*_are_unique`` checks describe all scan rays. The angle parameters
-        from ``uniform_angle_spacing`` on are estimated without duplicate rays,
+        part of the scan and are left out of all of them, unless all rays are
+        flagged; ``a1gate_idx`` counts the remaining rays. The angle and time
+        ranges, ``a1gate`` and the ``*_are_unique`` checks describe all scan
+        rays. The angle parameters from ``uniform_angle_spacing`` on are
+        estimated without duplicate rays,
         see :py:func:`remove_duplicate_rays`. ``angle_res`` is always positive,
         the sweep direction is ``direction`` (1 for clockwise or ascending, -1
         for counter-clockwise or descending). ``missing_rays`` and

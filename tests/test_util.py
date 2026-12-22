@@ -772,10 +772,19 @@ def test_extract_angle_parameters_real_sector(file_store, closing, name, start, 
     out = util.reindex_angle(ds, *_limits(angle_dict))
     assert out.sizes["azimuth"] == expected
     assert out.time.notnull().all()
-    # no cell holds a transition ray (#592)
-    flagged = ds.time.values[ds.antenna_transition.values == 1]
-    assert flagged.size
-    assert not np.isin(out.time.values, flagged).any()
+
+    # the first scan ray comes first in all modes (#592)
+    flagged = ds.antenna_transition.values == 1
+    full = util.extract_angle_parameters(
+        ds.assign_coords(sweep_mode="azimuth_surveillance")
+    )
+    for params in [angle_dict, full]:
+        assert params["a1gate_idx"] == 0
+        assert params["min_time"] == ds.time.values[~flagged].min()
+
+    # no cell holds a transition ray, also where the scan has no rays
+    out = util.reindex_angle(ds, 0, 360, 0.5, 1)
+    assert not np.isin(out.time.values, ds.time.values[flagged]).any()
     np.testing.assert_allclose(out.elevation, ds.sweep_fixed_angle, atol=0.2)
 
 
@@ -787,9 +796,10 @@ def test_reindex_angle_real_rhi_leaves_out_antenna_transition(file_store, closin
     )
     angle_dict = util.extract_angle_parameters(ds)
     assert _limits(angle_dict) == [2, 70, 0.5, 1]
-    out = util.reindex_angle(ds, *_limits(angle_dict))
+    assert [angle_dict["min_angle"], angle_dict["a1gate_val"]] == [2.5, 2.5]
+    assert angle_dict["angles_are_unique"]
+    out = util.reindex_angle(ds, 0, 70, 0.5, 1)
     flagged = ds.time.values[ds.antenna_transition.values == 1]
-    assert flagged.size
     assert not np.isin(out.time.values, flagged).any()
     np.testing.assert_allclose(out.azimuth, ds.sweep_fixed_angle, atol=0.2)
 
@@ -801,6 +811,25 @@ def test_reindex_angle_hpl_rhi_keeps_rays(hpl_file1, closing):
     out = util.reindex_angle(ds, *_limits(util.extract_angle_parameters(ds)))
     assert out.sizes["elevation"] == 360
     assert out.time.notnull().all()
+
+
+@pytest.mark.parametrize("stacked", [False, True], ids=["all-flagged", "stacked"])
+def test_antenna_transition_not_used(stacked):
+    # all rays flagged, or a flag per volume of a stack: same as without the flag
+    ds = _ppi(azimuth=np.r_[np.arange(0.5, 360), 10.5])
+    flag = xr.DataArray(np.ones(361, dtype="int8"), dims="azimuth")
+    if stacked:
+        flag = xr.concat([flag, flag * 0], "volume_time")
+    flagged = ds.assign(antenna_transition=flag)
+    assert util.extract_angle_parameters(flagged) == util.extract_angle_parameters(ds)
+    grid = dict(start_angle=0, stop_angle=360, angle_res=1.0, direction=1)
+    for func in [
+        util.remove_duplicate_rays,
+        lambda x: util.reindex_angle(x, **grid),
+        lambda x: x.xradar.reindex_angle(**grid),
+    ]:
+        out = func(flagged).drop_vars("antenna_transition")
+        xr.testing.assert_identical(out, func(ds))
 
 
 def test_remove_duplicate_rays_keeps_scan_ray():
