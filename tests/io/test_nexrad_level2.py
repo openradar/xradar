@@ -1811,8 +1811,17 @@ def test_nexradlevel2_msg5_maximum_elevation_cuts(nexradlevel2_file):
         assert "waveform_type" in sweep.attrs
         assert sweep.attrs == expected.attrs
         assert sweep["sweep_fixed_angle"].item() == expected["sweep_fixed_angle"].item()
-    with NEXRADLevel2File(bytes(volume)) as nex:
-        assert len(nex.msg_5["elevation_data"]) == 32
+    # a distinct angle per 46-byte cut block, then counts beyond the limit
+    counts = range(100, 132)
+    for i, raw in enumerate(counts):
+        struct.pack_into(">H", volume, msg_5 + 22 + 46 * i, raw)
+    angles = [raw * 360 / 2**16 for raw in counts]
+    for count, decoded in [(32, angles), (33, []), (40833, [])]:
+        struct.pack_into(">H", volume, msg_5 + 6, count)
+        with NEXRADLevel2File(bytes(volume)) as nex:
+            assert [
+                c["elevation_angle"] for c in nex.msg_5["elevation_data"]
+            ] == decoded
 
 
 def test_nexradlevel2_missing_msg5():
