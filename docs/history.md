@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: NEXRAD Level II volumes with 26 to 32 elevation cuts keep the per-cut attributes and the commanded ``sweep_fixed_angle`` of Message 5; above 25 cuts the cut table was ignored and the angle of the first ray was used ({issue}`641`, {pull}`XXX`) by [@aladinor](https://github.com/aladinor)
 * DOC: NEXRAD Level II docstrings explain that ``sweep=`` selects recorded cuts and ``group=`` output groups ({issue}`616`, {pull}`620`) by [@aladinor](https://github.com/aladinor)
 * TST: NEXRAD Level 2 native range groups: tests for closing the file when an open creates no sweep group, for ``nexrad_elevation_number`` staying off the root, and for the nominal angle resolution of a split cut in pad mode ({issue}`617`, {pull}`621`) by [@aladinor](https://github.com/aladinor)
 * ENH: the NEXRAD Level II split-cut warning is a ``NexradSplitCutWarning`` (a ``UserWarning`` subclass) that can be filtered by category ({issue}`615`, {pull}`619`) by [@aladinor](https://github.com/aladinor)

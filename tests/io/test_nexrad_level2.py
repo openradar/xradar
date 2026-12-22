@@ -1718,7 +1718,7 @@ def test_nexradlevel2_missing_msg2_metadata():
         (40833, 16621, False, "VCP-0 maintenance mode with corrupted elevation count"),
         (5, 11, True, "Normal VCP with valid elevation cuts"),
         (0, 0, False, "Empty VCP pattern"),
-        (26, 21, False, "Invalid elevation count exceeding maximum (25)"),
+        (33, 21, False, "Invalid elevation count exceeding maximum (32)"),
     ],
 )
 def test_nexradlevel2_msg5_elevation_validation(
@@ -1789,6 +1789,30 @@ def test_nexradlevel2_msg5_elevation_validation(
         assert (
             len(result["elevation_data"]) == 0
         ), f"Should have no elevation data for: {test_description}"
+
+
+def test_nexradlevel2_msg5_maximum_elevation_cuts(nexradlevel2_file):
+    """Message 5 is used up to the 32 cuts allowed by the ICD (#641)."""
+    with NEXRADLevel2File(nexradlevel2_file) as nex:
+        msg_5 = nex.meta_header["msg_5"][0]["filepos"] + 12 + 16
+        n_cuts = nex.msg_5["number_elevation_cuts"]
+    with open(nexradlevel2_file, "rb") as f:
+        volume = bytearray(f.read())
+    # number_elevation_cuts is the fourth halfword of the message
+    assert struct.unpack_from(">H", volume, msg_5 + 6) == (n_cuts,)
+    struct.pack_into(">H", volume, msg_5 + 6, 32)
+
+    kwargs = dict(engine="nexradlevel2", sweep=0)
+    with (
+        xd.open_datatree(nexradlevel2_file, **kwargs) as expected,
+        xd.open_datatree(bytes(volume), **kwargs) as dtree,
+    ):
+        expected, sweep = expected["sweep_0"], dtree["sweep_0"]
+        assert "waveform_type" in sweep.attrs
+        assert sweep.attrs == expected.attrs
+        assert sweep["sweep_fixed_angle"].item() == expected["sweep_fixed_angle"].item()
+    with NEXRADLevel2File(bytes(volume)) as nex:
+        assert len(nex.msg_5["elevation_data"]) == 32
 
 
 def test_nexradlevel2_missing_msg5():
