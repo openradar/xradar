@@ -278,8 +278,9 @@ dtree = xd.io.open_nexradlevel2_datatree(all_bytes)
 #### Handling incomplete sweeps
 
 When working with partial volumes (not all chunks have arrived yet), the last
-sweep is typically incomplete. The ``incomplete_sweep`` parameter controls how
-these are handled:
+sweep is typically incomplete. A sweep that lost its start-of-elevation radial is
+incomplete too, anywhere in the volume. The ``incomplete_sweep`` parameter
+controls how these are handled:
 
 - ``incomplete_sweep="drop"`` (default): Incomplete sweeps are excluded from
   the DataTree and a warning is emitted. This is the safest option for

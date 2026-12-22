@@ -3150,13 +3150,13 @@ class TestRestartedCut:
     # KLOT 2025-04-25 09:35: cut 4 restarted, key 3 is missing and the keys
     # from 4 on run one ahead of the cut.
     RESTARTED = {0: 1, 1: 2, 2: 3, 4: 4, 5: 5, 6: 6}
-    # KLOT 2025-04-25 03:48: start-of-elevation radials missing, the keys run
-    # behind the cut by a varying offset (neither key nor position fits).
-    MISSING_STARTS = {2: 4, 3: 5, 4: 6, 5: 8, 6: 9, 7: 10, 8: 11, 9: 12}
+    # KLOT 2025-04-25 03:48: whole cuts missing, the keys run behind the cut
+    # by a varying offset (neither key nor position fits).
+    MISSING_CUTS = {3: 4, 4: 5, 5: 6, 6: 8, 7: 9, 8: 10, 9: 11, 10: 12}
 
     @pytest.mark.parametrize(
         "elevation_numbers, group_label",
-        [(shape, key) for shape in (RESTARTED, MISSING_STARTS) for key in shape],
+        [(shape, key) for shape in (RESTARTED, MISSING_CUTS) for key in shape],
     )
     def test_fixed_angle_follows_elevation_number(self, elevation_numbers, group_label):
         store = TestInteriorGapCoordinates._make_store(
