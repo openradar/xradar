@@ -3,6 +3,7 @@
 ## Development (unreleased)
 
 * FIX: NEXRAD Level II volumes with 26 to 32 elevation cuts keep the per-cut attributes and the commanded ``sweep_fixed_angle`` of Message 5; above 25 cuts the cut table was ignored and the angle of the first ray was used ({issue}`641`, {pull}`648`) by [@aladinor](https://github.com/aladinor)
+* DOC: IRIS HydroClass (``DB_HCLASS``, ``DB_HCLASS2``): document the reserved words for "area not scanned" (255 / 65535) and "no data" (0) ({issue}`629`, {pull}`632`) by [@aladinor](https://github.com/aladinor)
 * DOC: NEXRAD Level II docstrings explain that ``sweep=`` selects recorded cuts and ``group=`` output groups ({issue}`616`, {pull}`620`) by [@aladinor](https://github.com/aladinor)
 * TST: NEXRAD Level 2 native range groups: tests for closing the file when an open creates no sweep group, for ``nexrad_elevation_number`` staying off the root, and for the nominal angle resolution of a split cut in pad mode ({issue}`617`, {pull}`621`) by [@aladinor](https://github.com/aladinor)
 * ENH: the NEXRAD Level II split-cut warning is a ``NexradSplitCutWarning`` (a ``UserWarning`` subclass) that can be filtered by category ({issue}`615`, {pull}`619`) by [@aladinor](https://github.com/aladinor)
@@ -14,6 +15,7 @@
 * API: ``util.get_primary_angle`` and ``util.get_secondary_angle`` replace ``get_first_angle`` and ``get_second_angle``, which still work but give a ``FutureWarning``. ``extract_angle_parameters`` returns ``primary_angle`` and ``secondary_angle`` too, next to the old keys. For a sweep with ``time`` as ray dimension the error now says which ``swap_dims`` is needed, and the secondary angle raises like the primary one instead of returning ``azimuth`` or ``elevation`` depending on the hash seed ({issue}`590`, {pull}`624`) by [@syedhamidali](https://github.com/syedhamidali)
 * FIX: the CfRadial1 reader decodes all string variables of the root and the sweeps; only ``sweep_mode`` was decoded, the others (``follow_mode``, ``prt_mode``, ``platform_type``, ``time_coverage_start``, ...) came back as bytes ({issue}`554`, {pull}`625`) by [@syedhamidali](https://github.com/syedhamidali)
 * FIX: IRIS 16-bit data types without a decoding function (e.g. ``DB_HCLASS2``) load with the ``uint16`` dtype they declare instead of ``int16``, which turned words from 0x8000 on negative. ``to_odim`` now writes ``DB_HCLASS2`` as ``uint16`` with ``nodata`` 65535 (before ``int16``, 32767) ({issue}`599`, {pull}`626`) by [@syedhamidali](https://github.com/syedhamidali)
+* FIX: ``IrisRawFile(rawdata=True)``: the mean ``azimuth`` is in BIN2 counts, signed like ``azi_start`` and ``azi_stop``, and takes the wrap at 2**16 counts the shorter way round; degree thresholds on the counts made 268 of 360 rays wrong in a sample sweep. ``site_coords`` returns longitude and latitude as the stored BIN4 counts, they were shifted by 360. Files with ``DB_XHDR`` open: the moment keeps the stored words and ``dtime_ms`` is read from them, it raised ``IndexError``. Decoded output is unchanged ({issue}`639`, {pull}`640`) by [@aladinor](https://github.com/aladinor)
 
 ## 0.14.0 (2026-12-02)
 
