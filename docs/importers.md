@@ -247,6 +247,15 @@ raw = xr.open_dataset(filename, engine="nexradlevel2", group="sweep_1", mask_and
 range_folded = raw.VRADH == 1
 ```
 
+The raw moments describe the range folded code with ``flag_values`` and
+``flag_meanings`` (not ``CCORH``, whose low codes are clutter filter flags).
+xarray does not mask ``flag_values``: decoding the raw codes yourself still gives
+a value at the range folded gates, e.g. -64 m/s for velocity. Mask them first:
+
+```python
+vradh = xr.decode_cf(raw[["VRADH"]].where(raw.VRADH > 1)).VRADH
+```
+
 ### open_nexradlevel2_datatree
 
 With {func}`~xradar.io.backends.nexrad_level2.open_nexradlevel2_datatree`
