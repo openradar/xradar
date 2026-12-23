@@ -164,3 +164,50 @@ assert "system_phidp" in dtree["radar_calibration"]
 dtree = xd.open_datatree(filename, engine="nexradlevel2", sweep=2, optional_groups=True)
 print("sweep 2: noise_hc =", float(dtree["radar_calibration"].noise_hc))
 ```
+
+## Reserved gate codes
+
+The lowest codes of each moment are reserved for gates without a value (ICD 2620002AA, Table XVII-I). They are `NaN` by default. With `mask_and_scale=False` the codes are kept, and `flag_values` and `flag_meanings` describe them. See the [importers](../importers.md) page for the details.
+
+### Clutter filter flags
+
+The low codes of `CCORH` (clutter filter power removed) say what the clutter filter did at a gate (note 30).
+
+```{code-cell}
+with xr.open_dataset(
+    DATASETS.fetch("KILX20230629_154426_V06"),
+    group="sweep_0",
+    engine="nexradlevel2",
+    mask_and_scale=False,
+) as ds:
+    raw = ds[["CCORH"]].load().xradar.georeference()
+
+flag_values = raw.CCORH.flag_values
+flag_meanings = raw.CCORH.flag_meanings.split()
+for value, meaning in zip(flag_values, flag_meanings):
+    print(value, meaning, int((raw.CCORH == value).sum()), "gates")
+```
+
+The map shows the three flags, with the class names from `flag_meanings`.
+
+```{code-cell}
+import matplotlib.pyplot as plt
+from matplotlib.colors import ListedColormap
+from matplotlib.patches import Patch
+
+colors = ["lightgrey", "darkorange", "navy"]
+
+fig, ax = plt.subplots(figsize=(6, 6.5), layout="constrained")
+raw.CCORH.where(raw.CCORH.isin(flag_values)).plot(
+    x="x", y="y", ax=ax, cmap=ListedColormap(colors), vmin=0, vmax=2, add_colorbar=False
+)
+ax.set(xlim=(-150e3, 150e3), ylim=(-150e3, 150e3), aspect="equal")
+ax.set_title("CCORH clutter filter flags")
+fig.legend(
+    handles=[Patch(color=c, label=m) for c, m in zip(colors, flag_meanings)],
+    loc="outside lower center",
+)
+plt.show()
+```
+
+The blank gates have higher codes, they hold the removed power.
