@@ -1185,7 +1185,7 @@ def determine_cfradial2_sweep_variables(obj, optional, dim0):
     return keep_vars
 
 
-def conform_cfradial2_sweep_group(obj, optional, dim0=None, sort=True):
+def conform_cfradial2_sweep_group(obj, optional, dim0=None, sort=True, keep=()):
     if dim0 is None:
         # handling first dimension
         # ``astype(str)`` fails for numpy 2 ``StringDType`` (zarr v3), so read the
@@ -1198,7 +1198,7 @@ def conform_cfradial2_sweep_group(obj, optional, dim0=None, sort=True):
             dim0 = "time"
             assert dim0 in obj.dims
 
-    keep_vars = determine_cfradial2_sweep_variables(obj, optional, dim0)
+    keep_vars = determine_cfradial2_sweep_variables(obj, optional, dim0) | set(keep)
     # calculate variables to remove and remove them
     var = set(obj.data_vars)
     var |= set(obj.coords)

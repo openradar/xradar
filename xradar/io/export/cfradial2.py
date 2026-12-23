@@ -36,7 +36,11 @@ from importlib.metadata import version
 import numpy as np
 import xarray as xr
 
-from ...model import conform_cfradial2_sweep_group, validate_global_attrs
+from ...model import (
+    conform_cfradial2_sweep_group,
+    optional_sweep_metadata_vars,
+    validate_global_attrs,
+)
 from ...util import has_import
 from .cfradial1 import _encode_bool_attrs
 
@@ -131,6 +135,7 @@ def to_cfradial2(
                 conform_cfradial2_sweep_group(
                     dtree[grp].to_dataset(inherit="all_coords"),
                     optional=False,
+                    keep=optional_sweep_metadata_vars,
                 )
             )
 
