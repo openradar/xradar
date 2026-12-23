@@ -837,8 +837,8 @@ def open_imd_datatree(filename_or_obj, **kwargs):
             dtree = xd.io.open_imd_datatree(files, sweep=[0, 2])
 
     time_coverage_start, time_coverage_end, min_angle, max_angle, volume_number
-        Forwarded to :func:`xradar.util.create_volume` when multi-file
-        input is provided.
+        Forwarded to :func:`xradar.util.create_volume` when a list of files is
+        provided, also a list of one file.
 
     Returns
     -------
@@ -877,7 +877,8 @@ def open_imd_datatree(filename_or_obj, **kwargs):
         files = list(filename_or_obj)
         if not files:
             raise ValueError("open_imd_datatree requires at least one file.")
-        if len(files) == 1:
+        # without volume arguments, one file needs no stacking
+        if len(files) == 1 and not cv_kwargs:
             hint = f"The volume has only 1 sweep, the list holds one file: {files[0]}"
             _resolve_single_sweep(sweep, "IMD", hint=hint)
             return _open_single_imd_datatree(files[0], **kwargs)
@@ -914,7 +915,7 @@ def open_imd_datatree(filename_or_obj, **kwargs):
     if cv_kwargs:
         raise TypeError(
             "time_coverage_start, time_coverage_end, min_angle, max_angle, "
-            "volume_number are only valid when opening multiple files."
+            "volume_number are only valid when opening a list of files."
         )
     _resolve_single_sweep(sweep, "IMD", hint=_IMD_SWEEP_HINT)
     return _open_single_imd_datatree(filename_or_obj, **kwargs)

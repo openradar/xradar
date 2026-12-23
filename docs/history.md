@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: ``open_imd_datatree`` applies ``min_angle``, ``max_angle``, ``time_coverage_start``, ``time_coverage_end`` and ``volume_number`` to a list of one file, also in ``open_imd_volumes`` for a volume of one file; they were ignored before. The call raises a ``ValueError`` if the filters leave no sweep ({issue}`665`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``xradar.util.reindex_angle`` and ``xradar.util.extract_angle_parameters`` leave out the rays flagged in ``antenna_transition``, which are taken while the antenna moves into position; ``reindex_angle`` filled cells with them. ``a1gate_idx`` counts the remaining rays, it is no longer an index into a dataset with flagged rays. A sweep with all rays flagged keeps them. ``xradar.util.remove_duplicate_rays`` keeps the unflagged ray where two rays share an angle ({issue}`592`, {pull}`650`) by [@aladinor](https://github.com/aladinor)
 * FIX: HPL reader returns ``sweep_mode`` as ``str`` instead of bytes, so an RHI sweep has ``elevation`` instead of ``azimuth`` as ray dimension and ``extract_angle_parameters`` works on it ({issue}`651`, {pull}`655`) by [@aladinor](https://github.com/aladinor)
 * FIX: Metek ``.ave``/``.pro``: ``percentage_valid_spectra`` now holds the valid percentage from the header (``MDQ``, 100 in the sample files) instead of the calibration constant (1265000) ({issue}`689`, {pull}`690`) by [@aladinor](https://github.com/aladinor)
