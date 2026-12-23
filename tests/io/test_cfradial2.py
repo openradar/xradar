@@ -782,7 +782,7 @@ def test_cfradial2_to_odim_date(file_store, tmp_path):
     # the root what/date was built from the bytes of time_coverage_start (#680)
     path = file_store.fetch("cfrad2.20080604_002217_000_SPOL_v36_SUR.nc")
     outfile = tmp_path / "odim.h5"
-    with xd.open_datatree(path, engine="cfradial2") as tree:
+    with xd.open_datatree(path, engine="cfradial2", ray_dim="auto") as tree:
         xd.io.to_odim(tree, outfile, source="NOD:spol")
     with h5py.File(outfile) as h5:
         assert h5["what"].attrs["date"] == b"20080604"
