@@ -393,8 +393,9 @@ dtree = xd.io.open_nexradlevel2_datatree(all_bytes)
 #### Handling incomplete sweeps
 
 When working with partial volumes (not all chunks have arrived yet), the last
-sweep is typically incomplete. A sweep that lost its start-of-elevation radial is
-incomplete too, anywhere in the volume. The ``incomplete_sweep`` parameter
+sweep is typically incomplete. A sweep that lost its start-of-elevation or
+end-of-elevation radial is incomplete too, anywhere in the volume. So is the first
+attempt of a cut that the radar restarted. The ``incomplete_sweep`` parameter
 controls how these are handled:
 
 - ``incomplete_sweep="drop"`` (default): Incomplete sweeps are excluded from

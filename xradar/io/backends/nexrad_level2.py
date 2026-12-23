@@ -770,7 +770,7 @@ class NEXRADLevel2File(NEXRADRecordFile):
 
         A sweep is incomplete when it was force-closed because the data
         ended mid-sweep (e.g. chunk files that don't cover a full VCP), or when
-        its start-of-elevation radial is missing.
+        its start-of-elevation or end-of-elevation radial is missing.
         """
         # Trigger data_header parsing so self._data is populated
         _ = self.data_header
@@ -998,6 +998,15 @@ class NEXRADLevel2File(NEXRADRecordFile):
         _msg_31_header = []
         _msg_31_data_header = []
 
+        def close_incomplete_sweep():
+            # Store the open sweep if it never saw an end-of-elevation radial.
+            if current_sweep >= 0 and current_sweep not in self._data:
+                sweep["record_end"] = sweep_msg_31_header[-1]["record_number"]
+                sweep["intermediate_records"] = sweep_intermediate_records
+                sweep["complete"] = False
+                self._data[current_sweep] = sweep
+                _msg_31_header.append(sweep_msg_31_header)
+
         while self.init_next_record():
             current_header += 1
             # get message headers
@@ -1039,6 +1048,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
                     and msg_31_header["elevation_number"]
                     != sweep_msg_31_header[-1]["elevation_number"]
                 ):
+                    # the end radial is missing, or the radar restarted the cut
+                    close_incomplete_sweep()
                     current_sweep += 1
                     # create new sweep object
                     sweep = OrderedDict()
@@ -1155,14 +1166,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
             else:
                 sweep_intermediate_records.append(msg_header)
 
-        # Close any in-progress sweep that never saw an end-of-elevation marker.
-        # This happens with chunk files where the data ends mid-sweep.
-        if current_sweep >= 0 and current_sweep not in self._data:
-            sweep["record_end"] = self.rh.recnum
-            sweep["intermediate_records"] = sweep_intermediate_records
-            sweep["complete"] = False
-            self._data[current_sweep] = sweep
-            _msg_31_header.append(sweep_msg_31_header)
+        # chunk files can end mid-sweep
+        close_incomplete_sweep()
 
         return data_header, _msg_31_header, _msg_31_data_header
 
@@ -2680,7 +2685,8 @@ def open_nexradlevel2_datatree(
     incomplete_sweep : {"drop", "pad"}, optional
         How to handle incomplete sweeps (sweeps that were force-closed because
         the data ended mid-sweep, e.g. chunk files). A sweep that lost its
-        start-of-elevation radial is incomplete too, anywhere in the volume.
+        start-of-elevation or end-of-elevation radial is incomplete too,
+        anywhere in the volume.
         ``"drop"`` (default) excludes incomplete sweeps and emits a warning.
         ``"pad"`` includes them, reindexing to a full azimuth grid with
         NaN-filled rays for missing positions.
