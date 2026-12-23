@@ -384,9 +384,7 @@ class HplFile:
         data_unsorted["latitude"] = np.array(latitude)
         data_unsorted["longitude"] = np.array(longitude)
         data_unsorted["altitude"] = np.array(altitude)
-        data_unsorted["sweep_mode"] = np.array(
-            data_unsorted["sweep_mode"], dtype="|S32"
-        )
+        data_unsorted["sweep_mode"] = np.array(data_unsorted["sweep_mode"])
         # not in the .hpl file, "not_set" as for the other readers
         data_unsorted["follow_mode"] = np.array("not_set")
         data_unsorted["prt_mode"] = np.array("not_set")

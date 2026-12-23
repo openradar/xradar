@@ -59,6 +59,7 @@ from ...model import (
     required_root_vars,
     sweep_vars_mapping,
 )
+from .cfradial1 import _decode_string_variables
 from .common import (
     _STATION_VARS,
     _apply_site_as_coords,
@@ -530,6 +531,7 @@ def _normalize_sweep_dataset(ds, sweep_name: str, ray_dim: str, optional: bool):
 
 def _normalize_subgroup(node: DataTree, mapping: dict[str, str | None]):
     ds = _rename_using_mapping(node.to_dataset(), mapping)
+    ds = _decode_string_variables(ds, keep_raw=True)
     ds.attrs = {}
     return ds
 
@@ -612,6 +614,7 @@ def _normalize_cfradial2_tree(
     normalized_sweeps = []
     for output_name, source_name in zip(output_names, selected):
         sweep_ds = sweep_nodes[source_name].to_dataset(inherit=True)
+        sweep_ds = _decode_string_variables(sweep_ds, keep_raw=True)
         if (
             source_name in root_fixed
             and "sweep_fixed_angle" not in sweep_ds
@@ -628,7 +631,7 @@ def _normalize_cfradial2_tree(
 
     dtree = {
         "/": _normalize_root_dataset(
-            tree["/"].to_dataset(),
+            _decode_string_variables(tree["/"].to_dataset(), keep_raw=True),
             output_names,
             normalized_sweeps,
             optional=optional,
@@ -759,7 +762,9 @@ class CfRadial2BackendEntrypoint(BackendEntrypoint):
                 raise ValueError(
                     f"Group `{group}` missing from file `{filename_or_obj}`."
                 )
-            ds = tree[source].to_dataset(inherit=True)
+            ds = _decode_string_variables(
+                tree[source].to_dataset(inherit=True), keep_raw=True
+            )
             if group.startswith("sweep_"):
                 ds = _normalize_sweep_dataset(
                     ds,

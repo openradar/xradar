@@ -4,6 +4,7 @@
 
 from importlib.metadata import version
 
+import h5py
 import numpy as np
 import pytest
 import xarray as xr
@@ -753,3 +754,35 @@ def test_open_cfradial2_sweep_group_name_with_numbers(tmp_path):
 
     with xd.open_datatree(path, engine="cfradial2") as dtree:
         assert list(dtree.match("sweep_*")) == [f"sweep_{i}" for i in range(nsweeps)]
+
+
+def test_cfradial2_string_variables_are_decoded(file_store):
+    # the char arrays of the file came back as bytes (#680)
+    path = file_store.fetch("cfrad2.20080604_002217_000_SPOL_v36_SUR.nc")
+    with xd.open_datatree(path, engine="cfradial2", optional_groups=True) as tree:
+        for node in tree.subtree:
+            for name, var in node.to_dataset(inherit=False).variables.items():
+                assert var.dtype.kind != "S", (node.path, name)
+        assert tree["time_coverage_start"].item() == "2008-06-04T00:15:03Z"
+        assert tree["platform_type"].item() == "fixed"
+        assert tree["sweep_0"]["prt_mode"].item() == "not_set"
+    with xr.open_dataset(path, engine="cfradial2", group="sweep_0") as ds:
+        assert ds["prt_mode"].item() == "not_set"
+    with xr.open_dataset(path, engine="cfradial2", group="/") as ds:
+        assert ds["platform_type"].item() == "fixed"
+    # without concatenation the char arrays stay as they are in the file
+    kwargs = dict(engine="cfradial2", concat_characters=False)
+    with xd.open_datatree(path, **kwargs) as tree:
+        assert tree["sweep_0"]["prt_mode"].dtype == "S1"
+    with xr.open_dataset(path, group="sweep_0", **kwargs) as ds:
+        assert ds["prt_mode"].dtype == "S1"
+
+
+def test_cfradial2_to_odim_date(file_store, tmp_path):
+    # the root what/date was built from the bytes of time_coverage_start (#680)
+    path = file_store.fetch("cfrad2.20080604_002217_000_SPOL_v36_SUR.nc")
+    outfile = tmp_path / "odim.h5"
+    with xd.open_datatree(path, engine="cfradial2") as tree:
+        xd.io.to_odim(tree, outfile, source="NOD:spol")
+    with h5py.File(outfile) as h5:
+        assert h5["what"].attrs["date"] == b"20080604"
