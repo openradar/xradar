@@ -254,21 +254,22 @@ class TestXdOpenDatatreeCfRadial1:
         assert dtree["sweep_0"].sizes["azimuth"] == 360
 
 
-@pytest.mark.parametrize("ray_dim,dim0", [("auto", "azimuth"), ("time", "time")])
+@pytest.mark.parametrize("ray_dim,dim0", [("auto", "elevation"), ("time", "time")])
 def test_hpl_angle_reindex(hpl_file1, ray_dim, dim0, closing):
     # angle reindexing used to fail while time was still the first dimension
+    # hpl_file1 is an RHI from 0 to 180 degrees elevation
     dtree = closing(
         xd.open_datatree(
             hpl_file1,
             engine="hpl",
             sweep=0,
             ray_dim=ray_dim,
-            reindex_coord={"angle": _ANGLE_GRID["azimuth"]},
+            reindex_coord={"angle": dict(_ANGLE_GRID["elevation"], stop_angle=180)},
         )
     )
     sweep = dtree["sweep_0"]
     assert sweep["intensity"].dims[0] == dim0
-    assert sweep.sizes[dim0] == 360
+    assert sweep.sizes[dim0] == 180
 
 
 @pytest.mark.parametrize(

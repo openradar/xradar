@@ -59,6 +59,7 @@ from ...model import (
     required_root_vars,
     sweep_vars_mapping,
 )
+from .cfradial1 import _decode_string_variables
 from .common import (
     _STATION_VARS,
     _apply_site_as_coords,
@@ -364,27 +365,31 @@ def _derive_range_attrs(ds):
     return ds
 
 
+def _time_attrs(var):
+    attrs = get_time_attrs()
+    # decoded times keep their units in the encoding and ISO strings have none,
+    # undecoded numbers (decode_times=False) keep the units of the file
+    if var.dtype.kind in "MOSU" or "units" in var.attrs:
+        del attrs["units"]
+    return attrs
+
+
 def _normalize_root_attrs(ds):
-    time_attrs = get_time_attrs()
-    # time_coverage_* hold ISO strings in CfRadial files, a "units" attribute
-    # would make xarray try to decode them as numbers when read back
-    string_time_attrs = {k: v for k, v in time_attrs.items() if k != "units"}
     for name, attrs in {
         "latitude": get_latitude_attrs(),
         "longitude": get_longitude_attrs(),
         "altitude": get_altitude_attrs(),
-        "time_coverage_start": time_attrs,
-        "time_coverage_end": time_attrs,
     }.items():
-        if name.startswith("time_coverage_") and name in ds:
-            if ds[name].dtype.kind in "USO":
-                attrs = string_time_attrs
         ds = _update_var_attrs(ds, name, attrs)
+    for name in ("time_coverage_start", "time_coverage_end"):
+        if name in ds:
+            ds = _update_var_attrs(ds, name, _time_attrs(ds[name]))
     return ds
 
 
 def _normalize_sweep_coord_attrs(ds):
-    ds = _update_var_attrs(ds, "time", get_time_attrs())
+    if "time" in ds:
+        ds = _update_var_attrs(ds, "time", _time_attrs(ds["time"]))
     if "range" in ds:
         ds = _update_var_attrs(ds, "range", get_range_attrs(ds["range"].values))
     if "azimuth" in ds:
@@ -526,6 +531,7 @@ def _normalize_sweep_dataset(ds, sweep_name: str, ray_dim: str, optional: bool):
 
 def _normalize_subgroup(node: DataTree, mapping: dict[str, str | None]):
     ds = _rename_using_mapping(node.to_dataset(), mapping)
+    ds = _decode_string_variables(ds, keep_raw=True)
     ds.attrs = {}
     return ds
 
@@ -608,6 +614,7 @@ def _normalize_cfradial2_tree(
     normalized_sweeps = []
     for output_name, source_name in zip(output_names, selected):
         sweep_ds = sweep_nodes[source_name].to_dataset(inherit=True)
+        sweep_ds = _decode_string_variables(sweep_ds, keep_raw=True)
         if (
             source_name in root_fixed
             and "sweep_fixed_angle" not in sweep_ds
@@ -624,7 +631,7 @@ def _normalize_cfradial2_tree(
 
     dtree = {
         "/": _normalize_root_dataset(
-            tree["/"].to_dataset(),
+            _decode_string_variables(tree["/"].to_dataset(), keep_raw=True),
             output_names,
             normalized_sweeps,
             optional=optional,
@@ -755,7 +762,9 @@ class CfRadial2BackendEntrypoint(BackendEntrypoint):
                 raise ValueError(
                     f"Group `{group}` missing from file `{filename_or_obj}`."
                 )
-            ds = tree[source].to_dataset(inherit=True)
+            ds = _decode_string_variables(
+                tree[source].to_dataset(inherit=True), keep_raw=True
+            )
             if group.startswith("sweep_"):
                 ds = _normalize_sweep_dataset(
                     ds,
