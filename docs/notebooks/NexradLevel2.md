@@ -181,6 +181,9 @@ with xr.open_dataset(
     mask_and_scale=False,
 ) as ds:
     raw = ds[["CCORH"]].load().xradar.georeference()
+for coord in ("x", "y"):
+    raw[coord] = raw[coord] / 1000
+    raw[coord].attrs["units"] = "km"
 
 flag_values = raw.CCORH.flag_values
 flag_meanings = raw.CCORH.flag_meanings.split()
@@ -201,7 +204,7 @@ fig, ax = plt.subplots(figsize=(6, 6.5), layout="constrained")
 raw.CCORH.where(raw.CCORH.isin(flag_values)).plot(
     x="x", y="y", ax=ax, cmap=ListedColormap(colors), vmin=0, vmax=2, add_colorbar=False
 )
-ax.set(xlim=(-150e3, 150e3), ylim=(-150e3, 150e3), aspect="equal")
+ax.set(xlim=(-150, 150), ylim=(-150, 150), aspect="equal")
 ax.set_title("CCORH clutter filter flags")
 fig.legend(
     handles=[Patch(color=c, label=m) for c, m in zip(colors, flag_meanings)],

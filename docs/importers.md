@@ -254,11 +254,14 @@ dual pol variables filtered (``2``). Code ``0`` is also the ``_FillValue``, and
 are ``NaN`` by default. With ``mask_and_scale=False`` the codes ``0`` to ``2`` are
 described with ``flag_values`` and ``flag_meanings``. xarray does not mask
 ``flag_values``: decoding the raw codes yourself still gives -7 and -6 at the
-codes ``1`` and ``2``. Mask them first:
+codes ``1`` and ``2``. Mask them first. The flag attributes describe the raw codes
+only and must be removed once the data are decoded, where 0, 1 and 2 are valid
+values:
 
 ```python
 raw = xr.open_dataset(filename, engine="nexradlevel2", group="sweep_0", mask_and_scale=False)
 ccorh = xr.decode_cf(raw[["CCORH"]].where(raw.CCORH >= 8)).CCORH
+del ccorh.attrs["flag_values"], ccorh.attrs["flag_meanings"]
 ```
 
 ### open_nexradlevel2_datatree
