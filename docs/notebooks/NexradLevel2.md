@@ -180,6 +180,9 @@ with xr.open_dataset(
     filename, group="sweep_1", engine="nexradlevel2", mask_and_scale=False
 ) as ds:
     raw = ds[["VRADH"]].load().xradar.georeference()
+for name in ("x", "y"):
+    raw[name] = raw[name] / 1000
+    raw[name].attrs["units"] = "km"
 
 print("flag_values:", raw.VRADH.flag_values)
 print("flag_meanings:", raw.VRADH.flag_meanings)
@@ -190,10 +193,11 @@ range_folded = raw.VRADH == 1
 print("range folded gates:", int(range_folded.sum()))
 ```
 
-xarray does not mask `flag_values`. Mask the reserved codes before decoding; this gives the velocity of the default open.
+xarray does not mask `flag_values`. Mask the reserved codes before decoding; this gives the velocity of the default open. The flags describe the raw codes only, so remove them from the decoded data.
 
 ```{code-cell}
 vradh = xr.decode_cf(raw[["VRADH"]].where(raw.VRADH > 1)).VRADH
+del vradh.attrs["flag_values"], vradh.attrs["flag_meanings"]
 ```
 
 The default velocity is blank at the range folded gates. The raw codes show where they are (purple).
@@ -207,7 +211,7 @@ for ax in axes:
     im = vradh.plot(
         x="x", y="y", ax=ax, cmap="RdBu_r", vmin=-30, vmax=30, add_colorbar=False
     )
-    ax.set(xticks=[-200e3, 0, 200e3], aspect="equal")
+    ax.set(xticks=[-200, 0, 200], yticks=[-200, 0, 200], aspect="equal")
 range_folded.where(range_folded).plot(
     x="x",
     y="y",

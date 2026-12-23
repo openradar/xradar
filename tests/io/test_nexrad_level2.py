@@ -1249,6 +1249,9 @@ def test_nexradlevel2_mask_and_scale_mapping(nexradlevel2_file):
     assert ds.VRADH.dtype == np.uint8
     assert (ds.VRADH == 1).any()
     assert ds.DBZH.isnull().any()
+    # the flags follow the setting of the variable
+    assert ds.VRADH.attrs["flag_meanings"] == "range_folded"
+    assert "flag_values" not in ds.DBZH.attrs
 
 
 def test_nexradlevel2_mask_cfp_flags(nexradlevel2_ldm_stride_file, closing):
