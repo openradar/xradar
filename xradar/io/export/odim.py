@@ -197,6 +197,25 @@ def to_odim(
             f"got {source!r}."
         )
 
+    grps = list(dtree.match("sweep_*"))
+
+    # check all sweeps before the file is created
+    has_moments = False
+    for grp in grps:
+        ds = dtree[grp].to_dataset(inherit="all_coords")
+        if not np.issubdtype(ds.time.dtype, np.datetime64):
+            raise TypeError(
+                f"{grp}: to_odim needs decoded times (datetime64), got "
+                f"{ds.time.dtype}. Open the file with decode_times=True."
+            )
+        dim0 = "elevation" if ds.sweep_mode == "rhi" else "azimuth"
+        has_moments |= any({dim0, "range"} == set(var.dims) for var in ds.values())
+    if not has_moments:
+        raise ValueError(
+            "to_odim writes variables on (azimuth, range) or (elevation, range), "
+            "but no sweep has one; open a CfRadial2 file with ray_dim='auto'."
+        )
+
     h5 = h5py.File(filename, "w")
 
     # root group, only Conventions for ODIM_H5
@@ -208,8 +227,6 @@ def to_odim(
 
     h5_how = h5.create_group("how")
     _write_odim(how, h5_how)
-
-    grps = list(dtree.match("sweep_*"))
 
     # what group, object, version, date, time, source, mandatory
     # p. 10 f
@@ -243,6 +260,8 @@ def to_odim(
     for idx in range(len(ds_list)):
         ds = dtree[grps[idx]].to_dataset(inherit="all_coords")
         dim0 = "elevation" if ds.sweep_mode == "rhi" else "azimuth"
+        # astype("O") below only gives int for nanoseconds (#658)
+        ds = ds.assign_coords(time=ds.time.astype("datetime64[ns]"))
 
         # datasetN group
         h5_dataset = h5.create_group(ds_list[idx])
