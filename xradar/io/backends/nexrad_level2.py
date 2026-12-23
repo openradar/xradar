@@ -355,7 +355,9 @@ class NEXRADFile:
 
     def get_header(self, header):
         len = struct.calcsize(_get_fmt_string(header))
-        head = _unpack_dictionary(self.read_from_file(len), header, self._rawdata)
+        head = _unpack_dictionary(
+            self.read_from_file(len), header, self._rawdata, byte_order=">"
+        )
         return head
 
     @property
@@ -746,7 +748,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
         """Return set of sweep indices that are incomplete.
 
         A sweep is incomplete when it was force-closed because the data
-        ended mid-sweep (e.g. chunk files that don't cover a full VCP).
+        ended mid-sweep (e.g. chunk files that don't cover a full VCP), or when
+        its start-of-elevation radial is missing.
         """
         # Trigger data_header parsing so self._data is populated
         _ = self.data_header
@@ -777,8 +780,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
             sweep = self.data[cut]
             # get_sweep moves selected headers into sweep_data. Use the same
             # moment order regardless of which headers have already moved.
-            # A fragment stored without its start-of-elevation radial (chunk
-            # list with a hole) has no moment headers, hence no groups.
+            # A fragment before the first cut (chunk list with a hole) has no
+            # moment headers, hence no groups.
             headers = {
                 **sweep.get("msg_31_data_header", {}),
                 **sweep.get("sweep_data", {}),
@@ -866,10 +869,10 @@ class NEXRADLevel2File(NEXRADRecordFile):
         msg_5["elevation_data"] = []
 
         # Validate number_elevation_cuts is reasonable
-        # VCP patterns typically have at most 25 elevation cuts
+        # VCP patterns have at most 32 elevation cuts (ICD 2620002AA, Table XI)
         # VCP-0 (maintenance mode) may have invalid data
         num_cuts = msg_5.get("number_elevation_cuts", 0)
-        if num_cuts < 0 or num_cuts > 25:
+        if num_cuts < 0 or num_cuts > 32:
             # Invalid elevation cut count, likely corrupted MSG_5 (e.g. VCP-0)
             # Return partial MSG_5 without elevation data
             return msg_5
@@ -1001,22 +1004,20 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 msg_31_header["filepos"] = self.filepos
                 # retrieve data/const headers from msg 31
                 # check if this is a new sweep
-                status = msg_31_header["radial_status"]
-                if status == 1:
-                    # 1 - intermediate radial
-                    pass
-                if status in [2, 4]:
-                    # 2 - end of elevation
-                    # 4 - end of volume
-                    sweep["record_end"] = self.rh.recnum
-                    sweep["intermediate_records"] = sweep_intermediate_records
-                    sweep["complete"] = True
-                    self._data[current_sweep] = sweep
-                    _msg_31_header.append(sweep_msg_31_header)
-                if status in [0, 3, 5]:
-                    # 0 - start of new elevation
-                    # 3 - start of new volume
-                    # 5 - start of new elevation, last elevation in VCP
+                # the high bit only flags bad data (ICD 2620002AA, Table III-C)
+                status = msg_31_header["radial_status"] & 0x7F
+                # 1 - intermediate radial
+                # 0 - start of new elevation
+                # 3 - start of new volume
+                # 5 - start of new elevation, last elevation in VCP
+                has_start = status in [0, 3, 5]
+                # the start radial can be missing, then the elevation number
+                # of the radials tells that a new cut has begun
+                if has_start or (
+                    sweep_msg_31_header
+                    and msg_31_header["elevation_number"]
+                    != sweep_msg_31_header[-1]["elevation_number"]
+                ):
                     current_sweep += 1
                     # create new sweep object
                     sweep = OrderedDict()
@@ -1025,6 +1026,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
                     sweep["record_number"] = self.rh.recnum
                     sweep["filepos"] = self.filepos
                     sweep["msg_31_header"] = msg_31_header
+                    # a cut without its start radial has lost rays
+                    sweep["complete"] = has_start
                     # add msg_type for later reconstruction
                     sweep["msg_type"] = msg_type
                     # new message 31 data
@@ -1121,6 +1124,13 @@ class NEXRADLevel2File(NEXRADRecordFile):
                         sweep["msg_31_data_header"] = block_header
                         _msg_31_data_header.append(sweep)
                 sweep_msg_31_header.append(msg_31_header)
+                if status in [2, 4]:
+                    # 2 - end of elevation
+                    # 4 - end of volume
+                    sweep["record_end"] = self.rh.recnum
+                    sweep["intermediate_records"] = sweep_intermediate_records
+                    self._data[current_sweep] = sweep
+                    _msg_31_header.append(sweep_msg_31_header)
             else:
                 sweep_intermediate_records.append(msg_header)
 
@@ -1347,9 +1357,9 @@ def _msg_5_cut(first_radial, elev_data):
     The radials carry the one-based number of their VCP cut
     (``elevation_number``, ICD 2620002 Table XVII-A) and MSG_5 lists the cuts
     in that order (Table XI). The sweep key cannot be used instead: it counts
-    start-of-elevation radials, so it runs ahead of the cut once the RDA
-    restarts one (#605). ``first_radial`` is None for a sweep fragment stored
-    without its start-of-elevation radial (chunk list with a hole).
+    the cuts found in the file, so it runs ahead of the cut once the RDA
+    restarts one (#605). ``first_radial`` is None for a fragment before the
+    first cut (chunk list with a hole).
     """
     if not elev_data or first_radial is None:
         return None
@@ -2067,8 +2077,7 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
         if cut is not None:
             fixed_angle = cut["elevation_angle"]
         else:
-            fixed_angle = self.root.msg_31_header[header_idx][0]["elevation_angle"]
-        fixed_angle *= angle_scale
+            fixed_angle = elevation[0]
 
         # nyquist velocity and unambiguous range, constant over the sweep
         # MSG_31 RAD block (Table XVII-H) or MSG_1 header (Table III)
@@ -2357,6 +2366,9 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         # present_keys below.
         with NEXRADLevel2File(filename_or_obj, loaddata=False) as nex:
             incomplete = nex.incomplete_sweeps
+            # 001 to 999, rolled over; 0 if the volume header field is not a number
+            extension = nex.volume_header["extension"]
+            volume_number = int(extension) if extension.isdigit() else 0
             # Use sparse sweep keys: upstream-dropped interior cuts leave
             # gaps like [0..9, 11] that range(act_sweeps) would mis-index.
             # See #361.
@@ -2366,9 +2378,10 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
             # nominal azimuth spacing of the incomplete sweeps, used for
             # padding; msg_31_header is compacted past interior gaps:
             # label -> position
+            # Message 1 radials have no such field, they are 1 deg (code 2)
             angle_resolution = {
                 sw: _AZIMUTH_RESOLUTION.get(
-                    nex.msg_31_header[pos][0]["azimuth_resolution"]
+                    nex.msg_31_header[pos][0].get("azimuth_resolution", 2)
                 )
                 for pos, sw in enumerate(present_keys)
                 if sw in incomplete and nex.msg_31_header[pos]
@@ -2454,6 +2467,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         # not user selection. Used downstream to detect AVSET truncation.
         root.attrs.pop("nexrad_elevation_number", None)
         root.attrs["actual_elevation_cuts"] = act_sweeps
+        root["volume_number"] = volume_number
         groups_dict = {
             "/": root,
         }
@@ -2638,7 +2652,8 @@ def open_nexradlevel2_datatree(
 
     incomplete_sweep : {"drop", "pad"}, optional
         How to handle incomplete sweeps (sweeps that were force-closed because
-        the data ended mid-sweep, e.g. chunk files).
+        the data ended mid-sweep, e.g. chunk files). A sweep that lost its
+        start-of-elevation radial is incomplete too, anywhere in the volume.
         ``"drop"`` (default) excludes incomplete sweeps and emits a warning.
         ``"pad"`` includes them, reindexing to a full azimuth grid with
         NaN-filled rays for missing positions.
