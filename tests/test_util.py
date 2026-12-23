@@ -807,7 +807,7 @@ def test_reindex_angle_real_rhi_leaves_out_antenna_transition(file_store, closin
 def test_reindex_angle_hpl_rhi_keeps_rays(hpl_file1, closing):
     # every ray of an RHI changes elevation, none is a transition ray (#594)
     ds = closing(xr.open_dataset(hpl_file1, engine="hpl", group="sweep_0"))
-    ds = ds.swap_dims(azimuth="elevation").assign_coords(sweep_mode="rhi")
+    assert ds.sweep_mode == "rhi" and "elevation" in ds.dims
     out = util.reindex_angle(ds, *_limits(util.extract_angle_parameters(ds)))
     assert out.sizes["elevation"] == 360
     assert out.time.notnull().all()
