@@ -73,6 +73,12 @@ for all sweeps. To get the values of one sweep, select that sweep:
 dtree = xd.open_datatree(filename, sweep=4, optional_groups=True)
 ```
 
+### Nyquist velocity and unambiguous range
+
+NEXRAD Level II gives ``nyquist_velocity`` and ``unambiguous_range`` per ray, as
+CfRadial defines them. Other readers with one or both of them (ODIM_H5, GAMIC,
+IMD) give one value per sweep; CfRadial1 files keep the dimensions of the file.
+
 ## CfRadial1
 
 ### CfRadial1BackendEntrypoint
