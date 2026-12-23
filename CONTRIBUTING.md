@@ -87,27 +87,22 @@ Ready to contribute? Here's how to set up `xradar` for local development.
     conda activate xradar-dev
     ```
 
-  - Install with uv (Linux):
+  - Install with [uv](https://docs.astral.sh/uv/getting-started/installation/):
 
     ```bash
-    sudo apt install build-essential ffmpeg libhdf5-dev libnetcdf-dev pandoc
-    sudo snap install astral-uv --classic
-    uv python install 3.14
-    uv venv --python 3.14
-    source .venv/bin/activate
-    uv pip install -e .[dev] --no-binary=netcdf4 --no-binary=h5py
+    uv sync --extra dev
     ```
 
-  - Install with uv (Windows):
+    This creates a `.venv/` with xradar installed as an editable package plus the
+    development toolchain. Prefix commands with `uv run` (e.g. `uv run pytest`).
+    Add `--extra docs` to build the documentation.
 
-    ```powershell
-    winget install ffmpeg
-    winget install uv
-    uv python install 3.14
-    uv venv --python 3.14
-    .venv\Scripts\Activate.ps1
-    uv pip install -e .[dev]
-    ```
+    The `netCDF4` and `h5py` wheels each bundle their own HDF5, and mixing HDF5
+    versions in one process can cause hard to debug problems. If you run into
+    that, build both against one system HDF5 by adding
+    `--no-binary-package netcdf4 --no-binary-package h5py` (this needs the HDF5
+    and netCDF development libraries, which is what the uv CI job does), or use
+    the conda environment above.
 
 4. Create a branch for local development.
 
