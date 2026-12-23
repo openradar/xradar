@@ -357,10 +357,11 @@ def test_metek_sweep_metadata(file_fixture, request):
     fname = request.getfixturevalue(file_fixture)
     with xr.open_dataset(fname, engine="metek") as ds:
         # lazily opened variables report the stored dtype
-        assert ds["sweep_mode"].dtype.kind == "S"
+        # sweep_mode is str, not bytes (#660)
+        assert ds["sweep_mode"].dtype.kind == "U"
         assert ds["sweep_number"].dtype.kind == "i"
         assert xradar.model.required_sweep_metadata_vars.issubset(ds.variables)
-        assert ds["sweep_mode"].values == b"vertical_pointing"
+        assert ds["sweep_mode"].item() == "vertical_pointing"
         assert ds["sweep_number"].values == 0
         assert ds["sweep_fixed_angle"].values == 90.0
         assert ds["follow_mode"].values == "not_set"
