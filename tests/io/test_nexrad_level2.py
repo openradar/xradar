@@ -1340,6 +1340,9 @@ def test_nexradlevel2_mask_and_scale_mapping(nexradlevel2_file):
     assert ds.VRADH.dtype == np.uint8
     assert (ds.VRADH == 1).any()
     assert ds.DBZH.isnull().any()
+    # the flags follow the setting of the variable
+    assert ds.VRADH.attrs["flag_meanings"] == "range_folded"
+    assert "flag_values" not in ds.DBZH.attrs
 
 
 def test_nexradlevel2_mask_cfp_flags(nexradlevel2_ldm_stride_file, closing):
@@ -1360,6 +1363,64 @@ def test_nexradlevel2_mask_cfp_flags(nexradlevel2_ldm_stride_file, closing):
     assert (raw.CCORH == 2).any()
     np.testing.assert_array_equal(ds.CCORH.isnull().values, (raw.CCORH < 8).values)
     assert float(ds.CCORH.min()) >= 0.0
+
+
+@pytest.mark.parametrize(
+    "group, moments",
+    [
+        ("sweep_0", ["DBZH", "ZDR", "PHIDP", "RHOHV"]),
+        ("sweep_1", ["DBZH", "VRADH", "WRADH"]),
+    ],
+)
+def test_nexradlevel2_raw_codes_describe_range_folded(
+    nexradlevel2_file, group, moments, closing
+):
+    """Raw codes name the range folded code (ICD Table XVII-I, note 21)."""
+    kwargs = {"engine": "nexradlevel2", "group": group}
+    raw = closing(open_dataset(nexradlevel2_file, mask_and_scale=False, **kwargs))
+    ds = closing(open_dataset(nexradlevel2_file, **kwargs))
+    for moment in moments:
+        attrs = raw[moment].attrs
+        assert attrs["flag_values"].tolist() == [1]
+        assert attrs["flag_values"].dtype == raw[moment].dtype
+        assert attrs["flag_meanings"] == "range_folded"
+        # a second fill value would warn on decoding and block writing
+        assert "missing_value" not in attrs
+        # the default open merges both codes, there is no code left to describe
+        assert not {"flag_values", "flag_meanings"} & set(ds[moment].attrs)
+
+
+def test_nexradlevel2_raw_codes_write_and_mask(nexradlevel2_file, tmp_path, closing):
+    """Raw and decoded raw codes can be written, and range folded masked by hand."""
+    kwargs = {"engine": "nexradlevel2", "group": "sweep_1"}
+    raw = closing(open_dataset(nexradlevel2_file, mask_and_scale=False, **kwargs))
+    ds = closing(open_dataset(nexradlevel2_file, **kwargs))
+    vel = raw[["VRADH"]].drop_attrs(deep=False)
+    vel.to_netcdf(tmp_path / "raw.nc")
+    xarray.decode_cf(vel).to_netcdf(tmp_path / "decoded.nc")
+    with open_dataset(tmp_path / "raw.nc", mask_and_scale=False) as written:
+        np.testing.assert_array_equal(written.VRADH, raw.VRADH)
+        assert written.VRADH.attrs["flag_values"] == 1
+        assert written.VRADH.attrs["flag_meanings"] == "range_folded"
+    # docs/importers.md
+    masked = xarray.decode_cf(vel.where(vel.VRADH > 1)).VRADH
+    np.testing.assert_allclose(masked, ds.VRADH)
+
+
+def test_nexradlevel2_raw_cfp_has_no_range_folded_flag(
+    nexradlevel2_ldm_stride_file, closing
+):
+    """Code 1 of CFP is a clutter filter flag (ICD Table XVII-I, note 30)."""
+    raw = closing(
+        open_dataset(
+            nexradlevel2_ldm_stride_file,
+            engine="nexradlevel2",
+            group="sweep_0",
+            mask_and_scale=False,
+        )
+    )
+    assert raw.DBZH.attrs["flag_meanings"] == "range_folded"
+    assert "range_folded" not in raw.CCORH.attrs.get("flag_meanings", "")
 
 
 def test_open_nexradlevel2_datatree_optional_groups(nexradlevel2_file):

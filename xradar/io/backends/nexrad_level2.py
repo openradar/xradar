@@ -2018,9 +2018,8 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
     def open_store_variable(self, name, var):
         dim = "azimuth"
 
-        data = indexing.LazilyOuterIndexedArray(
-            NexradLevel2ArrayWrapper(self, name, var)
-        )
+        array = NexradLevel2ArrayWrapper(self, name, var)
+        data = indexing.LazilyOuterIndexedArray(array)
         encoding = {"group": self._sweep_number, "source": self._filename}
 
         mname = nexrad_mapping.get(name, name)
@@ -2030,6 +2029,11 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
         attrs["add_offset"] = -var["offset"] / var["scale"]
         # below threshold (and range folded, see NexradLevel2ArrayWrapper)
         attrs["_FillValue"] = BELOW_THRESHOLD
+        # the raw codes keep range folded: describe the code (note 21; the low
+        # CFP codes have other meanings)
+        if name != "CFP" and not array.mask_range_folded:
+            attrs["flag_values"] = np.array([RANGE_FOLDED], dtype=array.dtype.type)
+            attrs["flag_meanings"] = "range_folded"
         attrs["coordinates"] = (
             "elevation azimuth range latitude longitude altitude time"
         )
