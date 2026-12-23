@@ -212,8 +212,9 @@ RANGE_FOLDED = 1
 #: CFP codes 0-7 are flags (filter not applied, point filter, dual pol
 #: only, reserved), its data start at 8 (Table XVII-I, note 30)
 CFP_FIRST_DATA = 8
+# code 0 (clutter filter not applied) is the _FillValue and fills gates without
+# data, so it is no flag
 CFP_FLAGS = {
-    0: "clutter_filter_not_applied",
     1: "point_clutter_filter_applied",
     2: "dual_pol_variables_filtered_only",
 }

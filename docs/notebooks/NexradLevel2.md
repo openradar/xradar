@@ -189,9 +189,10 @@ flag_values = raw.CCORH.flag_values
 flag_meanings = raw.CCORH.flag_meanings.split()
 for value, meaning in zip(flag_values, flag_meanings):
     print(value, meaning, int((raw.CCORH == value).sum()), "gates")
+print("code 0:", int((raw.CCORH == 0).sum()), "gates")
 ```
 
-The map shows the three flags, with the class names from `flag_meanings`.
+Code 0 means that the clutter filter was not applied. It is also the `_FillValue` and stands for gates without data, so it is not listed as a flag. The map shows it in grey, and the two flags with their names from `flag_meanings`.
 
 ```{code-cell}
 import matplotlib.pyplot as plt
@@ -199,15 +200,16 @@ from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
 
 colors = ["lightgrey", "darkorange", "navy"]
+labels = ["clutter filter not applied, or no data", *flag_meanings]
 
 fig, ax = plt.subplots(figsize=(6, 6.5), layout="constrained")
-raw.CCORH.where(raw.CCORH.isin(flag_values)).plot(
+raw.CCORH.where(raw.CCORH.isin([0, *flag_values])).plot(
     x="x", y="y", ax=ax, cmap=ListedColormap(colors), vmin=0, vmax=2, add_colorbar=False
 )
 ax.set(xlim=(-150, 150), ylim=(-150, 150), aspect="equal")
 ax.set_title("CCORH clutter filter flags")
 fig.legend(
-    handles=[Patch(color=c, label=m) for c, m in zip(colors, flag_meanings)],
+    handles=[Patch(color=c, label=m) for c, m in zip(colors, labels)],
     loc="outside lower center",
 )
 plt.show()

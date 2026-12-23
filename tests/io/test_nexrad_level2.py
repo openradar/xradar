@@ -1280,16 +1280,17 @@ def test_nexradlevel2_raw_cfp_codes_describe_clutter_filter(
     raw = closing(open_dataset(path, mask_and_scale=False, **kwargs))
     ds = closing(open_dataset(path, **kwargs))
     attrs = raw.CCORH.attrs
-    assert attrs["flag_values"].tolist() == [0, 1, 2]
+    # code 0 is the _FillValue, also of gates without data, and no flag
+    assert attrs["_FillValue"] == 0
+    assert attrs["flag_values"].tolist() == [1, 2]
     assert attrs["flag_values"].dtype == raw.CCORH.dtype
     assert attrs["flag_meanings"].split() == [
-        "clutter_filter_not_applied",
         "point_clutter_filter_applied",
         "dual_pol_variables_filtered_only",
     ]
     # the flags follow the setting of the variable
     one = closing(open_dataset(path, mask_and_scale={"CCORH": False}, **kwargs))
-    assert one.CCORH.attrs["flag_values"].tolist() == [0, 1, 2]
+    assert one.CCORH.attrs["flag_values"].tolist() == [1, 2]
     # a second fill value would warn on decoding and block writing
     assert "missing_value" not in attrs
     # the default open masks all flags, there is no code left to describe
@@ -1301,7 +1302,7 @@ def test_nexradlevel2_raw_cfp_codes_describe_clutter_filter(
     xarray.decode_cf(cfp).to_netcdf(tmp_path / "decoded.nc")
     with open_dataset(tmp_path / "raw.nc", mask_and_scale=False) as written:
         np.testing.assert_array_equal(written.CCORH, raw.CCORH)
-        assert written.CCORH.attrs["flag_values"].tolist() == [0, 1, 2]
+        assert written.CCORH.attrs["flag_values"].tolist() == [1, 2]
     # masked by hand, see docs/importers.md
     masked = xarray.decode_cf(cfp.where(cfp.CCORH >= 8)).CCORH
     np.testing.assert_allclose(masked, ds.CCORH)
