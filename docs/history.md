@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: the CfRadial2 reader adds no ``units`` attribute to a decoded ``time``, so the tree can be written with ``to_netcdf`` and ``to_cfradial1`` again; with ``decode_times=False`` ``time`` keeps the units of the file instead of getting "seconds since 1970-01-01" ({issue}`687`, {pull}`691`) by [@aladinor](https://github.com/aladinor)
 * FIX: the CfRadial2 reader decodes the string variables stored as char arrays (``time_coverage_start``, ``platform_type``, ``prt_mode``, ...), they came back as bytes, and ``to_odim`` wrote an invalid root ``what/date`` and ``what/time`` from them ({issue}`680`, {pull}`686`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``xradar.util.reindex_angle`` and ``xradar.util.extract_angle_parameters`` leave out the rays flagged in ``antenna_transition``, which are taken while the antenna moves into position; ``reindex_angle`` filled cells with them. ``a1gate_idx`` counts the remaining rays, it is no longer an index into a dataset with flagged rays. A sweep with all rays flagged keeps them. ``xradar.util.remove_duplicate_rays`` keeps the unflagged ray where two rays share an angle ({issue}`592`, {pull}`650`) by [@aladinor](https://github.com/aladinor)
 * FIX: HPL reader returns ``sweep_mode`` as ``str`` instead of bytes, so an RHI sweep has ``elevation`` instead of ``azimuth`` as ray dimension and ``extract_angle_parameters`` works on it ({issue}`651`, {pull}`655`) by [@aladinor](https://github.com/aladinor)

@@ -365,27 +365,31 @@ def _derive_range_attrs(ds):
     return ds
 
 
+def _time_attrs(var):
+    attrs = get_time_attrs()
+    # decoded times keep their units in the encoding and ISO strings have none,
+    # undecoded numbers (decode_times=False) keep the units of the file
+    if var.dtype.kind in "MOSU" or "units" in var.attrs:
+        del attrs["units"]
+    return attrs
+
+
 def _normalize_root_attrs(ds):
-    time_attrs = get_time_attrs()
-    # time_coverage_* hold ISO strings in CfRadial files, a "units" attribute
-    # would make xarray try to decode them as numbers when read back
-    string_time_attrs = {k: v for k, v in time_attrs.items() if k != "units"}
     for name, attrs in {
         "latitude": get_latitude_attrs(),
         "longitude": get_longitude_attrs(),
         "altitude": get_altitude_attrs(),
-        "time_coverage_start": time_attrs,
-        "time_coverage_end": time_attrs,
     }.items():
-        if name.startswith("time_coverage_") and name in ds:
-            if ds[name].dtype.kind in "USO":
-                attrs = string_time_attrs
         ds = _update_var_attrs(ds, name, attrs)
+    for name in ("time_coverage_start", "time_coverage_end"):
+        if name in ds:
+            ds = _update_var_attrs(ds, name, _time_attrs(ds[name]))
     return ds
 
 
 def _normalize_sweep_coord_attrs(ds):
-    ds = _update_var_attrs(ds, "time", get_time_attrs())
+    if "time" in ds:
+        ds = _update_var_attrs(ds, "time", _time_attrs(ds["time"]))
     if "range" in ds:
         ds = _update_var_attrs(ds, "range", get_range_attrs(ds["range"].values))
     if "azimuth" in ds:

@@ -585,6 +585,51 @@ def test_cfradial2_reader_string_time_coverage_has_no_units(cfradial2_file):
                 assert "units" not in dtree.dataset[name].attrs
 
 
+def test_cfradial2_reader_time_units(file_store, tmp_path):
+    filename = file_store.fetch("cfrad2.20080604_002217_000_SPOL_v36_SUR.nc")
+    # decoded time keeps "units" in the encoding only, else it can't be written
+    with xd.open_datatree(filename, engine="cfradial2") as dtree:
+        assert "units" not in dtree["sweep_0"]["time"].attrs
+        dtree.to_netcdf(tmp_path / "out.nc")
+    # undecoded time keeps the units of the file
+    with xd.open_datatree(filename, engine="cfradial2", decode_times=False) as dtree:
+        units = dtree["sweep_0"]["time"].attrs["units"]
+        assert units == "seconds since 2008-06-04T00:15:03+00:00"
+
+
+def test_cfradial2_reader_numeric_time_coverage_units(tmp_path):
+    units = "seconds since 2026-01-01T00:00:00+00:00"
+    time = np.datetime64("2026-01-01T00:00:00", "ns") + np.arange(2) * np.timedelta64(
+        1, "s"
+    )
+    root = xr.Dataset(
+        {"time_coverage_start": time[0], "time_coverage_end": time[-1]},
+        coords={"latitude": 10.0, "longitude": 10.0, "altitude": 10.0},
+    )
+    sweep = xr.Dataset(
+        {"DBZH": (("time", "range"), np.zeros((2, 3)))},
+        coords={
+            "time": time,
+            "range": np.arange(3.0),
+            "azimuth": ("time", np.arange(2.0)),
+            "elevation": ("time", np.ones(2)),
+        },
+    )
+    for var in (root["time_coverage_start"], root["time_coverage_end"], sweep["time"]):
+        var.encoding["units"] = units
+    path = tmp_path / "numeric_coverage.nc"
+    xr.DataTree.from_dict({"/": root, "sweep_0": sweep}).to_netcdf(path)
+
+    # decoded coverage keeps "units" in the encoding only, else it can't be written
+    with xd.open_datatree(path, engine="cfradial2") as dtree:
+        assert "units" not in dtree.dataset["time_coverage_start"].attrs
+        dtree.to_netcdf(tmp_path / "out.nc")
+    # undecoded coverage and time keep the units of the file
+    with xd.open_datatree(path, engine="cfradial2", decode_times=False) as dtree:
+        assert dtree.dataset["time_coverage_start"].attrs["units"] == units
+        assert dtree["sweep_0"]["time"].attrs["units"] == units
+
+
 def test_cfradial2_root_attrs_only_time_coverage_gets_string_time_attrs():
     # string typed variables other than time_coverage_* keep their own attributes
     ds = xr.Dataset(
