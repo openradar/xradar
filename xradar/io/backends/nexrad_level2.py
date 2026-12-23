@@ -355,7 +355,9 @@ class NEXRADFile:
 
     def get_header(self, header):
         len = struct.calcsize(_get_fmt_string(header))
-        head = _unpack_dictionary(self.read_from_file(len), header, self._rawdata)
+        head = _unpack_dictionary(
+            self.read_from_file(len), header, self._rawdata, byte_order=">"
+        )
         return head
 
     @property
@@ -2364,6 +2366,9 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         # present_keys below.
         with NEXRADLevel2File(filename_or_obj, loaddata=False) as nex:
             incomplete = nex.incomplete_sweeps
+            # 001 to 999, rolled over; 0 if the volume header field is not a number
+            extension = nex.volume_header["extension"]
+            volume_number = int(extension) if extension.isdigit() else 0
             # Use sparse sweep keys: upstream-dropped interior cuts leave
             # gaps like [0..9, 11] that range(act_sweeps) would mis-index.
             # See #361.
@@ -2462,6 +2467,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         # not user selection. Used downstream to detect AVSET truncation.
         root.attrs.pop("nexrad_elevation_number", None)
         root.attrs["actual_elevation_cuts"] = act_sweeps
+        root["volume_number"] = volume_number
         groups_dict = {
             "/": root,
         }
