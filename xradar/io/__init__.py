@@ -71,7 +71,9 @@ def open_datatree(filename_or_obj, *, engine=None, **kwargs):
     numbered in this order. The keyword arguments ``time_coverage_start``,
     ``time_coverage_end``, ``min_angle``, ``max_angle`` and ``volume_number``
     of :func:`xradar.util.create_volume` select and label the sweeps, all other
-    arguments are used for each file.
+    arguments are used for each file. Only with ``engine="imd"``, ``sweep``
+    selects sweeps of the volume instead (see
+    :func:`~xradar.io.backends.imd.open_imd_datatree`).
 
     Parameters
     ----------
