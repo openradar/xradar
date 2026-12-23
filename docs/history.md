@@ -2,7 +2,7 @@
 
 ## Development (unreleased)
 
-* FIX: NEXRAD Level II: a cut without its end-of-elevation radial (lost, or the radar restarted the cut) is an incomplete sweep: dropped with a warning by default, padded with ``incomplete_sweep="pad"``. It was lost without a warning when another cut followed. ``actual_elevation_cuts`` counts these cuts now ({issue}`643`) by [@aladinor](https://github.com/aladinor)
+* FIX: NEXRAD Level II: a cut without its end-of-elevation radial (lost, or the radar restarted the cut) is an incomplete sweep: dropped with a warning by default, padded with ``incomplete_sweep="pad"``. It was lost without a warning when another cut followed. ``actual_elevation_cuts`` counts these cuts now ({issue}`643`, {pull}`712`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` keeps the ``what/undetect`` of ODIM and GAMIC sources instead of writing the dtype maximum: the readers now also keep ``_Undetect`` in the encoding of the moment, where ``to_odim`` reads it ({issue}`693`, {pull}`694`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes integer variables such as the int64 ``gate_id`` without an ``OverflowError``; for int64 and uint64 the default ``undetect``/``nodata`` is the largest double the type holds ({issue}`681`, {pull}`692`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes the root ``what/date`` and ``what/time`` from ``time_coverage_start``, the time was taken from ``time_coverage_end`` ({issue}`672`, {pull}`678`) by [@aladinor](https://github.com/aladinor)
