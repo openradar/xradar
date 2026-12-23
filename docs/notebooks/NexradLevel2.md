@@ -167,11 +167,11 @@ print("sweep 2: noise_hc =", float(dtree["radar_calibration"].noise_hc))
 
 ## Reserved gate codes
 
-The lowest codes of each moment are reserved (ICD 2620002AA, Table XVII-I). They are `NaN` by default. With `mask_and_scale=False` the codes are kept: code 0 is the `_FillValue`, and `flag_values` and `flag_meanings` name the other reserved codes that are in use. See the [importers](../importers.md) page for the details.
+The lowest codes of each moment are reserved (ICD 2620002AA, Table XVII-I). They are `NaN` by default. With `mask_and_scale=False` the codes are kept, and code 0 is the `_FillValue`. See the [importers](../importers.md) page for the details.
 
 ### Range folded gates
 
-Code 0 is below threshold and code 1 is range folded: there is an echo, but its range is ambiguous (note 21).
+Code 0 is below threshold and code 1 is range folded: there is an echo, but its range is ambiguous (note 21). `flag_values` and `flag_meanings` name code 1.
 
 ```{code-cell}
 filename = DATASETS.fetch("KILX20230629_154426_V06")
