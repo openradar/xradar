@@ -1020,6 +1020,17 @@ def test_ipol_time2(missing, a1gate, rot):
             dsx.pipe(util.ipol_time, direction=direction)
 
 
+@pytest.mark.parametrize("a1gate", [None, 5])
+def test_ipol_time_single_time(a1gate):
+    # one time has no rate to interpolate with, all rays get it (#675)
+    ds = model.create_sweep_dataset().swap_dims({"time": "azimuth"})
+    time = ds.time[5].values
+    ds["time"] = ds.time.where(ds.time == time)
+    out = util.ipol_time(ds, a1gate_idx=a1gate)
+    assert out.time.dtype == ds.time.dtype
+    assert (out.time == time).all()
+
+
 def test_get_sweep_keys(cfradial1_sgp_file, closing):
     # Test finding sweep keys
     dtree = closing(io.open_cfradial1_datatree(cfradial1_sgp_file))
