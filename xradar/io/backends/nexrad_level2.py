@@ -2348,7 +2348,6 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         optional_groups=False,
         incomplete_sweep="drop",
         lock=None,
-        **kwargs,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
         ray_dim = _validate_ray_dim(ray_dim)
@@ -2445,7 +2444,6 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
             incomplete_sweeps=incomplete,
             angle_resolution=angle_resolution,
             lock=lock,
-            **kwargs,
         )
 
         if not sweep_dict:

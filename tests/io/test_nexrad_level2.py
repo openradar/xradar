@@ -4010,3 +4010,13 @@ def test_no_volume_header_warning_points_at_caller():
     found = [x for x in w if "without volume header" in str(x.message)]
     assert len(found) == 1
     assert found[0].filename == __file__
+
+
+@pytest.mark.parametrize("open_datatree", [xd.open_datatree, xarray.open_datatree])
+@pytest.mark.parametrize("name", ["nonsense", "max_angle"])
+def test_nexradlevel2_open_datatree_unknown_keyword(
+    open_datatree, name, nexradlevel2_file
+):
+    # max_angle selects sweeps of a list of files, not of a single file (#688)
+    with pytest.raises(TypeError, match=f"unexpected keyword argument '{name}'"):
+        open_datatree(nexradlevel2_file, engine="nexradlevel2", sweep=[0], **{name: 1})

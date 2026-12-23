@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: ``open_datatree`` with ``engine="nexradlevel2"`` or ``engine="uf"`` raises a ``TypeError`` for unknown keywords, as the other engines do. They were ignored before, e.g. a typo or ``max_angle`` with a single file; this also applies to ``open_nexradlevel2_datatree`` and ``open_uf_datatree`` ({issue}`688`, {pull}`695`) by [@aladinor](https://github.com/aladinor)
 * FIX: NEXRAD Level II volume-header warnings point at the caller, they were reported inside ``nexrad_level2.py`` ({issue}`669`, {pull}`670`) by [@aladinor](https://github.com/aladinor)
 * FIX: NEXRAD Level II ``incomplete_sweep="pad"`` warning points at the caller, it was reported inside ``nexrad_level2.py`` ({issue}`662`, {pull}`668`) by [@aladinor](https://github.com/aladinor)
 * FIX: NEXRAD Level II ``volume_header`` ``date`` and ``time`` are read as big-endian, as in the ICD, and ``volume_number`` of the DataTree is the number in the volume header instead of always 0 ({issue}`645`, {pull}`652`) by [@aladinor](https://github.com/aladinor)
