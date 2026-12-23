@@ -239,6 +239,59 @@ def test_native_range_compatible_grids():
         assert "nexrad_elevation_number" not in sweep.attrs
 
 
+def test_msg1_cut_with_only_its_end_radial():
+    # Without its start radial a cut is told by its elevation number (#607).
+    grid = (125, 250)
+    volume = _msg1_volume(grid, grid)
+    for elevation_number in (2, 3):
+        volume += _msg1_volume(grid, grid, elevation_number)[-4864:]
+    volume = volume[:-9728] + volume[-7296:]  # drop the start radial of cut 2
+    with NEXRADLevel2File(volume) as nex:
+        assert nex.incomplete_sweeps == {1}
+        numbers = [[r["elevation_number"] for r in rays] for rays in nex.msg_31_header]
+        assert numbers == [[1, 1], [2], [3, 3]]
+
+
+def test_msg1_missing_start_radial(nexradlevel2_msg1_file):
+    # A Message 1 cut without its start radial does not stop the open (#607).
+    with NEXRADLevel2File(nexradlevel2_msg1_file, loaddata=False) as nex:
+        _ = nex.data_header
+        starts = [nex.data[cut]["filepos"] for cut in range(4)]
+    with open(nexradlevel2_msg1_file, "rb") as f:
+        intact = f.read(starts[3])  # the first three cuts
+    volume = intact[: starts[1]] + intact[starts[1] + 2432 :]
+    kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+    with xd.open_datatree(intact, **kwargs) as tree:
+        expected = {name: tree[name].load().dataset for name in tree.children}
+
+    with pytest.warns(UserWarning, match=r"Dropped 1 .* cut\(s\) \[1\]"):
+        dropped = xd.open_datatree(volume, **kwargs)
+    with pytest.warns(UserWarning, match="sweep_1 is incomplete and is padded"):
+        padded = xd.open_datatree(volume, incomplete_sweep="pad", **kwargs)
+    selected = xd.open_datatree(volume, sweep=[2], **kwargs)
+    assert list(dropped.children) == ["sweep_0", "sweep_2"]
+    assert list(padded.children) == ["sweep_0", "sweep_1", "sweep_2"]
+    assert list(selected.children) == ["sweep_2"]
+    # Message 1 is padded on its nominal 1 deg grid, not the measured spacing
+    assert padded["sweep_1"].dataset.sizes["azimuth"] == 360
+    for tree in (dropped, padded, selected):
+        for name in set(tree.children) - {"sweep_1"}:
+            xarray.testing.assert_identical(tree[name].dataset, expected[name])
+
+
+def test_bad_data_flag_keeps_sweep_bounds():
+    # 0x80 only flags bad data, the radial still starts or ends its cut.
+    grid = (125, 250)
+    volume = bytearray(_msg1_volume(grid, grid) + _msg1_volume(grid, grid, 2)[-4864:])
+    for record in range(1, 5):
+        volume[len(volume) - record * 2432 + 41] |= 0x80  # radial status
+    with NEXRADLevel2File(bytes(volume)) as nex:
+        assert nex.incomplete_sweeps == set()
+        numbers = [[r["elevation_number"] for r in rays] for rays in nex.msg_31_header]
+        assert numbers == [[1, 1], [2, 2]]
+        assert [r["radial_status"] for r in nex.msg_31_header[0]] == [0x83, 0x84]
+
+
 @pytest.mark.parametrize("cut_count,first_elevation", [(2, 1), (3, 1), (2, 2)])
 def test_native_range_scan_order(cut_count, first_elevation, monkeypatch):
     # A later cut must not change the names or metadata of an earlier grid.
@@ -3132,13 +3185,13 @@ class TestRestartedCut:
     # KLOT 2025-04-25 09:35: cut 4 restarted, key 3 is missing and the keys
     # from 4 on run one ahead of the cut.
     RESTARTED = {0: 1, 1: 2, 2: 3, 4: 4, 5: 5, 6: 6}
-    # KLOT 2025-04-25 03:48: start-of-elevation radials missing, the keys run
-    # behind the cut by a varying offset (neither key nor position fits).
-    MISSING_STARTS = {2: 4, 3: 5, 4: 6, 5: 8, 6: 9, 7: 10, 8: 11, 9: 12}
+    # KLOT 2025-04-25 03:48: whole cuts missing, the keys run behind the cut
+    # by a varying offset (neither key nor position fits).
+    MISSING_CUTS = {3: 4, 4: 5, 5: 6, 6: 8, 7: 9, 8: 10, 9: 11, 10: 12}
 
     @pytest.mark.parametrize(
         "elevation_numbers, group_label",
-        [(shape, key) for shape in (RESTARTED, MISSING_STARTS) for key in shape],
+        [(shape, key) for shape in (RESTARTED, MISSING_CUTS) for key in shape],
     )
     def test_fixed_angle_follows_elevation_number(self, elevation_numbers, group_label):
         store = TestInteriorGapCoordinates._make_store(
@@ -3327,6 +3380,47 @@ class TestRealChunkFiles:
         else:
             assert sweeps == ["sweep_1"]
             assert dtree["sweep_1"].dataset.sizes["azimuth"] == 720
+
+    def test_missing_start_radial(self, nexrad_chunks_klot):
+        """A cut without its start radial stays a sweep of its own (#607)."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:20]]
+        kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+        intact = xd.open_datatree(chunk_bytes, sweep=[0, 1, 2], **kwargs)
+        del chunk_bytes[7]  # holds the start-of-elevation radial of sweep 1
+        with NEXRADLevel2File(b"".join(chunk_bytes), loaddata=False) as nex:
+            assert 1 in nex.incomplete_sweeps
+            assert [len(rays) for rays in nex.msg_31_header[:3]] == [720, 600, 720]
+        with pytest.warns(UserWarning, match="sweep_1 is incomplete and is padded"):
+            dtree = xd.open_datatree(chunk_bytes, sweep=[0, 1, 2], **kwargs)
+        # the other sweeps keep their rays
+        for name in ("sweep_0", "sweep_2"):
+            xarray.testing.assert_identical(dtree[name].dataset, intact[name].dataset)
+        # sweep 1 has its own 600 rays, the 120 lost ones are filled
+        found = dtree["sweep_1"].dataset.DBZH.values
+        expected = intact["sweep_1"].dataset.DBZH.values
+        assert found.shape == expected.shape
+        assert (found == expected).all(axis=1).sum() == 600
+
+    def test_hole_across_two_cuts(self, nexrad_chunks_klot):
+        """A hole over the end of one cut and the start of the next (#607)."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:20]]
+        kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+        intact = xd.open_datatree(chunk_bytes, sweep=[1, 2], **kwargs)
+        # last chunk of the first cut, first chunk of the second one
+        del chunk_bytes[6:8]
+        with NEXRADLevel2File(b"".join(chunk_bytes), loaddata=False) as nex:
+            assert 1 in nex.incomplete_sweeps
+            rays = dict(zip(nex.data, nex.msg_31_header))[1]
+            assert [r["elevation_number"] for r in rays] == [2] * 600
+        with pytest.warns(UserWarning, match="sweep_1 is incomplete and is padded"):
+            dtree = xd.open_datatree(chunk_bytes, sweep=[1, 2], **kwargs)
+        found = dtree["sweep_1"].dataset.DBZH.values
+        expected = intact["sweep_1"].dataset.DBZH.values
+        assert found.shape == expected.shape
+        assert (found == expected).all(axis=1).sum() == 600
+        xarray.testing.assert_identical(
+            dtree["sweep_2"].dataset, intact["sweep_2"].dataset
+        )
 
     def test_partial_chunks_pad_mode(self, nexrad_chunks_klot):
         """Partial chunks with pad mode produce full azimuth grid with NaN."""
