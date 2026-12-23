@@ -6,6 +6,7 @@
 
 import os
 import warnings
+from functools import partial
 
 import numpy as np
 import pytest
@@ -416,6 +417,188 @@ def test_open_dataset_imd_moment_attrs(imd_file, closing):
         assert ds["DBZH"].attrs["units"] == "dBZ"
         assert "reflectivity" in ds["DBZH"].attrs["standard_name"]
     ds.close()
+
+
+def _write_tiny_imd(path, elevation, times):
+    """One local IMD-shaped NetCDF file. No download."""
+    xr.Dataset(
+        {
+            "radialAzim": ("radial", np.asarray([10.0, 20.0], dtype="float32")),
+            "elevationAngle": np.float32(elevation),
+            "radialTime": ("radial", np.asarray(times, dtype="datetime64[ns]")),
+            "Z": (("radial", "bin"), np.zeros((2, 2), dtype="float32")),
+            "scanType": np.int32(4),
+            "firstGateRange": np.float32(0.0),
+            "gateSize": np.float32(250.0),
+        }
+    ).to_netcdf(path)
+    return path
+
+
+def test_open_imd_datatree_sweep_not_passed_to_netcdf(tmp_path, closing):
+    """``sweep`` is accepted as ``engine="imd"`` does, and netCDF4 never sees it."""
+    import xradar as xd
+
+    first = _write_tiny_imd(
+        tmp_path / "sweep_a.nc",
+        0.5,
+        ["2022-08-22T13:52:53", "2022-08-22T13:52:54"],
+    )
+    second = _write_tiny_imd(
+        tmp_path / "sweep_b.nc",
+        1.5,
+        ["2022-08-22T13:53:53", "2022-08-22T13:53:54"],
+    )
+
+    plain = closing(open_imd_datatree(first))
+    assert "sweep_0" in plain.children
+
+    single = closing(open_imd_datatree(first, sweep=0))
+    assert list(single.children) == ["sweep_0"]
+
+    named = closing(open_imd_datatree(first, sweep="sweep_0"))
+    assert "sweep_0" in named.children
+
+    listed = closing(open_imd_datatree(first, sweep=[0]))
+    assert "sweep_0" in listed.children
+
+    one_list = closing(open_imd_datatree([first], sweep=0))
+    assert "sweep_0" in one_list.children
+
+    via_open = closing(xd.open_datatree([str(first)], engine="imd", sweep=0))
+    assert list(via_open.children) == ["sweep_0"]
+
+    # with a list, sweep is an index into the volume, which is sorted by time
+    volume = closing(open_imd_datatree([second, first], sweep=0))
+    assert list(volume.children) == ["sweep_0"]
+    assert volume["sweep_fixed_angle"].values.tolist() == [0.5]
+
+    with pytest.raises(ValueError, match="single sweep"):
+        open_imd_datatree(first, sweep=1)
+    with pytest.raises(ValueError, match="not found in volume"):
+        xd.open_datatree([first, second], engine="imd", sweep=2)
+
+
+@pytest.fixture(params=["open_imd_datatree", "xd.open_datatree"])
+def open_imd_list(request):
+    """The two ways to open a list of IMD files."""
+    import xradar as xd
+
+    if request.param == "open_imd_datatree":
+        return open_imd_datatree
+    return partial(xd.open_datatree, engine="imd")
+
+
+@pytest.mark.parametrize(
+    "sweep, expected",
+    [
+        (0, [0]),
+        (np.int64(2), [2]),
+        ("sweep_1", [1]),
+        ("/sweep_1", [1]),
+        ([0, 2], [0, 2]),
+        # stays in time order
+        ((2, "sweep_0"), [0, 2]),
+    ],
+)
+def test_imd_volume_sweep(imd_volume_files, open_imd_list, sweep, expected, closing):
+    files = imd_volume_files[:4][::-1]
+    full = closing(open_imd_list(files))
+    part = closing(open_imd_list(files, sweep=sweep))
+
+    names = [f"sweep_{i}" for i in range(len(expected))]
+    assert list(part.children) == names
+    assert part["sweep_group_name"].values.tolist() == names
+    np.testing.assert_array_equal(
+        part["sweep_fixed_angle"], full["sweep_fixed_angle"][expected]
+    )
+    for name, number in zip(names, expected):
+        # also compares sweep_number, the index in the volume
+        xr.testing.assert_identical(
+            part[name].to_dataset(inherit=False),
+            full[f"sweep_{number}"].to_dataset(inherit=False),
+        )
+    # the root describes the selected sweeps
+    start = part["sweep_0"]["time"].values.min().astype("datetime64[s]")
+    assert part["time_coverage_start"].item() == f"{start}Z"
+
+
+@pytest.mark.parametrize(
+    "sweep, error, match",
+    [
+        (2, ValueError, r"\['sweep_2'\] not found in volume"),
+        ([0, 9], ValueError, r"\['sweep_9'\] not found in volume"),
+        ([], ValueError, "sweep list is empty"),
+        (-1, TypeError, "Unsupported sweep -1"),
+        (True, TypeError, "Unsupported sweep True"),
+    ],
+)
+def test_imd_volume_sweep_raises(imd_volume_files, open_imd_list, sweep, error, match):
+    with pytest.raises(error, match=match):
+        open_imd_list(imd_volume_files[:2], sweep=sweep)
+
+
+@pytest.mark.parametrize("name", ["min_angle", "time_coverage_start"])
+def test_imd_volume_sweep_after_filter(imd_volume_files, name, closing):
+    """``sweep`` and ``sweep_number`` count the sweeps which the filters keep."""
+    files = imd_volume_files[:4]
+    full = closing(open_imd_datatree(files))
+    # both filters drop the first sweep
+    value = {
+        "min_angle": full["sweep_fixed_angle"].values[1],
+        "time_coverage_start": full["sweep_1"]["time"]
+        .values.min()
+        .astype("datetime64[s]")
+        .item(),
+    }[name]
+    kept = closing(open_imd_datatree(files, **{name: value}))
+    part = closing(open_imd_datatree(files, sweep=1, **{name: value}))
+    assert int(part["sweep_0"]["sweep_number"]) == 1
+    np.testing.assert_array_equal(
+        part["sweep_fixed_angle"], full["sweep_fixed_angle"][[2]]
+    )
+    xr.testing.assert_identical(
+        part["sweep_0"].to_dataset(inherit=False),
+        kept["sweep_1"].to_dataset(inherit=False),
+    )
+
+
+@pytest.mark.parametrize("sweep", [0, "sweep_0", [0], ["sweep_0"]])
+def test_imd_single_file_sweep(imd_file, sweep, closing):
+    expected = closing(open_imd_datatree(imd_file))
+    for source in (imd_file, [imd_file]):
+        dtree = closing(open_imd_datatree(source, sweep=sweep))
+        xr.testing.assert_identical(dtree, expected)
+
+
+@pytest.mark.parametrize("sweep", [1, "sweep_1", [0, 1]])
+def test_imd_single_file_other_sweep_raises(imd_file, sweep):
+    # a bare path: the message says how to open a volume
+    match = "single sweep.*`sweep` selects the sweeps of the volume"
+    with pytest.raises(ValueError, match=match):
+        open_imd_datatree(imd_file, sweep=sweep)
+    with pytest.raises(ValueError, match=match):
+        xr.open_datatree(imd_file, engine="imd", sweep=sweep)
+    # a list was given already: no such hint
+    for opener in (open_imd_datatree, open_imd_volumes):
+        with pytest.raises(ValueError, match="volume has only 1 sweep") as excinfo:
+            opener([imd_file], sweep=sweep)
+        assert "open_imd_datatree" not in str(excinfo.value)
+
+
+def test_imd_volumes_short_volume_raises(imd_volume_files):
+    with pytest.raises(ValueError, match=r"volume, which has only 2 sweep\(s\)"):
+        open_imd_volumes(imd_volume_files[:2], sweep=2)
+
+
+def test_imd_volume_backend_kwargs(imd_volume_files, open_imd_list, closing):
+    dtree = closing(
+        open_imd_list(
+            imd_volume_files[:2], backend_kwargs={"sweep": 1, "optional_groups": True}
+        )
+    )
+    assert int(dtree["sweep_0"]["sweep_number"]) == 1
+    assert "radar_parameters" in dtree.children
 
 
 def test_open_imd_datatree_empty_list_raises():

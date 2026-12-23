@@ -383,7 +383,16 @@ dtree = xd.io.open_imd_datatree("GOA210515003646-IMD-C.nc")
 # multi-sweep volume (stacked via xradar.util.create_volume)
 files = sorted(glob.glob("GOA210515003646-IMD-C.nc*"))
 dtree = xd.io.open_imd_datatree(files)
+
+# only the first and the third sweep of the volume
+dtree = xd.io.open_imd_datatree(files, sweep=[0, 2])
 ```
+
+With a list of files, ``sweep`` is an index into the volume (sorted by time),
+not into each file; ``xd.open_datatree(files, engine="imd", sweep=...)`` does the
+same. The selected sweeps are named ``sweep_0``, ``sweep_1``, ... in time order,
+and their ``sweep_number`` is the index in the volume. A single file holds one
+sweep, so only ``sweep=0`` (or ``"sweep_0"``) is valid there.
 
 ### group_imd_files and open_imd_volumes
 
