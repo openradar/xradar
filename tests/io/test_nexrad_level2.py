@@ -11,6 +11,7 @@ import os
 import struct
 import warnings
 from collections import OrderedDict
+from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import numpy as np
@@ -2337,6 +2338,68 @@ class TestConcatenateChunks:
         assert list(dtree_direct.match("sweep_*").keys()) == list(
             dtree_tuple.match("sweep_*").keys()
         )
+
+    @pytest.mark.parametrize("kind", [str, Path])
+    def test_xd_open_datatree_chunk_paths(self, nexrad_chunks_klot, kind):
+        """xd.open_datatree joins chunk paths like xr.open_datatree (#674)."""
+        # the S chunk and the first seven I chunks
+        chunks = [kind(path) for path in nexrad_chunks_klot[:8]]
+        with (
+            xd.open_datatree(chunks, engine="nexradlevel2") as dtree,
+            xarray.open_datatree(chunks, engine="nexradlevel2") as expected,
+        ):
+            assert "sweep_0" in dtree.children
+            xarray.testing.assert_identical(dtree, expected)
+
+    def test_xd_open_datatree_chunk_paths_without_header(self, nexrad_chunks_klot):
+        """Chunk paths without the S chunk give the error of the backend (#674)."""
+        with pytest.raises(ValueError, match="No chunk contains a volume header"):
+            xd.open_datatree(nexrad_chunks_klot[1:3], engine="nexradlevel2")
+        # one path is not joined, it opens like the path
+        with pytest.warns(UserWarning, match="contains no sweeps"):
+            xd.open_datatree(nexrad_chunks_klot[1:2], engine="nexradlevel2").close()
+
+    def test_xd_open_datatree_chunk_paths_volume_kwargs(self, nexrad_chunks_klot):
+        """The create_volume arguments are refused for chunks, not ignored (#674)."""
+        with pytest.raises(TypeError, match="not valid for a list of NEXRAD chunks"):
+            xd.open_datatree(nexrad_chunks_klot[:8], engine="nexradlevel2", min_angle=5)
+
+    def test_xd_open_datatree_full_volumes(self, nexradlevel2_file):
+        """A list of full volumes is stacked and filtered, not joined (#674)."""
+        files = [nexradlevel2_file, nexradlevel2_file]
+        with xd.open_datatree(
+            files, engine="nexradlevel2", sweep=[0, 4], max_angle=1
+        ) as dtree:
+            # the lowest cut of each file; cut 4 is above max_angle
+            angles = [
+                dtree[key]["sweep_fixed_angle"].item()
+                for key in dtree.match("sweep_*").children
+            ]
+            np.testing.assert_allclose(angles, [0.48, 0.48], atol=0.01)
+
+    def test_xd_open_datatree_archive2_volumes(self, tmp_path):
+        """The older ARCHIVE2 header also marks a full volume (#674)."""
+        path = tmp_path / "volume"
+        path.write_bytes(_msg1_volume((0, 1000), (0, 1000)))
+        with xd.open_datatree([path, path], engine="nexradlevel2") as dtree:
+            assert len(dtree.match("sweep_*").children) == 2
+
+    def test_xd_open_datatree_volume_and_gzip(self, nexradlevel2_bzfile):
+        """A gzip file next to a full volume raises, it is not dropped (#674)."""
+        files = [nexradlevel2_bzfile, DATASETS.fetch("KLIX20050828_180149.gz")]
+        with pytest.raises(ValueError, match="no records found.*gzip-compressed"):
+            xd.open_datatree(files, engine="nexradlevel2")
+
+    def test_xd_open_datatree_one_path_list(self, nexradlevel2_file):
+        """A list of one path is opened like the path (#674)."""
+        files = [nexradlevel2_file]
+        with (
+            xd.open_datatree(files, engine="nexradlevel2", sweep=[0]) as dtree,
+            xd.open_datatree(files[0], engine="nexradlevel2", sweep=[0]) as expected,
+        ):
+            xarray.testing.assert_identical(dtree, expected)
+        with pytest.raises(TypeError, match="only valid when opening multiple files"):
+            xd.open_datatree(files, engine="nexradlevel2", max_angle=1)
 
 
 class TestSweepCompleteness:

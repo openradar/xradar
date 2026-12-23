@@ -22,7 +22,7 @@ from xarray import open_datatree as _xr_open_datatree
 from .backends import *  # noqa
 from .backends.cfradial1 import CfRadial1BackendEntrypoint
 from .backends.cfradial2 import CfRadial2BackendEntrypoint
-from .backends.common import _is_file_list, _open_sweep_files_as_volume
+from .backends.common import _VOLUME_KWARGS, _is_file_list, _open_sweep_files_as_volume
 from .backends.datamet import DataMetBackendEntrypoint
 from .backends.discover import _discover_common_engine, discover_engine
 from .backends.furuno import FurunoBackendEntrypoint
@@ -31,7 +31,7 @@ from .backends.hpl import HPLBackendEntrypoint
 from .backends.imd import IMDBackendEntrypoint, open_imd_datatree
 from .backends.iris import IrisBackendEntrypoint
 from .backends.metek import MRRBackendEntrypoint
-from .backends.nexrad_level2 import NexradLevel2BackendEntrypoint
+from .backends.nexrad_level2 import NexradLevel2BackendEntrypoint, _is_chunk_path_list
 from .backends.odim import OdimBackendEntrypoint
 from .backends.rainbow import RainbowBackendEntrypoint
 from .backends.uf import UFBackendEntrypoint
@@ -75,10 +75,15 @@ def open_datatree(filename_or_obj, *, engine=None, **kwargs):
     selects sweeps of the volume instead (see
     :func:`~xradar.io.backends.imd.open_imd_datatree`).
 
+    With ``engine="nexradlevel2"`` a list can also hold the paths of the chunks
+    of one volume, in order: the backend joins them, and the
+    :func:`xradar.util.create_volume` arguments raise a ``TypeError``.
+
     Parameters
     ----------
     filename_or_obj : str, Path, file-like or list of str or Path
-        Path to the radar file, or the paths of files with one sweep each.
+        Path to the radar file, the paths of files to stack, or the paths
+        of the NEXRAD Level II chunks of one volume.
     engine : str, optional
         Backend engine name (e.g., ``"odim"``, ``"cfradial1"``, ``"nexradlevel2"``).
         Default is to discover the engine from the file with
@@ -114,6 +119,13 @@ def open_datatree(filename_or_obj, *, engine=None, **kwargs):
         supported = ", ".join(sorted(_ENGINE_REGISTRY))
         raise ValueError(f"Unknown engine {engine!r}. Supported engines: {supported}")
     open_file = _partial(_xr_open_datatree, engine=_ENGINE_REGISTRY[engine])
+    if files and engine == "nexradlevel2" and _is_chunk_path_list(files):
+        if any(k in kwargs for k in _VOLUME_KWARGS):
+            raise TypeError(
+                f"{', '.join(_VOLUME_KWARGS)} are not valid for a list of NEXRAD "
+                "chunks."
+            )
+        files = None  # the backend joins the chunks to one volume
     if files is None:
         return open_file(filename_or_obj, **kwargs)
     if engine == "imd":
