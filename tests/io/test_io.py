@@ -794,6 +794,34 @@ def test_write_odim_gamic_undetect(gamic_file, temp_file, closing):
     assert set(_odim_nodata_undetect(temp_file).values()) == {(0, 0)}
 
 
+def test_write_odim_integer_moment(file_store, temp_file, closing):
+    # int64 ``gate_id`` without ``_Undetect``, its default must fit the dtype
+    filename = file_store.fetch("gucxprecipradarcmacppiS2.c1.20220314.021559.nc")
+    dtree = closing(xradar.io.open_cfradial1_datatree(filename, sweep=[0]))
+    u64 = dtree["sweep_0"]["gate_id"].astype("uint64").drop_encoding()
+    dtree["sweep_0"]["gate_id_u64"] = u64
+    xradar.io.to_odim(dtree, temp_file, source="NOD:xxxxx")
+    dtree2 = closing(open_odim_datatree(temp_file, reindex_angle=False))
+    np.testing.assert_array_equal(
+        dtree2["sweep_0"]["gate_id"].sortby("azimuth"),
+        dtree["sweep_0"]["gate_id"].sortby("azimuth"),
+    )
+    with h5py.File(temp_file) as h5:
+        data = [g["what"].attrs for g in h5["dataset1"].values() if "data" in g]
+        what = {w["quantity"]: (w["nodata"], w["undetect"]) for w in data}
+    for name, bits in [(b"gate_id", 63), (b"gate_id_u64", 64)]:
+        largest = np.nextafter(2.0**bits, 0)
+        assert what[name] == (largest, largest)
+
+
+def test_write_odim_string_dtype(odim_file, temp_file, closing):
+    dtree = closing(open_odim_datatree(odim_file, sweep=[0]))
+    dtree["sweep_0"]["DBZH"].encoding.update(dtype="uint8", _Undetect=0)
+    xradar.io.to_odim(dtree, temp_file, source="NOD:xxxxx")
+    dtree2 = closing(open_odim_datatree(temp_file, reindex_angle=False))
+    assert dtree2["sweep_0"]["DBZH"].attrs["_Undetect"] == 0
+
+
 def test_odim_optional_how(odim_file2, make_temp_file, closing):
     temp_file = make_temp_file()
     dtree = closing(open_odim_datatree(odim_file2))
@@ -835,6 +863,20 @@ def test_odim_optional_how(odim_file2, make_temp_file, closing):
         assert "startazT" not in ds_how
         assert "startelA" not in ds_how
         assert "stopelA" not in ds_how
+
+
+def test_write_odim_what_date_time(odim_file2, temp_file, closing):
+    # nominal date and time are one instant, the start of the volume (#672)
+    dtree = closing(open_odim_datatree(odim_file2))
+    # a volume crossing midnight, so that date is pinned as well as time
+    dtree["time_coverage_start"] = "2017-04-21T23:58:00Z"
+    dtree["time_coverage_end"] = "2017-04-22T00:02:00Z"
+
+    xradar.io.to_odim(dtree, temp_file)
+
+    with h5py.File(temp_file) as f:
+        assert f["what"].attrs["date"].decode() == "20170421"
+        assert f["what"].attrs["time"].decode() == "235800"
 
 
 def test_write_odim_source_from_attrs(odim_file, odim_file2, make_temp_file, closing):
@@ -930,6 +972,97 @@ def test_odim_total_power_roundtrip(odim_file, tmp_path):
     xr.testing.assert_equal(
         dtree2["sweep_0"].dataset.DBTH, dtree["sweep_0"].dataset.DBTH
     )
+
+
+def test_write_odim_time_microseconds(uf_file_2, tmp_path, closing):
+    # UF gives time in datetime64[us], to_odim assumed nanoseconds (#658)
+    dtree = closing(xr.open_datatree(uf_file_2, engine="uf"))
+    time = dtree["sweep_0"].dataset.time
+    assert time.dtype == "datetime64[us]"
+    path = tmp_path / "uf.h5"
+    # optional_how also writes the ray times (startazT, stopazT)
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
+    dtree2 = closing(xr.open_datatree(path, engine="odim"))
+    time2 = dtree2["sweep_0"].dataset.time
+    diff = (time2.values - time.values) / np.timedelta64(1, "s")
+    np.testing.assert_allclose(diff, 0, atol=1e-3)
+
+
+def test_write_odim_undecoded_time(odim_file, tmp_path, closing):
+    # numbers must not be read as nanoseconds since 1970
+    dtree = closing(xr.open_datatree(odim_file, engine="odim", decode_times=False))
+    path = tmp_path / "odim.h5"
+    with pytest.raises(TypeError, match="sweep_0: to_odim needs decoded times"):
+        xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+    assert not path.exists()
+
+
+def test_write_odim_no_moments(metek_pro_gz_file, tmp_path, closing):
+    # Metek moments are (time, range), ODIM needs (azimuth, range)
+    dtree = closing(xr.open_datatree(metek_pro_gz_file, engine="metek"))
+    path = tmp_path / "metek.h5"
+    with pytest.raises(ValueError, match="no sweep has one"):
+        xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+    assert not path.exists()
+
+
+def _odim_moments(path):
+    """Number of moments in each sweep of an ODIM file."""
+    with h5py.File(path) as h5:
+        n = sum(key.startswith("dataset") for key in h5)
+        return [
+            sum(key.startswith("data") for key in h5[f"dataset{i + 1}"])
+            for i in range(n)
+        ]
+
+
+def test_write_odim_sweeps_without_moments(odim_file, tmp_path, closing):
+    # sweeps can lack moments, e.g. NEXRAD split cuts opened with drop_variables
+    source = closing(xr.open_datatree(odim_file, engine="odim"))
+    names = ["sweep_0", "sweep_1", "sweep_2"]
+    tree = {"/": source.to_dataset()}
+    tree |= {name: source[name].to_dataset() for name in names}
+    for name in ["sweep_0", "sweep_2"]:
+        moments = [k for k, v in tree[name].items() if "range" in v.dims]
+        tree[name] = tree[name].drop_vars(moments)
+
+    path = tmp_path / "mixed.h5"
+    xradar.io.to_odim(xr.DataTree.from_dict(tree), path, source="NOD:xxxxx")
+    assert _odim_moments(path) == [0, 12, 0]
+    dtree = closing(xr.open_datatree(path, engine="odim"))
+    xr.testing.assert_equal(dtree["sweep_1"].DBZH, source["sweep_1"].DBZH)
+
+    # refused only when no sweep has a moment
+    del tree["sweep_1"]
+    path = tmp_path / "empty.h5"
+    with pytest.raises(ValueError, match="no sweep has one"):
+        xradar.io.to_odim(xr.DataTree.from_dict(tree), path, source="NOD:xxxxx")
+    assert not path.exists()
+
+
+def test_write_odim_cfradial2_ray_dim(cfradial2_file, tmp_path, closing):
+    # rays are on time by default, the error names the way out
+    path = tmp_path / "cfradial2.h5"
+    dtree = closing(xr.open_datatree(cfradial2_file, engine="cfradial2"))
+    with pytest.raises(ValueError, match="ray_dim='auto'"):
+        xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+    dtree = closing(
+        xr.open_datatree(cfradial2_file, engine="cfradial2", ray_dim="auto")
+    )
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+    assert _odim_moments(path) == [2] * 9
+
+
+def test_write_odim_rhi(file_store, tmp_path, closing):
+    # RHI moments are (elevation, range)
+    filename = file_store.fetch(
+        "cfrad.20211011_223602.712_to_20211011_223612.091_DOW8_RHI.nc"
+    )
+    dtree = closing(xr.open_datatree(filename, engine="cfradial1"))
+    assert dtree["sweep_0"].dataset.sweep_mode == "rhi"
+    path = tmp_path / "rhi.h5"
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+    assert _odim_moments(path) == [8]
 
 
 def test_write_odim_source(rainbow_file2, temp_file):
@@ -1160,7 +1293,7 @@ def test_open_nexradlevel2_datatree(file_fixture, request):
 
     # root vars
     rvars = dtree.data_vars
-    assert rvars["volume_number"] == 0
+    assert rvars["volume_number"] == 736
     assert rvars["platform_type"] == "fixed"
     assert rvars["instrument_type"] == "radar"
     assert rvars["time_coverage_start"] == "2016-06-01T15:00:25Z"
