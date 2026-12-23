@@ -164,3 +164,59 @@ assert "system_phidp" in dtree["radar_calibration"]
 dtree = xd.open_datatree(filename, engine="nexradlevel2", sweep=2, optional_groups=True)
 print("sweep 2: noise_hc =", float(dtree["radar_calibration"].noise_hc))
 ```
+
+## Reserved gate codes
+
+The lowest codes of each moment are reserved for gates without a value (ICD 2620002AA, Table XVII-I). They are `NaN` by default. With `mask_and_scale=False` the codes are kept, and `flag_values` and `flag_meanings` describe them. See the [importers](../importers.md) page for the details.
+
+### Range folded gates
+
+Code 0 is below threshold and code 1 is range folded: there is an echo, but its range is ambiguous (note 21).
+
+```{code-cell}
+filename = DATASETS.fetch("KILX20230629_154426_V06")
+
+with xr.open_dataset(
+    filename, group="sweep_1", engine="nexradlevel2", mask_and_scale=False
+) as ds:
+    raw = ds[["VRADH"]].load().xradar.georeference()
+
+print("flag_values:", raw.VRADH.flag_values)
+print("flag_meanings:", raw.VRADH.flag_meanings)
+```
+
+```{code-cell}
+range_folded = raw.VRADH == 1
+print("range folded gates:", int(range_folded.sum()))
+```
+
+xarray does not mask `flag_values`. Mask the reserved codes before decoding; this gives the velocity of the default open.
+
+```{code-cell}
+vradh = xr.decode_cf(raw[["VRADH"]].where(raw.VRADH > 1)).VRADH
+```
+
+The default velocity is blank at the range folded gates. The raw codes show where they are (purple).
+
+```{code-cell}
+import matplotlib as mpl
+import matplotlib.pyplot as plt
+
+fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), layout="constrained")
+for ax in axes:
+    im = vradh.plot(
+        x="x", y="y", ax=ax, cmap="RdBu_r", vmin=-30, vmax=30, add_colorbar=False
+    )
+    ax.set(xticks=[-200e3, 0, 200e3], aspect="equal")
+range_folded.where(range_folded).plot(
+    x="x",
+    y="y",
+    ax=axes[1],
+    cmap=mpl.colors.ListedColormap(["purple"]),
+    add_colorbar=False,
+)
+axes[0].set_title("Default")
+axes[1].set_title("Range folded gates in purple")
+fig.colorbar(im, ax=axes, label="VRADH [m/s]")
+plt.show()
+```
