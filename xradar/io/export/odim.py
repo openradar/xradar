@@ -210,6 +210,11 @@ def to_odim(
                 f"{grp}: to_odim needs decoded times (datetime64), got "
                 f"{ds.time.dtype}. Open the file with decode_times=True."
             )
+        if np.isnat(ds.time.values).all():
+            raise ValueError(
+                f"{grp}: to_odim needs ray times, but all are NaT. "
+                "Set the time coordinate or drop the sweep."
+            )
         dim0 = "elevation" if ds.sweep_mode == "rhi" else "azimuth"
         has_moments |= any({dim0, "range"} == set(var.dims) for var in ds.values())
     if not has_moments:
@@ -304,18 +309,23 @@ def to_odim(
 
         # how group, p. 14 ff.
         h5_ds_how = h5_dataset.create_group("how")
-        tout = [tx.astype("O") / 1e9 for tx in ds.sortby(dim0).time.values]
-        tout_sorted = sorted(tout)
+        # seconds since 1970, NaN for rays without time (#671)
+        tout = ds.sortby(dim0).time.values - np.datetime64(0, "ns")
+        tout = tout / np.timedelta64(1, "s")
+        valid = ~np.isnan(tout)
+        tout_sorted = np.sort(tout[valid])
 
         # handle non-uniform times (eg. only second-resolution)
         if np.count_nonzero(np.diff(tout_sorted)) < (len(tout_sorted) - 1):
             tout = np.roll(
                 np.linspace(tout_sorted[0], tout_sorted[-1], len(tout)), a1gate
             )
-            tout_sorted = sorted(tout)
+            tout[~valid] = np.nan
+            tout_sorted = np.sort(tout[valid])
 
-        difft = np.diff(tout_sorted) / 2.0
-        difft = np.insert(difft, 0, difft[0])
+        halft = np.diff(tout_sorted) / 2.0
+        difft = np.zeros(len(tout))
+        difft[valid] = np.insert(halft, 0, halft[0] if halft.size else 0.0)
         azout = ds.sortby(dim0).azimuth
         diffa = np.diff(azout) / 2.0
         diffa = np.insert(diffa, 0, diffa[0])

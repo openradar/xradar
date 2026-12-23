@@ -997,6 +997,40 @@ def test_write_odim_undecoded_time(odim_file, tmp_path, closing):
     assert not path.exists()
 
 
+def test_write_odim_nat_times(odim_file, tmp_path, closing):
+    # rays without time, e.g. filled in by a reindex (#671)
+    dtree = closing(open_odim_datatree(odim_file, sweep=[0]))
+    ds = dtree["sweep_0"].to_dataset().isel(azimuth=slice(0, 350))
+    ds = xradar.util.reindex_angle(
+        ds, start_angle=0, stop_angle=360, angle_res=1.0, direction=1
+    )
+    nat = np.isnat(ds.time.values)
+    assert nat.sum() == 10
+    dtree["sweep_0"] = xr.DataTree(ds)
+    path = tmp_path / "nat.h5"
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
+    with h5py.File(path) as h5:
+        how = h5["dataset1/how"].attrs
+        np.testing.assert_array_equal(np.isnan(how["startazT"]), nat)
+        np.testing.assert_array_equal(np.isnan(how["stopazT"]), nat)
+    dtree2 = closing(open_odim_datatree(path, reindex_angle=False))
+    time2 = dtree2["sweep_0"].time.values
+    np.testing.assert_array_equal(np.isnat(time2), nat)
+    diff = (time2[~nat] - ds.time.values[~nat]) / np.timedelta64(1, "s")
+    np.testing.assert_allclose(diff, 0, atol=1e-3)
+
+
+def test_write_odim_all_nat_times(odim_file, tmp_path, closing):
+    dtree = closing(open_odim_datatree(odim_file, sweep=[0]))
+    ds = dtree["sweep_0"].to_dataset()
+    ds = ds.assign_coords(time=ds.time.where(False))
+    dtree["sweep_0"] = xr.DataTree(ds)
+    path = tmp_path / "nat.h5"
+    with pytest.raises(ValueError, match="sweep_0: to_odim needs ray times"):
+        xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+    assert not path.exists()
+
+
 def test_write_odim_no_moments(metek_pro_gz_file, tmp_path, closing):
     # Metek moments are (time, range), ODIM needs (azimuth, range)
     dtree = closing(xr.open_datatree(metek_pro_gz_file, engine="metek"))
