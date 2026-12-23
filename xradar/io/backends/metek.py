@@ -467,11 +467,11 @@ class MRR2File:
             (len(self._data["time"]), len(self._data["range"]))
         )
 
-        self._data["azimuth"] = np.zeros_like(self._data["time"])
-        self._data["elevation"] = 90 * np.ones_like(self._data["time"])
+        self._data["azimuth"] = np.zeros(len(self._data["time"]))
+        self._data["elevation"] = np.full(len(self._data["time"]), 90.0)
         # mandatory sweep metadata of the single vertically pointing sweep,
         # follow_mode and prt_mode are not in the file, "not_set" as for the other readers
-        self._data["sweep_mode"] = np.array("vertical_pointing", dtype="|S32")
+        self._data["sweep_mode"] = np.array("vertical_pointing")
         self._data["sweep_number"] = np.array(0)
         self._data["sweep_fixed_angle"] = np.array(90.0, dtype="float32")
         self._data["follow_mode"] = np.array("not_set")
@@ -513,11 +513,8 @@ class MRR2ArrayWrapper(BackendArray):
     ):
         self.data = data
         self.shape = data.shape
-        # scalars (sweep metadata) and strings keep their dtype
-        if data.ndim == 0 or data.dtype.kind == "S":
-            self.dtype = data.dtype
-        else:
-            self.dtype = np.dtype("float64")
+        # object arrays (azimuth, elevation) are declared as float64
+        self.dtype = np.dtype("float64") if data.dtype == object else data.dtype
 
     def __getitem__(self, key: tuple):
         return indexing.explicit_indexing_adapter(
