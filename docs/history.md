@@ -2,6 +2,8 @@
 
 ## Development (unreleased)
 
+* MNT: IRIS reader: module-level helpers for the CF moment and root attributes, the beam-center elevation and the decoder call, shared with ``xradar.io.virtual`` so the two readers cannot drift; ``xradar.model`` gains ``MOMENT_COORDINATES`` and a fixed-order CF moment-attrs lookup ({issue}`394`, {pull}`459`) by [@aladinor](https://github.com/aladinor)
+* ENH: virtual (byte-range) access to IRIS/Sigmet RAW: ``xradar.io.virtual.IrisParser`` builds VirtualiZarr stores that read through the new decode-only ``xradar-iris-sweep`` and ``xradar-iris-decode`` zarr v3 codecs and match ``open_iris_datatree`` (the importers page lists the differences), behind a new ``xradar[virtual]`` extra, with an ``IRIS_Virtual`` notebook ({issue}`394`, {pull}`459`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``open_imd_datatree`` and ``xd.open_datatree`` with ``engine="imd"`` and a list of files accept ``sweep``, which selects sweeps of the combined volume (``sweep=1`` is ``sweep_1`` of the full volume), instead of passing it to the netCDF4 backend; for a single file only ``0`` or ``"sweep_0"`` is valid. The arguments of the reader are also accepted in ``backend_kwargs`` ({issue}`627`, {pull}`638`) by [@Cherith1222](https://github.com/Cherith1222) and [@aladinor](https://github.com/aladinor)
 * DOC: IRIS HydroClass (``DB_HCLASS``, ``DB_HCLASS2``): document the reserved words for "area not scanned" (255 / 65535) and "no data" (0) ({issue}`629`, {pull}`632`) by [@aladinor](https://github.com/aladinor)
 * DOC: NEXRAD Level II docstrings explain that ``sweep=`` selects recorded cuts and ``group=`` output groups ({issue}`616`, {pull}`620`) by [@aladinor](https://github.com/aladinor)
