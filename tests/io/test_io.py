@@ -1013,11 +1013,43 @@ def test_write_odim_nat_times(odim_file, tmp_path, closing):
         how = h5["dataset1/how"].attrs
         np.testing.assert_array_equal(np.isnan(how["startazT"]), nat)
         np.testing.assert_array_equal(np.isnan(how["stopazT"]), nat)
+        assert (how["stopazT"] > how["startazT"])[~nat].all()
     dtree2 = closing(open_odim_datatree(path, reindex_angle=False))
     time2 = dtree2["sweep_0"].time.values
     np.testing.assert_array_equal(np.isnat(time2), nat)
     diff = (time2[~nat] - ds.time.values[~nat]) / np.timedelta64(1, "s")
     np.testing.assert_allclose(diff, 0, atol=1e-3)
+
+
+def test_write_odim_nat_repeated_times(odim_file, tmp_path, closing):
+    # 1 s times are spread over the timed rays only, not the whole circle (#671)
+    dtree = closing(open_odim_datatree(odim_file, sweep=[0]))
+    ds = dtree["sweep_0"].to_dataset().sortby("azimuth")
+    time = ds.time.dt.floor("s").where(ds.azimuth < 180)
+    # a single first ray, so that a1gate does not depend on how ties sort
+    time.values[0] -= np.timedelta64(1, "s")
+    dtree["sweep_0"] = xr.DataTree(ds.assign_coords(time=time))
+    path = tmp_path / "sector.h5"
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
+    nat = np.isnat(time.values)
+    with h5py.File(path) as h5:
+        how = h5["dataset1/how"].attrs
+        np.testing.assert_array_equal(np.isnan(how["startazT"]), nat)
+        np.testing.assert_array_equal(np.isnan(how["stopazT"]), nat)
+        written = np.nanmax(how["stopazT"]) - np.nanmin(how["startazT"])
+    span = np.ptp(time.values[~nat]) / np.timedelta64(1, "s")
+    np.testing.assert_allclose(written, span, atol=1)
+
+
+def test_write_odim_one_ray_time(odim_file, tmp_path, closing):
+    dtree = closing(open_odim_datatree(odim_file, sweep=[0]))
+    ds = dtree["sweep_0"].to_dataset()
+    time = ds.time.where(ds.azimuth == ds.azimuth[0])
+    dtree["sweep_0"] = xr.DataTree(ds.assign_coords(time=time))
+    path = tmp_path / "one.h5"
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
+    with h5py.File(path) as h5:
+        assert np.isfinite(h5["dataset1/how"].attrs["startazT"]).sum() == 1
 
 
 def test_write_odim_all_nat_times(odim_file, tmp_path, closing):

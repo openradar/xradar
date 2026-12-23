@@ -317,10 +317,10 @@ def to_odim(
 
         # handle non-uniform times (eg. only second-resolution)
         if np.count_nonzero(np.diff(tout_sorted)) < (len(tout_sorted) - 1):
-            tout = np.roll(
-                np.linspace(tout_sorted[0], tout_sorted[-1], len(tout)), a1gate
+            tout[valid] = np.roll(
+                np.linspace(tout_sorted[0], tout_sorted[-1], len(tout_sorted)),
+                np.count_nonzero(valid[:a1gate]),
             )
-            tout[~valid] = np.nan
             tout_sorted = np.sort(tout[valid])
 
         halft = np.diff(tout_sorted) / 2.0
