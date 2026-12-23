@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: ``to_odim`` writes integer variables such as the int64 ``gate_id`` without an ``OverflowError``; for int64 and uint64 the default ``undetect``/``nodata`` is the largest double the type holds ({issue}`681`, {pull}`692`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes the root ``what/date`` and ``what/time`` from ``time_coverage_start``, the time was taken from ``time_coverage_end`` ({issue}`672`, {pull}`678`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` converts ``time`` to nanoseconds, so readers with ``datetime64[us]`` such as HPL and UF no longer raise ``TypeError``. It now raises a clear error, before the file is created, for undecoded times (``decode_times=False``) and for a tree without any moment on (azimuth or elevation, range), e.g. from Metek or opened with ``ray_dim="time"`` (the default for CfRadial2, use ``ray_dim="auto"``); the latter was written without data ({issue}`658`, {pull}`667`) by [@aladinor](https://github.com/aladinor)
 * FIX: the CfRadial2 reader adds no ``units`` attribute to a decoded ``time``, so the tree can be written with ``to_netcdf`` and ``to_cfradial1`` again; with ``decode_times=False`` ``time`` keeps the units of the file instead of getting "seconds since 1970-01-01" ({issue}`687`, {pull}`691`) by [@aladinor](https://github.com/aladinor)

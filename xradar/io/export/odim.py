@@ -90,12 +90,15 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
         value = source[keys[idx]]
         h5_data = destination.create_group(data_list[idx])
         enc = value.encoding
-        dtype = enc.get("dtype", value.dtype)
+        dtype = np.dtype(enc.get("dtype", value.dtype))
 
         # p. 21 ff
         h5_what = h5_data.create_group("what")
         # get maximum value for dtype for undetect if not available
-        undetect = float(enc.get("_Undetect", np.ma.minimum_fill_value(dtype)))
+        max_value = np.ma.minimum_fill_value(dtype)
+        if float(max_value) > max_value:  # int64 maxima round up as doubles
+            max_value = np.nextafter(float(max_value), 0)
+        undetect = float(enc.get("_Undetect", max_value))
 
         # set some defaults, if not available
         scale_factor = float(enc.get("scale_factor", 1.0))
@@ -112,9 +115,8 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
 
         # moments handling
         val = value.sortby(dim0).values
-        fillval = _fillvalue * scale_factor
-        fillval += add_offset
-        val[np.isnan(val)] = fillval
+        if val.dtype.kind == "f":  # integer arrays have no NaN to fill
+            val[np.isnan(val)] = _fillvalue * scale_factor + add_offset
         val = (val - add_offset) / scale_factor
         if np.issubdtype(dtype, np.integer):
             val = np.rint(val).astype(dtype)
