@@ -167,11 +167,11 @@ print("sweep 2: noise_hc =", float(dtree["radar_calibration"].noise_hc))
 
 ## Reserved gate codes
 
-The lowest codes of each moment are reserved (ICD 2620002AA, Table XVII-I). They are `NaN` by default. With `mask_and_scale=False` the codes are kept: code 0 is the `_FillValue`, and `flag_values` and `flag_meanings` name the other reserved codes that are in use. See the [importers](../importers.md) page for the details.
+The lowest codes of each moment are reserved (ICD 2620002AA, Table XVII-I). They are `NaN` by default. With `mask_and_scale=False` the codes are kept, and code 0 is the `_FillValue`. See the [importers](../importers.md) page for the details.
 
 ### Clutter filter flags
 
-The low codes of `CCORH` (clutter filter power removed) say what the clutter filter did at a gate (note 30).
+The low codes of `CCORH` (clutter filter power removed) say what the clutter filter did at a gate (note 30). `flag_values` and `flag_meanings` name codes 1 and 2.
 
 ```{code-cell}
 with xr.open_dataset(

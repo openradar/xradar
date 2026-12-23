@@ -1291,6 +1291,8 @@ def test_nexradlevel2_raw_cfp_codes_describe_clutter_filter(
     # the flags follow the setting of the variable
     one = closing(open_dataset(path, mask_and_scale={"CCORH": False}, **kwargs))
     assert one.CCORH.attrs["flag_values"].tolist() == [1, 2]
+    # only CCORH gets the clutter filter meanings
+    assert raw.DBZH.attrs.get("flag_meanings") != attrs["flag_meanings"]
     # a second fill value would warn on decoding and block writing
     assert "missing_value" not in attrs
     # the default open masks all flags, there is no code left to describe
