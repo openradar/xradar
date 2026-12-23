@@ -1303,6 +1303,13 @@ def format_zulu(dt):
     return str(rounded) + "Z"
 
 
+def _format_time_bound(bound):
+    """Format a time bound of create_volume, truncated to whole seconds."""
+    if isinstance(bound, (str, np.datetime64)):
+        bound = np.datetime64(bound, "s").item()
+    return bound.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def create_volume(
     sweeps,
     time_coverage_start=None,
@@ -1313,6 +1320,13 @@ def create_volume(
 ):
     """
     Combine sweeps into a single stacked radar volume with optional time and angle filtering.
+
+    Parameters
+    ----------
+    time_coverage_start : str, numpy.datetime64 or datetime.datetime, optional
+        Keep sweeps which start at or after this time (UTC, str as ISO 8601).
+    time_coverage_end : str, numpy.datetime64 or datetime.datetime, optional
+        Keep sweeps which end at or before this time (UTC, str as ISO 8601).
     """
 
     # Step 1: Extract (ds, time, angle) tuples
@@ -1366,13 +1380,11 @@ def create_volume(
     if time_coverage_start is None:
         root_ds["time_coverage_start"] = format_zulu(sweep_entries[0][1])
     else:
-        root_ds["time_coverage_start"] = time_coverage_start.strftime(
-            "%Y-%m-%dT%H:%M:%SZ"
-        )
+        root_ds["time_coverage_start"] = _format_time_bound(time_coverage_start)
     if time_coverage_end is None:
         root_ds["time_coverage_end"] = format_zulu(sweep_entries[-1][2])
     else:
-        root_ds["time_coverage_end"] = time_coverage_end.strftime("%Y-%m-%dT%H:%M:%SZ")
+        root_ds["time_coverage_end"] = _format_time_bound(time_coverage_end)
 
     root_ds.attrs["volume_number"] = volume_number
 

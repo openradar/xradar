@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: ``xradar.util.create_volume`` accepts ``str`` and ``numpy.datetime64`` for ``time_coverage_start`` and ``time_coverage_end``, as ``datetime.datetime``; they raised ``AttributeError`` ({issue}`700`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` keeps the ``what/undetect`` of ODIM and GAMIC sources instead of writing the dtype maximum: the readers now also keep ``_Undetect`` in the encoding of the moment, where ``to_odim`` reads it ({issue}`693`, {pull}`694`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes integer variables such as the int64 ``gate_id`` without an ``OverflowError``; for int64 and uint64 the default ``undetect``/``nodata`` is the largest double the type holds ({issue}`681`, {pull}`692`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes the root ``what/date`` and ``what/time`` from ``time_coverage_start``, the time was taken from ``time_coverage_end`` ({issue}`672`, {pull}`678`) by [@aladinor](https://github.com/aladinor)

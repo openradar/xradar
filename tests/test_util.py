@@ -4,6 +4,7 @@
 
 """Tests for `xradar` util package."""
 
+import datetime as dt
 import os
 import subprocess
 import sys
@@ -1408,3 +1409,22 @@ def test_build_groups_dict_metadata_from_sweep_attributes(monkeypatch):
     # the noise differs between the sweeps: it is left out, the others are not
     assert "noise_hc" not in calib
     assert not groups["/sweep_0"].attrs
+
+
+@pytest.mark.parametrize(
+    "kind", [str, np.datetime64, dt.datetime.fromisoformat], ids=["str", "dt64", "dt"]
+)
+def test_create_volume_time_bounds(file_store, closing, kind):
+    filename = file_store.fetch("cor-main131125105503.RAW2049")
+    tree = closing(xd.open_datatree(filename, engine="iris", sweep=[0, 1, 2]))
+
+    # sub-second bounds select sweeps exactly, the labels are truncated
+    volume = util.create_volume(
+        [tree],
+        time_coverage_start=kind("2013-11-25T10:55:04.900000"),
+        time_coverage_end=kind("2013-11-25T11:00:00.900000"),
+    )
+
+    assert volume["time_coverage_start"].item() == "2013-11-25T10:55:04Z"
+    assert volume["time_coverage_end"].item() == "2013-11-25T11:00:00Z"
+    assert len(volume.children) == 2
