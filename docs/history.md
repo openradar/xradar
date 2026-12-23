@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: HPL reader returns ``sweep_mode`` as ``str`` instead of bytes, so an RHI sweep has ``elevation`` instead of ``azimuth`` as ray dimension and ``extract_angle_parameters`` works on it ({issue}`651`, {pull}`655`) by [@aladinor](https://github.com/aladinor)
 * FIX: Metek ``.ave``/``.pro``: ``percentage_valid_spectra`` now holds the valid percentage from the header (``MDQ``, 100 in the sample files) instead of the calibration constant (1265000) ({issue}`689`, {pull}`690`) by [@aladinor](https://github.com/aladinor)
 * FIX: the Metek reader declares integer variables (``spectrum_index``, ``percentage_valid_spectra``, ``number_valid_spectra``, ``total_number_spectra``) as ``int64``, the dtype they load with, not ``float64``; files written with ``to_netcdf`` and ``to_cfradial1`` now hold them as ``int64``; ``to_cfradial2`` writes only ``spectrum_index`` ({issue}`679`, {pull}`685`) by [@aladinor](https://github.com/aladinor)
 * FIX: the Metek reader returns ``azimuth`` and ``elevation`` as float arrays, they were object arrays of Python ints ({issue}`673`, {pull}`677`) by [@aladinor](https://github.com/aladinor)
