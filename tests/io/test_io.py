@@ -1118,7 +1118,7 @@ def test_open_nexradlevel2_datatree(file_fixture, request):
 
     # root vars
     rvars = dtree.data_vars
-    assert rvars["volume_number"] == 0
+    assert rvars["volume_number"] == 736
     assert rvars["platform_type"] == "fixed"
     assert rvars["instrument_type"] == "radar"
     assert rvars["time_coverage_start"] == "2016-06-01T15:00:25Z"

@@ -12,6 +12,7 @@ Currently, all private and not part of the public API.
 
 """
 
+import contextlib
 import gzip
 import inspect
 import io
@@ -873,6 +874,9 @@ _XARRAY_DIR = os.path.join(str(Path(xr.__file__).resolve().parent), "")
 def _external_stacklevel():
     """Return the ``stacklevel`` of the first frame outside xradar and xarray.
 
+    ``contextlib`` frames are skipped too: xarray's file manager opens files
+    inside a context manager.
+
     Call it at the ``warnings.warn`` site; for warnings raised at a call depth
     that differs between entry points (``xd.open_datatree``,
     ``xr.open_datatree``, legacy openers).
@@ -880,7 +884,7 @@ def _external_stacklevel():
     frame = inspect.currentframe().f_back
     level = 1
     while frame is not None and frame.f_code.co_filename.startswith(
-        (_XRADAR_DIR, _XARRAY_DIR)
+        (_XRADAR_DIR, _XARRAY_DIR, contextlib.__file__)
     ):
         frame = frame.f_back
         level += 1
