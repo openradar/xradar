@@ -452,3 +452,11 @@ def test_uf_unsupported_input_type():
     unsupported_input = 12345  # int is not supported
     with pytest.raises(TypeError, match="Unsupported input type: <class 'int'>"):
         UFFile(unsupported_input)
+
+
+@pytest.mark.parametrize("open_datatree", [xd.open_datatree, xarray.open_datatree])
+@pytest.mark.parametrize("name", ["nonsense", "max_angle"])
+def test_uf_open_datatree_unknown_keyword(open_datatree, name, uf_file_1):
+    # max_angle selects sweeps of a list of files, not of a single file (#688)
+    with pytest.raises(TypeError, match=f"unexpected keyword argument '{name}'"):
+        open_datatree(uf_file_1, engine="uf", sweep=[0], **{name: 1})
