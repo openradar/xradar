@@ -877,8 +877,8 @@ def open_imd_datatree(filename_or_obj, **kwargs):
         files = list(filename_or_obj)
         if not files:
             raise ValueError("open_imd_datatree requires at least one file.")
-        # without volume arguments, one file needs no stacking
-        if len(files) == 1 and not cv_kwargs:
+        # without volume arguments (None is "not set"), one file needs no stacking
+        if len(files) == 1 and all(v is None for v in cv_kwargs.values()):
             hint = f"The volume has only 1 sweep, the list holds one file: {files[0]}"
             _resolve_single_sweep(sweep, "IMD", hint=hint)
             return _open_single_imd_datatree(files[0], **kwargs)

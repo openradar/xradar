@@ -644,12 +644,18 @@ def test_open_imd_datatree_one_file_list_volume_args(imd_file, closing):
     assert dtree.attrs["volume_number"] == 7
     assert dtree["time_coverage_start"].item() == "2000-01-01T00:00:00Z"
     assert dtree["time_coverage_end"].item() == "2030-01-01T00:00:00Z"
+    # each argument counts on its own
+    dtree = closing(open_imd_datatree([imd_file], volume_number=7))
+    assert dtree.attrs["volume_number"] == 7
 
 
 def test_open_imd_datatree_one_file_list_unfiltered(imd_file, closing):
-    dtree = closing(open_imd_datatree([imd_file]))
-    xr.testing.assert_identical(dtree, closing(open_imd_datatree(imd_file)))
-    assert "volume_number" not in dtree.attrs
+    single = closing(open_imd_datatree(imd_file))
+    # None means "not set"
+    for kwargs in ({}, {"min_angle": None, "volume_number": None}):
+        dtree = closing(open_imd_datatree([imd_file], **kwargs))
+        xr.testing.assert_identical(dtree, single)
+        assert "volume_number" not in dtree.attrs
 
 
 def test_read_imd_sweep_reindex_angle(imd_file):
