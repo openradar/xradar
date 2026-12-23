@@ -3,6 +3,7 @@
 ## Development (unreleased)
 
 * ENH: NEXRAD Level II moments opened with ``mask_and_scale=False`` describe the range folded code with ``flag_values`` / ``flag_meanings``; the default output is unchanged, and the ``NexradLevel2`` notebook has an example ({issue}`683`, {pull}`697`) by [@aladinor](https://github.com/aladinor)
+* ENH: NEXRAD Level II ``CCORH`` opened with ``mask_and_scale=False`` describes the clutter filter codes 1 and 2 with ``flag_values`` / ``flag_meanings``; the default output is unchanged, and the ``NexradLevel2`` notebook has an example ({issue}`684`, {pull}`698`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``xd.open_datatree(paths, engine="nexradlevel2")`` joins the chunks of one NEXRAD Level II volume, like ``xr.open_datatree``; each chunk was opened as its own volume, which raised ``KeyError: 'azimuth_resolution'``. Lists of full volumes are stacked as before ({issue}`674`, {pull}`682`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``open_datatree`` with ``engine="nexradlevel2"`` or ``engine="uf"`` raises a ``TypeError`` for unknown keywords, as the other engines do. They were ignored before, e.g. a typo or ``max_angle`` with a single file; this also applies to ``open_nexradlevel2_datatree`` and ``open_uf_datatree`` ({issue}`688`, {pull}`695`) by [@aladinor](https://github.com/aladinor)
 * FIX: NEXRAD Level II volume-header warnings point at the caller, they were reported inside ``nexrad_level2.py`` ({issue}`669`, {pull}`670`) by [@aladinor](https://github.com/aladinor)
