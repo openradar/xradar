@@ -1029,6 +1029,12 @@ def test_ipol_time_single_time(a1gate):
     out = util.ipol_time(ds, a1gate_idx=a1gate)
     assert out.time.dtype == ds.time.dtype
     assert (out.time == time).all()
+    # two times still give a rate: the rays in between are interpolated
+    ds = model.create_sweep_dataset().swap_dims({"time": "azimuth"})
+    ds["time"] = ds.time.where(ds.azimuth.isin(ds.azimuth[[5, 6]]))
+    out = util.ipol_time(ds, a1gate_idx=a1gate)
+    assert not out.time.isnull().any()
+    assert len(np.unique(out.time)) > 2
 
 
 def test_get_sweep_keys(cfradial1_sgp_file, closing):
