@@ -755,6 +755,8 @@ class OdimSubStore(AbstractDataStore):
         encoding = _get_h5netcdf_encoding(self, var)
         encoding["group"] = self._group
         name, attrs = _get_odim_variable_name_and_attrs(name, self.root.ds_what)
+        # for ``to_odim``, xarray drops the encoding when the data change
+        encoding["_Undetect"] = attrs["_Undetect"]
 
         return name, Variable(dimensions, data, attrs, encoding)
 
