@@ -36,6 +36,7 @@ import sys
 
 import h5py
 import numpy as np
+import xarray as xr
 
 from ..backends.odim import _ODIM_SOURCE_TO_GLOBAL_ATTRS, ODIM_TO_FM301_NAMES
 
@@ -89,6 +90,10 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
     for idx in data_idx:
         value = source[keys[idx]]
         h5_data = destination.create_group(data_list[idx])
+        # undecoded (mask_and_scale=False): the scaling is still in the attributes
+        cf_keys = {"scale_factor", "add_offset", "_FillValue"}
+        if cf_keys & value.attrs.keys() and not cf_keys & value.encoding.keys():
+            value = xr.decode_cf(value.to_dataset())[value.name]
         enc = value.encoding
         dtype = np.dtype(enc.get("dtype", value.dtype))
 
