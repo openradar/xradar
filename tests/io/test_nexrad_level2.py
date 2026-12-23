@@ -3490,18 +3490,25 @@ class TestRealChunkFiles:
             dtree = xd.open_datatree(chunk_bytes, engine="nexradlevel2", sweep=[1])
         assert dtree["sweep_1"].sizes["azimuth"] == 720
 
-    def test_partial_chunks_drop_warning_points_at_caller(self, nexrad_chunks_klot):
+    @pytest.mark.parametrize(
+        "mode, message", [("drop", "Dropped"), ("pad", "is padded")]
+    )
+    def test_partial_chunks_incomplete_warning_points_at_caller(
+        self, nexrad_chunks_klot, mode, message
+    ):
         chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:8]]
+        kwargs = {"engine": "nexradlevel2", "incomplete_sweep": mode}
         for opener in (
-            lambda: xd.open_datatree(chunk_bytes, engine="nexradlevel2"),
-            lambda: open_nexradlevel2_datatree(chunk_bytes),
+            lambda: xarray.open_datatree(chunk_bytes, **kwargs),
+            lambda: xd.open_datatree(chunk_bytes, **kwargs),
+            lambda: open_nexradlevel2_datatree(chunk_bytes, incomplete_sweep=mode),
         ):
             with warnings.catch_warnings(record=True) as w:
                 warnings.simplefilter("always")
-                opener()
-            dropped = [x for x in w if "Dropped" in str(x.message)]
-            assert len(dropped) == 1
-            assert dropped[0].filename == __file__
+                opener().close()
+            found = [x for x in w if message in str(x.message)]
+            assert len(found) == 1
+            assert found[0].filename == __file__
 
     def test_partial_chunks_pad_mode_warns(self, nexrad_chunks_klot):
         """Padding an incomplete sweep is announced, also when it overrides

@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: NEXRAD Level II ``incomplete_sweep="pad"`` warning points at the caller, it was reported inside ``nexrad_level2.py`` ({issue}`662`, {pull}`668`) by [@aladinor](https://github.com/aladinor)
 * FIX: NEXRAD Level II ``volume_header`` ``date`` and ``time`` are read as big-endian, as in the ICD, and ``volume_number`` of the DataTree is the number in the volume header instead of always 0 ({issue}`645`, {pull}`652`) by [@aladinor](https://github.com/aladinor)
 * FIX: NEXRAD Level II ``sweep_fixed_angle`` of Message 1 volumes with Message 5 is the Message 5 angle in degrees; it was scaled a second time by the Message 1 count factor and was almost 0 ({issue}`649`, {pull}`653`) by [@aladinor](https://github.com/aladinor)
 * FIX: NEXRAD Level II volumes with 26 to 32 elevation cuts keep the per-cut attributes and the commanded ``sweep_fixed_angle`` of Message 5; above 25 cuts the cut table was ignored and the angle of the first ray was used ({issue}`641`, {pull}`648`) by [@aladinor](https://github.com/aladinor)
