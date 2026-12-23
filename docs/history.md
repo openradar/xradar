@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: NEXRAD Level II volumes with 26 to 32 elevation cuts keep the per-cut attributes and the commanded ``sweep_fixed_angle`` of Message 5; above 25 cuts the cut table was ignored and the angle of the first ray was used ({issue}`641`, {pull}`648`) by [@aladinor](https://github.com/aladinor)
 * FIX: NEXRAD Level II: a cut without its start-of-elevation radial is a sweep of its own (incomplete: dropped by default, padded with ``incomplete_sweep="pad"``) instead of being merged into the previous sweep, which gave later sweeps the wrong rays. In such volumes the sweeps after that cut can get a higher number than before. Radials flagged as bad data still start and end a sweep ({issue}`607`, {pull}`654`) by [@aladinor](https://github.com/aladinor)
 * MNT: IRIS reader: module-level helpers for the CF moment and root attributes, the beam-center elevation and the decoder call, shared with ``xradar.io.virtual`` so the two readers cannot drift; ``xradar.model`` gains ``MOMENT_COORDINATES`` and a fixed-order CF moment-attrs lookup ({issue}`394`, {pull}`459`) by [@aladinor](https://github.com/aladinor)
 * ENH: virtual (byte-range) access to IRIS/Sigmet RAW: ``xradar.io.virtual.IrisParser`` builds VirtualiZarr stores that read through the new decode-only ``xradar-iris-sweep`` and ``xradar-iris-decode`` zarr v3 codecs and match ``open_iris_datatree`` (the importers page lists the differences), behind a new ``xradar[virtual]`` extra, with an ``IRIS_Virtual`` notebook ({issue}`394`, {pull}`459`) by [@aladinor](https://github.com/aladinor)

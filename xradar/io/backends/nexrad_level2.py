@@ -867,10 +867,10 @@ class NEXRADLevel2File(NEXRADRecordFile):
         msg_5["elevation_data"] = []
 
         # Validate number_elevation_cuts is reasonable
-        # VCP patterns typically have at most 25 elevation cuts
+        # VCP patterns have at most 32 elevation cuts (ICD 2620002AA, Table XI)
         # VCP-0 (maintenance mode) may have invalid data
         num_cuts = msg_5.get("number_elevation_cuts", 0)
-        if num_cuts < 0 or num_cuts > 25:
+        if num_cuts < 0 or num_cuts > 32:
             # Invalid elevation cut count, likely corrupted MSG_5 (e.g. VCP-0)
             # Return partial MSG_5 without elevation data
             return msg_5
