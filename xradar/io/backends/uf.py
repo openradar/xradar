@@ -899,7 +899,6 @@ class UFBackendEntrypoint(BackendEntrypoint):
         optional=True,
         optional_groups=False,
         lock=None,
-        **kwargs,
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
         ray_dim = _validate_ray_dim(ray_dim)
@@ -926,7 +925,6 @@ class UFBackendEntrypoint(BackendEntrypoint):
             site_as_coords=site_coords,
             optional=optional,
             lock=lock,
-            **kwargs,
         )
 
         sweeps = list(sweep_dict.values())

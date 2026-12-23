@@ -4,6 +4,7 @@
 
 from importlib.metadata import version
 
+import h5py
 import numpy as np
 import pytest
 import xarray as xr
@@ -584,6 +585,51 @@ def test_cfradial2_reader_string_time_coverage_has_no_units(cfradial2_file):
                 assert "units" not in dtree.dataset[name].attrs
 
 
+def test_cfradial2_reader_time_units(file_store, tmp_path):
+    filename = file_store.fetch("cfrad2.20080604_002217_000_SPOL_v36_SUR.nc")
+    # decoded time keeps "units" in the encoding only, else it can't be written
+    with xd.open_datatree(filename, engine="cfradial2") as dtree:
+        assert "units" not in dtree["sweep_0"]["time"].attrs
+        dtree.to_netcdf(tmp_path / "out.nc")
+    # undecoded time keeps the units of the file
+    with xd.open_datatree(filename, engine="cfradial2", decode_times=False) as dtree:
+        units = dtree["sweep_0"]["time"].attrs["units"]
+        assert units == "seconds since 2008-06-04T00:15:03+00:00"
+
+
+def test_cfradial2_reader_numeric_time_coverage_units(tmp_path):
+    units = "seconds since 2026-01-01T00:00:00+00:00"
+    time = np.datetime64("2026-01-01T00:00:00", "ns") + np.arange(2) * np.timedelta64(
+        1, "s"
+    )
+    root = xr.Dataset(
+        {"time_coverage_start": time[0], "time_coverage_end": time[-1]},
+        coords={"latitude": 10.0, "longitude": 10.0, "altitude": 10.0},
+    )
+    sweep = xr.Dataset(
+        {"DBZH": (("time", "range"), np.zeros((2, 3)))},
+        coords={
+            "time": time,
+            "range": np.arange(3.0),
+            "azimuth": ("time", np.arange(2.0)),
+            "elevation": ("time", np.ones(2)),
+        },
+    )
+    for var in (root["time_coverage_start"], root["time_coverage_end"], sweep["time"]):
+        var.encoding["units"] = units
+    path = tmp_path / "numeric_coverage.nc"
+    xr.DataTree.from_dict({"/": root, "sweep_0": sweep}).to_netcdf(path)
+
+    # decoded coverage keeps "units" in the encoding only, else it can't be written
+    with xd.open_datatree(path, engine="cfradial2") as dtree:
+        assert "units" not in dtree.dataset["time_coverage_start"].attrs
+        dtree.to_netcdf(tmp_path / "out.nc")
+    # undecoded coverage and time keep the units of the file
+    with xd.open_datatree(path, engine="cfradial2", decode_times=False) as dtree:
+        assert dtree.dataset["time_coverage_start"].attrs["units"] == units
+        assert dtree["sweep_0"]["time"].attrs["units"] == units
+
+
 def test_cfradial2_root_attrs_only_time_coverage_gets_string_time_attrs():
     # string typed variables other than time_coverage_* keep their own attributes
     ds = xr.Dataset(
@@ -708,3 +754,35 @@ def test_open_cfradial2_sweep_group_name_with_numbers(tmp_path):
 
     with xd.open_datatree(path, engine="cfradial2") as dtree:
         assert list(dtree.match("sweep_*")) == [f"sweep_{i}" for i in range(nsweeps)]
+
+
+def test_cfradial2_string_variables_are_decoded(file_store):
+    # the char arrays of the file came back as bytes (#680)
+    path = file_store.fetch("cfrad2.20080604_002217_000_SPOL_v36_SUR.nc")
+    with xd.open_datatree(path, engine="cfradial2", optional_groups=True) as tree:
+        for node in tree.subtree:
+            for name, var in node.to_dataset(inherit=False).variables.items():
+                assert var.dtype.kind != "S", (node.path, name)
+        assert tree["time_coverage_start"].item() == "2008-06-04T00:15:03Z"
+        assert tree["platform_type"].item() == "fixed"
+        assert tree["sweep_0"]["prt_mode"].item() == "not_set"
+    with xr.open_dataset(path, engine="cfradial2", group="sweep_0") as ds:
+        assert ds["prt_mode"].item() == "not_set"
+    with xr.open_dataset(path, engine="cfradial2", group="/") as ds:
+        assert ds["platform_type"].item() == "fixed"
+    # without concatenation the char arrays stay as they are in the file
+    kwargs = dict(engine="cfradial2", concat_characters=False)
+    with xd.open_datatree(path, **kwargs) as tree:
+        assert tree["sweep_0"]["prt_mode"].dtype == "S1"
+    with xr.open_dataset(path, group="sweep_0", **kwargs) as ds:
+        assert ds["prt_mode"].dtype == "S1"
+
+
+def test_cfradial2_to_odim_date(file_store, tmp_path):
+    # the root what/date was built from the bytes of time_coverage_start (#680)
+    path = file_store.fetch("cfrad2.20080604_002217_000_SPOL_v36_SUR.nc")
+    outfile = tmp_path / "odim.h5"
+    with xd.open_datatree(path, engine="cfradial2") as tree:
+        xd.io.to_odim(tree, outfile, source="NOD:spol")
+    with h5py.File(outfile) as h5:
+        assert h5["what"].attrs["date"] == b"20080604"
