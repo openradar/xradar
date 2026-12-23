@@ -180,6 +180,15 @@ def test_open_raw(metek_raw_gz_file):
         np.testing.assert_allclose(file._data["raw_spectra_counts"][0], test_raw)
 
 
+def test_angles_are_float(metek_ave_gz_file, metek_pro_gz_file, metek_raw_gz_file):
+    for filename in (metek_ave_gz_file, metek_pro_gz_file, metek_raw_gz_file):
+        with xr.open_dataset(filename, engine="metek") as ds:
+            assert ds["azimuth"].values.dtype == np.float64
+            assert ds["elevation"].values.dtype == np.float64
+            np.testing.assert_array_equal(ds["azimuth"].values, 0.0)
+            np.testing.assert_array_equal(ds["elevation"].values, 90.0)
+
+
 def test_open_average_dataset(metek_ave_gz_file):
     with xr.open_dataset(metek_ave_gz_file, engine="metek") as ds:
         assert "corrected_reflectivity" in ds.variables.keys()
