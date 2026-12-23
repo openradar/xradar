@@ -11,6 +11,7 @@ Radar Data IO
 
 .. automodule:: xradar.io.backends
 .. automodule:: xradar.io.export
+.. automodule:: xradar.io.virtual
 
 """
 
@@ -70,7 +71,9 @@ def open_datatree(filename_or_obj, *, engine=None, **kwargs):
     numbered in this order. The keyword arguments ``time_coverage_start``,
     ``time_coverage_end``, ``min_angle``, ``max_angle`` and ``volume_number``
     of :func:`xradar.util.create_volume` select and label the sweeps, all other
-    arguments are used for each file.
+    arguments are used for each file. Only with ``engine="imd"``, ``sweep``
+    selects sweeps of the volume instead (see
+    :func:`~xradar.io.backends.imd.open_imd_datatree`).
 
     With ``engine="nexradlevel2"`` a list can also hold the paths of the chunks
     of one volume, in order: the backend joins them, and the
@@ -143,3 +146,13 @@ def list_engines():
 
 
 __all__ = [s for s in dir() if not s.startswith("_")]
+
+
+def __getattr__(name):
+    # `virtual` stays lazy: importing it must not pull zarr/virtualizarr
+    # into ordinary eager-reader sessions.
+    if name == "virtual":
+        import importlib
+
+        return importlib.import_module("xradar.io.virtual")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
