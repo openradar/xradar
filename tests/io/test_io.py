@@ -1038,14 +1038,11 @@ def test_write_odim_nat_times(odim_file, tmp_path, closing):
     ids=["middle", "end"],
 )
 def test_write_odim_nat_repeated_times(odim_file, tmp_path, closing, missing):
-    # 1 s times, each timed ray keeps its place in the scan (#671)
+    # with NaT rays the 1 s times are written as they are (#671)
     dtree = closing(open_odim_datatree(odim_file, sweep=[0]))
     ds = dtree["sweep_0"].to_dataset().sortby("azimuth")
-    first = int(ds.time.values.argmin())
+    pos = (np.arange(360) - int(ds.time.values.argmin())) % 360
     time = ds.time.dt.floor("s").values.copy()
-    # a single first ray, so that a1gate does not depend on how ties sort
-    time[first] -= np.timedelta64(1, "s")
-    pos = (np.arange(360) - first) % 360
     for start, stop in missing:
         time[(pos >= start) & (pos < stop)] = np.datetime64("NaT", "ns")
     dtree["sweep_0"] = xr.DataTree(ds.assign_coords(time=("azimuth", time)))
@@ -1054,10 +1051,31 @@ def test_write_odim_nat_repeated_times(odim_file, tmp_path, closing, missing):
     nat = np.isnat(time)
     with h5py.File(path) as h5:
         how = h5["dataset1/how"].attrs
+        start, stop = how["startazT"], how["stopazT"]
+    np.testing.assert_array_equal(np.isnan(start), nat)
+    np.testing.assert_array_equal(np.isnan(stop), nat)
+    # tied rays may get an empty interval, never a negative one
+    assert (stop >= start)[~nat].all()
+    true = (time - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
+    mid = (start + stop) / 2
+    np.testing.assert_allclose(mid[~nat], true[~nat], rtol=0, atol=1e-3)
+
+
+def test_write_odim_repeated_times_spread(odim_file, tmp_path, closing):
+    # without NaT, 1 s times are spread over the rays in scan order
+    dtree = closing(open_odim_datatree(odim_file, sweep=[0]))
+    ds = dtree["sweep_0"].to_dataset().sortby("azimuth")
+    first = int(ds.time.values.argmin())
+    time = ds.time.dt.floor("s").values.copy()
+    # a single first ray, so that a1gate does not depend on how ties sort
+    time[first] -= np.timedelta64(1, "s")
+    dtree["sweep_0"] = xr.DataTree(ds.assign_coords(time=("azimuth", time)))
+    path = tmp_path / "spread.h5"
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
+    with h5py.File(path) as h5:
+        how = h5["dataset1/how"].attrs
         mid = (how["startazT"] + how["stopazT"]) / 2
-    np.testing.assert_array_equal(np.isnan(mid), nat)
-    true = (ds.time.values - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
-    np.testing.assert_allclose(mid[~nat], true[~nat], rtol=0, atol=2)
+    assert (np.diff(np.roll(mid, -first)) > 0).all()
 
 
 def test_write_odim_one_ray_time(odim_file, tmp_path, closing):
@@ -1067,8 +1085,35 @@ def test_write_odim_one_ray_time(odim_file, tmp_path, closing):
     dtree["sweep_0"] = xr.DataTree(ds.assign_coords(time=time))
     path = tmp_path / "one.h5"
     xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
+    true = (ds.time.values[0] - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
     with h5py.File(path) as h5:
-        assert np.isfinite(h5["dataset1/how"].attrs["startazT"]).sum() == 1
+        for name in ["startazT", "stopazT"]:
+            value = h5["dataset1/how"].attrs[name]
+            np.testing.assert_allclose(
+                value[np.isfinite(value)], [true], rtol=0, atol=1e-3
+            )
+
+
+def test_write_odim_nat_times_two_sweeps(odim_file, tmp_path, closing):
+    dtree = closing(open_odim_datatree(odim_file, sweep=[0, 1]))
+    ds0 = dtree["sweep_0"].to_dataset()
+    ds1 = dtree["sweep_1"].to_dataset()
+    ds0 = ds0.assign_coords(time=ds0.time.where(ds0.azimuth < 180))
+    dtree["sweep_0"] = xr.DataTree(ds0)
+    dtree["sweep_1"] = xr.DataTree(ds1.assign_coords(time=ds1.time.where(False)))
+    path = tmp_path / "two.h5"
+    with pytest.raises(ValueError, match="sweep_1: to_odim needs ray times"):
+        xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+    assert not path.exists()
+
+    dtree["sweep_1"] = xr.DataTree(ds1)
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
+    dtree2 = closing(open_odim_datatree(path))
+    # the root time coverage spans both sweeps
+    times = np.hstack([ds0.time.values, ds1.time.values])
+    times = times[~np.isnat(times)]
+    assert dtree2["time_coverage_start"] == f"{str(times.min())[:19]}Z"
+    assert dtree2["time_coverage_end"] == f"{str(times.max())[:19]}Z"
 
 
 def test_write_odim_all_nat_times(odim_file, tmp_path, closing):
