@@ -758,6 +758,9 @@ def _calculate_angle_res(dim):
     # Todo: currently 0.05 is working in most cases
     #  make this robust or parameterisable
     angle_diff_wanted = angle_diff[:-1][angle_diff2 < 0.05]
+    if not angle_diff_wanted.size:
+        # irregular spacing, no resolution to report
+        return None
     return np.round(np.nanmean(angle_diff_wanted), decimals=2)
 
 
@@ -786,7 +789,8 @@ def get_azimuth_attrs(azi=None):
             a1gate = np.argsort(np.argsort(azi))[0]
             az_attrs["a1gate"] = a1gate
             angle_res = _calculate_angle_res(azi)
-            az_attrs["angle_res"] = angle_res
+            if angle_res is not None:
+                az_attrs["angle_res"] = angle_res
     return az_attrs
 
 

@@ -7,6 +7,7 @@
 import os
 import subprocess
 import sys
+import warnings
 
 import numpy as np
 import pytest
@@ -172,6 +173,16 @@ def test_get_azimuth_dataarray():
     # provide constant value and number of rays
     azi = model.get_azimuth_dataarray(1.0, nrays=360)
     assert np.unique(azi) == [1.0]
+
+
+def test_azimuth_attrs_irregular_spacing():
+    # no two consecutive steps agree, so there is no angle resolution
+    azimuth = np.array([0.0, 1.0, 3.0, 3.5, 6.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        attrs = model.get_azimuth_dataarray(azimuth).attrs
+    assert "angle_res" not in attrs
+    assert attrs["a1gate"] == 0
 
 
 def test_get_elevation_dataarray():
