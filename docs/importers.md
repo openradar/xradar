@@ -73,6 +73,12 @@ for all sweeps. To get the values of one sweep, select that sweep:
 dtree = xd.open_datatree(filename, sweep=4, optional_groups=True)
 ```
 
+### Nyquist velocity and unambiguous range
+
+NEXRAD Level II gives ``nyquist_velocity`` and ``unambiguous_range`` per ray, as
+CfRadial defines them. Other readers with one or both of them (ODIM_H5, GAMIC,
+IMD) give one value per sweep; CfRadial1 files keep the dimensions of the file.
+
 ## CfRadial1
 
 ### CfRadial1BackendEntrypoint
@@ -286,8 +292,12 @@ with wanted group (eg. ``0``). Depending on the used backend kwargs several
 more functions are applied on that {py:class}`xarray:xarray.Dataset`.
 
 Each sweep carries the ``nyquist_velocity`` (m s-1) and ``unambiguous_range``
-(meters) of the elevation cut, read from the radial data block (MSG_31) or the
-digital radar data header (MSG_1).
+(meters) of every ray, read from the radial data block (MSG_31) or the digital
+radar data header (MSG_1). Both are along the ray dimension, as in CfRadial,
+because the PRF can change between azimuth sectors of one sweep. Use e.g.
+``ds.nyquist_velocity.max()`` for a single value.
+``select_sweep_dataset_vars(..., optional_metadata=True)`` and
+``resample_coord`` no longer carry them; select them by name.
 
 One NEXRAD elevation cut can record reflectivity, radial velocity and spectrum
 width on different range grids. The reader puts moments with the same first
