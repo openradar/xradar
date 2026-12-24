@@ -79,7 +79,7 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
         options as needed by above filter
     """
     # todo: check bottom-up/top-down rhi
-    dim0 = "elevation" if source.sweep_mode == "rhi" else "azimuth"
+    dim0 = "elevation" if "elevation" in source.dims else "azimuth"
 
     # only assume as radar moments when dimensions fit
     keys = [key for key, val in source.items() if {dim0, "range"} == set(val.dims)]
@@ -179,7 +179,8 @@ def to_odim(
         attributes by the ODIM reader (``wmo__id``, ``node``, ``site_name``,
         ``wmo__originating_centre``, ``wmo__wsi``).
     optional_how : boolean
-        True to include optional how attributes, defaults to False
+        True to include optional how attributes, defaults to False. They are
+        always written for an RHI, its ray angles are stored nowhere else.
     compression : str
         Compression filter name, defaults to "gzip".
     compression_opts : compression strategy
@@ -210,7 +211,7 @@ def to_odim(
                 f"{grp}: to_odim needs decoded times (datetime64), got "
                 f"{ds.time.dtype}. Open the file with decode_times=True."
             )
-        dim0 = "elevation" if ds.sweep_mode == "rhi" else "azimuth"
+        dim0 = "elevation" if "elevation" in ds.dims else "azimuth"
         has_moments |= any({dim0, "range"} == set(var.dims) for var in ds.values())
     if not has_moments:
         raise ValueError(
@@ -233,7 +234,9 @@ def to_odim(
     # what group, object, version, date, time, source, mandatory
     # p. 10 f
     what = {}
-    if len(grps) > 1:
+    if all("elevation" in dtree[grp].dims for grp in grps):
+        what["object"] = "ELEV"  # only for files with nothing but RHI sweeps
+    elif len(grps) > 1:
         what["object"] = "PVOL"
     else:
         what["object"] = "SCAN"
@@ -261,7 +264,7 @@ def to_odim(
     ds_list = [f"dataset{i + 1}" for i in range(len(grps))]
     for idx in range(len(ds_list)):
         ds = dtree[grps[idx]].to_dataset(inherit="all_coords")
-        dim0 = "elevation" if ds.sweep_mode == "rhi" else "azimuth"
+        dim0 = "elevation" if "elevation" in ds.dims else "azimuth"
         # astype("O") below only gives int for nanoseconds (#658)
         ds = ds.assign_coords(time=ds.time.astype("datetime64[ns]"))
 
@@ -280,7 +283,7 @@ def to_odim(
         else:
             start = dt.datetime.fromtimestamp(np.rint(t[0].astype("O") / 1e9), dt.UTC)
             end = dt.datetime.fromtimestamp(np.rint(t[-1].astype("O") / 1e9), dt.UTC)
-        ds_what["product"] = "SCAN"
+        ds_what["product"] = "RHI" if dim0 == "elevation" else "SCAN"
         ds_what["startdate"] = start.strftime("%Y%m%d")
         ds_what["starttime"] = start.strftime("%H%M%S")
         ds_what["enddate"] = end.strftime("%Y%m%d")
@@ -292,8 +295,9 @@ def to_odim(
         rscale = ds.range.values[1] / 1.0 - ds.range.values[0]
         rstart = (ds.range.values[0] - rscale / 2.0) / 1000.0
         a1gate = np.argsort(ds.sortby(dim0).time.values)[0]
+        fixed_angle = "az_angle" if dim0 == "elevation" else "elangle"
         ds_where = {
-            "elangle": ds["sweep_fixed_angle"].values,
+            fixed_angle: ds["sweep_fixed_angle"].values,
             "nbins": ds.range.shape[0],
             "rstart": rstart,
             "rscale": rscale,
@@ -327,7 +331,8 @@ def to_odim(
         sweep_number = ds.sweep_number + 1
 
         ds_how = {}
-        if optional_how:
+        # the ray angles of an RHI are only in the how group, so always write it
+        if optional_how or dim0 == "elevation":
             optional = {
                 "scan_index": sweep_number,
                 "scan_count": len(grps),
@@ -339,6 +344,11 @@ def to_odim(
                 "stopelA": elout + diffe,
             }
             ds_how.update(optional)
+        if dim0 == "elevation":
+            # the azimuth is fixed: no ray width from its jitter
+            ds_how.update(startazA=azout, stopazA=azout)
+            # names of the ray times of an RHI, readers often only know the above
+            ds_how.update(startelT=tout - difft, stopelT=tout + difft)
         _write_odim(ds_how, h5_ds_how)
 
         # write moments
