@@ -284,3 +284,14 @@ def test_validate_global_attrs_valid_and_invalid_cases():
     # test invalid case for a value mismatch
     with pytest.raises(ValueError, match="allowed values are"):
         model.validate_global_attrs({"platform_is_mobile": "maybe"})
+
+
+def test_azimuth_attrs_irregular_angles_have_no_angle_res(recwarn):
+    # every step differs from the next by more than 0.05 deg: nothing to average
+    azi = np.array([0.17, 1.005, 2.148, 3.5, 5.2, 7.31])
+    attrs = model.get_azimuth_attrs(azi)
+    assert "angle_res" not in attrs
+    assert "a1gate" in attrs
+    assert not [w for w in recwarn if "Mean of empty slice" in str(w.message)]
+    # regular angles still get it
+    assert model.get_azimuth_attrs(np.arange(0.5, 360, 1.0))["angle_res"] == 1.0
