@@ -588,21 +588,23 @@ def test_to_cfradial2_keeps_optional_sweep_metadata(
     xd.io.to_cfradial2(source, outfile)
     result = closing(xd.open_datatree(outfile, engine="cfradial2", ray_dim=ray_dim))
 
-    expected = source["sweep_0"].to_dataset().sortby("time")
-    actual = result["sweep_0"].to_dataset().sortby("time")
-    assert names == set(expected) & xd.model.optional_sweep_metadata_vars
-    assert names == set(actual) & xd.model.optional_sweep_metadata_vars
-    for name in names:
-        # the only one here that CfRadial2 defines per sweep
-        dims = () if name == "rays_angle_resolution" else actual["time"].dims
-        assert actual[name].dims == dims
-        assert actual[name].dtype == expected[name].dtype
-        assert actual[name].attrs == expected[name].attrs
-        np.testing.assert_array_equal(
-            actual[name], np.broadcast_to(expected[name], actual[name].shape)
-        )
-    # not CfRadial2 sweep variables
-    assert not {"r_calib_index", "measured_transmit_power_h"} & set(actual)
+    assert list(result.match("sweep_*")) == list(source.match("sweep_*"))
+    for sweep in source.match("sweep_*"):
+        expected = source[sweep].to_dataset().sortby("time")
+        actual = result[sweep].to_dataset().sortby("time")
+        assert names == set(expected) & xd.model.optional_sweep_metadata_vars
+        assert names == set(actual) & xd.model.optional_sweep_metadata_vars
+        for name in names:
+            # the only one here that CfRadial2 defines per sweep
+            dims = () if name == "rays_angle_resolution" else actual["time"].dims
+            assert actual[name].dims == dims
+            assert actual[name].dtype == expected[name].dtype
+            assert actual[name].attrs == expected[name].attrs
+            np.testing.assert_array_equal(
+                actual[name], np.broadcast_to(expected[name], actual[name].shape)
+            )
+        # not CfRadial2 sweep variables
+        assert not {"r_calib_index", "measured_transmit_power_h"} & set(actual)
 
 
 def test_to_cfradial2_metadata_name_is_dimension(odim_file, tmp_path, closing):

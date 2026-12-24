@@ -153,7 +153,7 @@ def to_cfradial2(
             )
             # one value per sweep: the standard has it on every ray
             per_ray = {
-                name: ds[name].variable.set_dims({"time": ds.sizes["time"]})
+                name: ds[name].variable.set_dims(ds["time"].sizes)
                 for name in _PER_RAY_METADATA_VARS & set(ds.variables)
                 if ds[name].ndim == 0
             }
