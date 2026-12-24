@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: NEXRAD Level 2 ``nyquist_velocity`` and ``unambiguous_range`` are per ray (along the ray dimension) in every sweep, as CfRadial defines them; the value of the first ray was used for the whole sweep, which is wrong when the PRF changes by azimuth sector. This breaks code that expects a scalar: ``float(ds.nyquist_velocity)`` no longer works, use e.g. ``ds.nyquist_velocity.max()`` or ``ds.nyquist_velocity.isel(azimuth=0)``. ``select_sweep_dataset_vars(..., optional_metadata=True)`` and ``resample_coord`` no longer carry them; select them by name ({issue}`642`, {pull}`663`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` keeps the ``what/undetect`` of ODIM and GAMIC sources instead of writing the dtype maximum: the readers now also keep ``_Undetect`` in the encoding of the moment, where ``to_odim`` reads it ({issue}`693`, {pull}`694`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes integer variables such as the int64 ``gate_id`` without an ``OverflowError``; for int64 and uint64 the default ``undetect``/``nodata`` is the largest double the type holds ({issue}`681`, {pull}`692`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes the root ``what/date`` and ``what/time`` from ``time_coverage_start``, the time was taken from ``time_coverage_end`` ({issue}`672`, {pull}`678`) by [@aladinor](https://github.com/aladinor)
