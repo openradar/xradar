@@ -1186,6 +1186,12 @@ def determine_cfradial2_sweep_variables(obj, optional, dim0):
 
 
 def conform_cfradial2_sweep_group(obj, optional, dim0=None, sort=True, keep=()):
+    """Reduce a sweep to its CfRadial2 variables, with ``time`` as ray dimension.
+
+    ``keep`` names further variables to keep. A name that is also a dimension of
+    the sweep (e.g. ``prt``) is not kept: xarray would take the variable as the
+    index of that dimension.
+    """
     if dim0 is None:
         # handling first dimension
         # ``astype(str)`` fails for numpy 2 ``StringDType`` (zarr v3), so read the
@@ -1198,7 +1204,8 @@ def conform_cfradial2_sweep_group(obj, optional, dim0=None, sort=True, keep=()):
             dim0 = "time"
             assert dim0 in obj.dims
 
-    keep_vars = determine_cfradial2_sweep_variables(obj, optional, dim0) | set(keep)
+    keep_vars = determine_cfradial2_sweep_variables(obj, optional, dim0)
+    keep_vars |= set(keep) - set(obj.dims)
     # calculate variables to remove and remove them
     var = set(obj.data_vars)
     var |= set(obj.coords)
