@@ -1408,3 +1408,48 @@ def test_build_groups_dict_metadata_from_sweep_attributes(monkeypatch):
     # the noise differs between the sweeps: it is left out, the others are not
     assert "noise_hc" not in calib
     assert not groups["/sweep_0"].attrs
+
+
+@pytest.mark.parametrize(
+    "rounding, expected",
+    [
+        ("nearest", "2021-10-11T22:36:03Z"),
+        ("floor", "2021-10-11T22:36:02Z"),
+        ("ceil", "2021-10-11T22:36:03Z"),
+    ],
+)
+def test_format_zulu_rounding(rounding, expected):
+    dt = np.datetime64("2021-10-11T22:36:02.711999893", "ns")
+    assert util.format_zulu(dt, rounding) == expected
+    # a whole second stays as it is
+    whole = np.datetime64("2021-10-11T22:36:02", "ns")
+    assert util.format_zulu(whole, rounding) == "2021-10-11T22:36:02Z"
+    # before the epoch the integer division still rounds towards minus infinity
+    early = np.datetime64("1969-12-31T23:59:58.500", "ns")
+    assert util.format_zulu(early, "floor") == "1969-12-31T23:59:58Z"
+    assert util.format_zulu(early, "ceil") == "1969-12-31T23:59:59Z"
+    with pytest.raises(ValueError, match="rounding must be"):
+        util.format_zulu(dt, "up")
+
+
+def test_create_volume_time_coverage_covers_the_data(file_store, closing):
+    # start rounded up and end rounded down left out the data (#722)
+    filename = file_store.fetch(
+        "cfrad.20211011_223602.712_to_20211011_223612.091_DOW8_RHI.nc"
+    )
+    tree = closing(xd.open_datatree(filename, engine="cfradial1"))
+    volume = util.create_volume([tree])
+    times = volume["sweep_0"].time.values
+    assert volume["time_coverage_start"].item() == "2021-10-11T22:36:02Z"
+    assert volume["time_coverage_end"].item() == "2021-10-11T22:36:13Z"
+    start = np.datetime64(volume["time_coverage_start"].item().rstrip("Z"))
+    end = np.datetime64(volume["time_coverage_end"].item().rstrip("Z"))
+    assert start <= times.min() and times.max() <= end
+
+    # the returned values as filters keep the sweep
+    again = util.create_volume(
+        [tree],
+        time_coverage_start=start.astype("datetime64[us]").item(),
+        time_coverage_end=end.astype("datetime64[us]").item(),
+    )
+    assert list(again.children) == list(volume.children)
