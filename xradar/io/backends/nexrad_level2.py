@@ -2792,20 +2792,21 @@ def open_sweeps_as_dict(
             group_ds.encoding["engine"] = "nexradlevel2"
 
             # handle duplicates and reindex
-            # For incomplete sweeps in pad mode, auto-detect angle parameters
-            # and force angle reindex even without reindex_coord["angle"]
+            # Incomplete sweeps are padded to the full circle, also without
+            # reindex_coord["angle"]
             if decode_coords and sweep_idx in incomplete_sweeps:
-                angle_params = util.extract_angle_parameters(group_ds)
                 # use the nominal azimuth spacing of the sweep (MSG_31
-                # azimuth_resolution), the measured one is jittery (#396)
+                # azimuth_resolution), the measured one is jittery (#396) and
+                # a single ray has none (#675)
                 angle_res = angle_resolution.get(sweep_idx)
                 if angle_res is None:
+                    angle_params = util.extract_angle_parameters(group_ds)
                     angle_res = float(angle_params["angle_res"])
                 reindex_kwargs = {
-                    "start_angle": angle_params["start_angle"],
-                    "stop_angle": angle_params["stop_angle"],
+                    "start_angle": 0,
+                    "stop_angle": 360,
                     "angle_res": angle_res,
-                    "direction": angle_params["direction"],
+                    "direction": 1,
                 }
                 ignored = (
                     " The given reindex_coord['angle'] is not used for this sweep."

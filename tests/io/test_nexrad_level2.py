@@ -3804,6 +3804,35 @@ class TestRealChunkFiles:
             dtree = xd.open_datatree(chunk_bytes, engine="nexradlevel2", sweep=[1])
         assert dtree["sweep_1"].sizes["azimuth"] == 720
 
+    @pytest.mark.parametrize("opener", [xarray.open_datatree, xd.open_datatree])
+    def test_partial_chunks_pad_single_ray(self, nexrad_chunks_klot, opener):
+        """A cut with a single ray is padded like any other (#675)."""
+        chunks = [f.read_bytes() for f in nexrad_chunks_klot[:8]]
+        # keep only the first radial message of the second cut
+        block = bz2.decompress(chunks[7][4:])
+        size = int.from_bytes(block[12:14], "big")  # in halfwords
+        record = bz2.compress(block[: 12 + 2 * size])
+        chunks[7] = len(record).to_bytes(4, "big") + record
+        ray = xarray.open_dataset(
+            b"".join(chunks), engine="nexradlevel2", group="sweep_1"
+        ).isel(azimuth=0)
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            dtree = opener(chunks, engine="nexradlevel2", incomplete_sweep="pad")
+        assert [x.filename for x in w] == [__file__]
+        assert "sweep_1 is incomplete and is padded" in str(w[0].message)
+
+        assert list(dtree.children) == ["sweep_0", "sweep_1"]
+        ds = dtree["sweep_1"].to_dataset()
+        np.testing.assert_array_equal(ds.azimuth, np.arange(0.25, 360, 0.5))
+        idx = int(ray.azimuth // 0.5)
+        np.testing.assert_array_equal(ds.DBZH[idx], ray.DBZH)
+        assert ds.DBZH.drop_isel(azimuth=idx).isnull().all()
+        # one ray has no rate to extrapolate the times of the others
+        assert (ds.time == ray.time).all()
+        assert (ds.elevation == ray.elevation).all()
+
     @pytest.mark.parametrize(
         "mode, message", [("drop", "Dropped"), ("pad", "is padded")]
     )

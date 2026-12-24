@@ -667,6 +667,10 @@ def _ipol_time(da, dim0, a1gate=0, direction=1):
     # drop NaT from selection for creation of interpolator
     da_sel = da_sel.dropna(dim0)
 
+    # one time has no rate to interpolate with, it is used for all rays
+    if da_sel.size == 1:
+        return da.fillna(da_sel.values[0])
+
     # setup interpolator
     ipol = interpolate.interp1d(
         da_sel[dim0].values,
@@ -705,7 +709,8 @@ def ipol_time(ds, *, a1gate_idx=None, direction=None, **kwargs):
     Returns
     -------
     ds : xarray.Dataset
-        Dataset with interpolated/extrapolated timesteps.
+        Dataset with interpolated/extrapolated timesteps. If only one ray has a
+        time, all rays get that time.
     """
     # get first dim and sort to get common state
     dim0 = get_primary_angle(ds)
