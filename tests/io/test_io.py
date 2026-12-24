@@ -794,6 +794,66 @@ def test_write_odim_gamic_undetect(gamic_file, temp_file, closing):
     assert set(_odim_nodata_undetect(temp_file).values()) == {(0, 0)}
 
 
+@pytest.mark.parametrize(
+    "file_fixture, open_datatree",
+    [
+        ("odim_file3", open_odim_datatree),
+        ("gamic_file", open_gamic_datatree),
+        ("nexradlevel2_file", open_nexradlevel2_datatree),
+    ],
+)
+def test_write_odim_raw_tree(file_fixture, open_datatree, request, temp_file, closing):
+    # with mask_and_scale=False the scaling is in the attributes (#696)
+    filename = request.getfixturevalue(file_fixture)
+    raw = closing(open_datatree(filename, sweep=[0], mask_and_scale=False))
+    xradar.io.to_odim(raw, temp_file, source="NOD:xxxxx")
+    expected = closing(open_datatree(filename, sweep=[0]))["sweep_0"]
+    actual = closing(open_odim_datatree(temp_file, reindex_angle=False))["sweep_0"]
+    for name, var in expected.data_vars.items():
+        if "range" in var.dims:
+            # float32 scaling of GAMIC against the float64 of ODIM
+            np.testing.assert_allclose(
+                actual[name].sortby("azimuth"), var.sortby("azimuth"), atol=1e-5
+            )
+
+
+def test_write_odim_raw_tree_stored_values(odim_file3, temp_file, closing):
+    # same integers and scaling as in the source file, not only same values (#696)
+    raw = closing(open_odim_datatree(odim_file3, sweep=[0], mask_and_scale=False))
+    xradar.io.to_odim(raw, temp_file, source="NOD:xxxxx")
+    with h5py.File(odim_file3) as src, h5py.File(temp_file) as out:
+        for name in ["data1", "data2", "data3"]:
+            expected = src[f"dataset1/{name}"]
+            actual = out[f"dataset1/{name}"]
+            assert actual["data"].dtype == expected["data"].dtype
+            np.testing.assert_array_equal(actual["data"], expected["data"])
+            for key in ["quantity", "gain", "offset", "nodata", "undetect"]:
+                assert actual["what"].attrs[key] == expected["what"].attrs[key]
+
+
+def test_write_odim_manual_decode_cf(odim_file3, temp_file, closing):
+    # decode_cf moves the CF attributes to the encoding (#696)
+    raw = closing(open_odim_datatree(odim_file3, sweep=[0], mask_and_scale=False))
+    raw["sweep_0"] = xr.DataTree(xr.decode_cf(raw["sweep_0"].to_dataset()))
+    xradar.io.to_odim(raw, temp_file, source="NOD:xxxxx")
+    expected = closing(open_odim_datatree(odim_file3, sweep=[0]))["sweep_0"]
+    actual = closing(open_odim_datatree(temp_file, reindex_angle=False))["sweep_0"]
+    for name in ["DBZH", "DBTH", "VRADH"]:
+        np.testing.assert_allclose(
+            actual[name].sortby("azimuth"), expected[name].sortby("azimuth")
+        )
+
+
+def test_write_odim_decoded_ignores_attrs(odim_file3, temp_file, closing):
+    # the encoding of a decoded moment wins over scaling attributes (#696)
+    dtree = closing(open_odim_datatree(odim_file3, sweep=[0]))
+    dtree["sweep_0"]["DBZH"].attrs.update(scale_factor=2.0, add_offset=1.0)
+    xradar.io.to_odim(dtree, temp_file, source="NOD:xxxxx")
+    with h5py.File(temp_file) as h5:
+        what = h5["dataset1/data1/what"].attrs
+        assert (what["gain"], what["offset"]) == (0.5, -40.0)
+
+
 def test_write_odim_integer_moment(file_store, temp_file, closing):
     # int64 ``gate_id`` without ``_Undetect``, its default must fit the dtype
     filename = file_store.fetch("gucxprecipradarcmacppiS2.c1.20220314.021559.nc")

@@ -36,6 +36,7 @@ import sys
 
 import h5py
 import numpy as np
+import xarray as xr
 
 from ..backends.odim import _ODIM_SOURCE_TO_GLOBAL_ATTRS, ODIM_TO_FM301_NAMES
 
@@ -89,6 +90,10 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
     for idx in data_idx:
         value = source[keys[idx]]
         h5_data = destination.create_group(data_list[idx])
+        # undecoded (mask_and_scale=False): the scaling is still in the attributes
+        cf_keys = {"scale_factor", "add_offset", "_FillValue"}
+        if cf_keys & value.attrs.keys() and not cf_keys & value.encoding.keys():
+            value = xr.decode_cf(value.to_dataset())[value.name]
         enc = value.encoding
         dtype = np.dtype(enc.get("dtype", value.dtype))
 
@@ -184,6 +189,13 @@ def to_odim(
         Compression filter name, defaults to "gzip".
     compression_opts : compression strategy
         options as needed by above filter, defaults to 6
+
+    Notes
+    -----
+    A variable with ``scale_factor``, ``add_offset`` or ``_FillValue`` in its
+    attributes (and none of them in its encoding) is taken as packed, as xarray
+    does on writing. After decoding by hand, remove these attributes or decode
+    with :func:`xarray.decode_cf` instead.
     """
     root = dtree["/"]
 
