@@ -1408,3 +1408,45 @@ def test_build_groups_dict_metadata_from_sweep_attributes(monkeypatch):
     # the noise differs between the sweeps: it is left out, the others are not
     assert "noise_hc" not in calib
     assert not groups["/sweep_0"].attrs
+
+
+def _sweep_with_per_ray_metadata():
+    ds = _full_sweep()
+    ray = ds.azimuth.dims
+    return ds.assign(
+        nyquist_velocity=(ray, np.full(ds.azimuth.size, 24.0)),
+        unambiguous_range=(ray, np.full(ds.azimuth.size, 120e3)),
+        prt_ratio=1.5,
+        # per ray, but not sweep metadata
+        not_metadata=(ray, np.arange(ds.azimuth.size, dtype="float64")),
+        # sweep metadata, but not along the rays
+        prt_sequence=(("prt", "azimuth"), np.ones((2, ds.azimuth.size))),
+    )
+
+
+def test_select_sweep_dataset_vars_optional_metadata_per_ray():
+    # optional metadata along the ray dimension was dropped without a warning (#664)
+    ds = _sweep_with_per_ray_metadata()
+    ray_vars = {"nyquist_velocity", "unambiguous_range"}
+
+    out = util.select_sweep_dataset_vars(ds, ["DBZH"], optional_metadata=True)
+    assert ray_vars | {"prt_ratio"} <= set(out.data_vars)
+    xr.testing.assert_identical(out.nyquist_velocity, ds.nyquist_velocity)
+    assert not {"not_metadata", "prt_sequence"} & set(out.data_vars)
+
+    out = util.select_sweep_dataset_vars(ds, ["DBZH"])
+    assert not ray_vars & set(out.data_vars)
+    assert "prt_ratio" not in out
+
+    assert ray_vars <= set(util.get_sweep_metadata_vars(ds, optional=True))
+    assert not ray_vars & set(util.get_sweep_metadata_vars(ds))
+
+
+def test_resample_coord_per_ray_metadata():
+    # per-ray metadata has no value for the rays of the new grid: left out,
+    # the scalar metadata is kept
+    ds = _sweep_with_per_ray_metadata().drop_vars(["not_metadata", "prt_sequence"])
+    out = util.resample_coord(ds, 1.2, 1000.0)
+    assert not {"nyquist_velocity", "unambiguous_range"} & set(out.data_vars)
+    xr.testing.assert_identical(out.prt_ratio, ds.prt_ratio)
+    assert out.sizes["azimuth"] == ds.sizes["azimuth"] // 2

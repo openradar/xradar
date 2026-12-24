@@ -51,7 +51,11 @@ import numpy as np
 import xarray as xr
 from scipy import interpolate
 
-from .model import required_sweep_metadata_vars, sweep_dataset_vars
+from .model import (
+    optional_sweep_metadata_vars,
+    required_sweep_metadata_vars,
+    sweep_dataset_vars,
+)
 
 
 def has_import(pkg_name):
@@ -1041,18 +1045,28 @@ def get_sweep_metadata_vars(sweep, optional=False):
     sweep : xarray.Dataset
         radar sweep dataset following WMO conventions
     optional : boolean
-        true to return also optional metadata
+        true to return also optional metadata, which includes the optional
+        sweep metadata along the ray dimension (e.g. ``nyquist_velocity`` and
+        ``unambiguous_range`` of NEXRAD Level 2 and CfRadial1 files)
 
     Returns
     -------
-    metadata_vars : dict
-        Dictionary of DataArray objects corresponding to metadata variables
+    metadata_vars : list of str
+        Names of the metadata variables
     """
 
     metadata_vars = [x for x in sweep.data_vars if sweep[x].ndim == 0]
 
     if optional is False:
         metadata_vars = [x for x in metadata_vars if x in required_sweep_metadata_vars]
+    else:
+        # optional metadata with one value per ray
+        metadata_vars += [
+            x
+            for x in sweep.data_vars
+            if x in optional_sweep_metadata_vars
+            and sweep[x].dims in {("azimuth",), ("elevation",), ("time",)}
+        ]
 
     return metadata_vars
 
@@ -1181,6 +1195,9 @@ def resample_coord(sweep, angle_res=None, range_res=None, keep_start=True):
     -------
     sweep_out : xarray.Dataset
         Resampled sweep with the metadata variables of *sweep* unchanged.
+        Optional metadata along the ray dimension (e.g. ``nyquist_velocity``
+        of NEXRAD Level 2) is left out, it has no value for the rays of the
+        new grid.
 
     Raises
     ------
@@ -1276,8 +1293,10 @@ def resample_coord(sweep, angle_res=None, range_res=None, keep_start=True):
 
     sweep_new = xr.merge(sweep_new, compat="override")
 
+    # per-ray metadata does not fit the coarser grid, only the scalars are kept
     for var in get_sweep_metadata_vars(sweep, optional=True):
-        sweep_new[var] = sweep[var]
+        if sweep[var].ndim == 0:
+            sweep_new[var] = sweep[var]
 
     return sweep_new
 
