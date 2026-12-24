@@ -804,3 +804,23 @@ def test_furuno_store_radar_parameters():
         "half_power_beam_width_v": 2.76
     }
     assert params({}) == {}
+
+
+def test_furuno_obsmode_for_name_without_mode(furuno_scn_file, tmp_path, closing):
+    # the keyword was only used for bytes and file-like objects (#734)
+    path = tmp_path / "volume"
+    with gzip.open(furuno_scn_file) as src:
+        path.write_bytes(src.read())
+    with pytest.raises(TypeError, match="Unknown Furuno Observation Mode: None"):
+        xd.open_datatree(path, engine="furuno")
+    dtree = closing(xd.open_datatree(path, engine="furuno", obsmode=1))
+    expected = closing(xd.open_datatree(furuno_scn_file, engine="furuno"))
+    assert list(dtree.children) == list(expected.children)
+    np.testing.assert_array_equal(
+        dtree["sweep_0"]["DBZH"].values, expected["sweep_0"]["DBZH"].values
+    )
+    assert "azimuth" in dtree["sweep_0"].dims
+
+    # RHI mode for the same data puts the rays on elevation
+    rhi = closing(xd.open_datatree(path, engine="furuno", obsmode=2))
+    assert "elevation" in rhi["sweep_0"].dims

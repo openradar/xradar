@@ -492,7 +492,8 @@ class FurunoFile:
                     )
                 obs_mode = self._obsmode
             else:
-                pass
+                # a name without mode hint: the keyword gives the mode (#734)
+                obs_mode = self._obsmode
         else:
             obs_mode = self.header["observation_mode"]
         if obs_mode in [1, 3, 4]:
@@ -923,8 +924,10 @@ class FurunoBackendEntrypoint(BackendEntrypoint):
 
 _FURUNO_PARAMS_DOC = """
     obsmode : int or None, optional
-        Override the file's observation-mode flag (rare; only needed for
-        files written by older firmware). Defaults to ``None``.
+        Observation mode of the file: ``1`` for PPI or ``2`` for RHI sweeps.
+        Needed for SCN files whose name has none of ``.scn``, ``.sppi`` and
+        ``.rhi`` (the mode is taken from the name), and for bytes and file-like
+        objects. Defaults to ``None``.
 """
 
 FurunoBackendEntrypoint.open_groups_as_dict.__doc__ = _compose_docstring(
