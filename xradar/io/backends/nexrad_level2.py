@@ -1154,6 +1154,17 @@ class NEXRADLevel2File(NEXRADRecordFile):
                                 block_header[k] = v
                         sweep["msg_31_data_header"] = block_header
                         _msg_31_data_header.append(sweep)
+                # unambiguous range and nyquist velocity can change within a sweep
+                # (sector PRFs): MSG_1 has them in its header, MSG_31 in the RAD
+                # block of each ray
+                if msg_type == 31:
+                    self.rh.pos = msg_31_header["block_pointer_3"] + 12 + LEN_MSG_HEADER
+                    buf = self._rh.read(RAD_PER_RAY.size, width=1)
+                    if buf[:4].tobytes() == b"RRAD" and len(buf) == RAD_PER_RAY.size:
+                        (
+                            msg_31_header["unambig_range"],
+                            msg_31_header["nyquist_vel"],
+                        ) = RAD_PER_RAY.unpack(buf)
                 sweep_msg_31_header.append(msg_31_header)
                 if status in [2, 4]:
                     # 2 - end of elevation
@@ -1813,6 +1824,8 @@ RADIAL_DATA_BLOCK = OrderedDict(
 LEN_RADIAL_DATA_BLOCK = struct.calcsize(
     _get_fmt_string(RADIAL_DATA_BLOCK, byte_order=">")
 )
+# only unambig_range (6-7) and nyquist_vel (16-17), read for every ray
+RAD_PER_RAY = struct.Struct(">6xh8xh")
 
 DATA_BLOCK_CONSTANT_IDENTIFIERS = OrderedDict(
     [
@@ -2124,15 +2137,15 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
         else:
             fixed_angle = elevation[0]
 
-        # nyquist velocity and unambiguous range, constant over the sweep
-        # MSG_31 RAD block (Table XVII-H) or MSG_1 header (Table III)
+        # nyquist velocity and unambiguous range of each ray (see get_data_header),
         # scaled by 0.01 m s-1 and 0.1 km
-        rad = self.ds.get("sweep_constant_data", {}).get("RAD", msg_31_header[0])
-        nyquist = rad.get("nyquist_vel", 0) / 100.0
-        unambiguous_range = rad.get("unambig_range", 0) * 100.0
+        nyquist = np.array([ms.get("nyquist_vel", 0) for ms in msg_31_header]) / 100.0
+        unambiguous_range = (
+            np.array([ms.get("unambig_range", 0) for ms in msg_31_header]) * 100.0
+        )
         # surveillance-only MSG_1 cuts carry zero values
-        nyquist = nyquist if nyquist > 0 else np.nan
-        unambiguous_range = unambiguous_range if unambiguous_range > 0 else np.nan
+        nyquist[nyquist <= 0] = np.nan
+        unambiguous_range[unambiguous_range <= 0] = np.nan
 
         coords = {
             "azimuth": Variable((dim,), azimuth, get_azimuth_attrs(), encoding),
@@ -2147,9 +2160,9 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
             "prt_mode": Variable((), prt_mode),
             "follow_mode": Variable((), follow_mode),
             "sweep_fixed_angle": Variable((), fixed_angle),
-            "nyquist_velocity": Variable((), nyquist, get_nyquist_velocity_attrs()),
+            "nyquist_velocity": Variable((dim,), nyquist, get_nyquist_velocity_attrs()),
             "unambiguous_range": Variable(
-                (), unambiguous_range, get_unambiguous_range_attrs()
+                (dim,), unambiguous_range, get_unambiguous_range_attrs()
             ),
         }
 
@@ -2798,20 +2811,21 @@ def open_sweeps_as_dict(
             group_ds.encoding["engine"] = "nexradlevel2"
 
             # handle duplicates and reindex
-            # For incomplete sweeps in pad mode, auto-detect angle parameters
-            # and force angle reindex even without reindex_coord["angle"]
+            # Incomplete sweeps are padded to the full circle, also without
+            # reindex_coord["angle"]
             if decode_coords and sweep_idx in incomplete_sweeps:
-                angle_params = util.extract_angle_parameters(group_ds)
                 # use the nominal azimuth spacing of the sweep (MSG_31
-                # azimuth_resolution), the measured one is jittery (#396)
+                # azimuth_resolution), the measured one is jittery (#396) and
+                # a single ray has none (#675)
                 angle_res = angle_resolution.get(sweep_idx)
                 if angle_res is None:
+                    angle_params = util.extract_angle_parameters(group_ds)
                     angle_res = float(angle_params["angle_res"])
                 reindex_kwargs = {
-                    "start_angle": angle_params["start_angle"],
-                    "stop_angle": angle_params["stop_angle"],
+                    "start_angle": 0,
+                    "stop_angle": 360,
                     "angle_res": angle_res,
-                    "direction": angle_params["direction"],
+                    "direction": 1,
                 }
                 ignored = (
                     " The given reindex_coord['angle'] is not used for this sweep."
