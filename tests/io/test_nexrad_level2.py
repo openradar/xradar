@@ -4033,6 +4033,32 @@ def test_open_nexradlevel2_datatree_filelike_all_sweeps(nexradlevel2_file):
     )
 
 
+def test_open_nexradlevel2_datatree_filelike_not_copied(nexradlevel2_file):
+    # xarray deep-copies the lazy variables with all they refer to (#707)
+    class CountingBytesIO(io.BytesIO):
+        copies = 0
+
+        def __deepcopy__(self, memo):
+            CountingBytesIO.copies += 1
+            return self
+
+    filelike = CountingBytesIO(Path(nexradlevel2_file).read_bytes())
+    dtree = open_nexradlevel2_datatree(filelike, sweep=[0, 1])
+    assert CountingBytesIO.copies == 0
+    assert "source" not in dtree["sweep_0"]["DBZH"].encoding
+
+    expected = open_nexradlevel2_datatree(nexradlevel2_file, sweep=[0])
+    assert expected["sweep_0"]["DBZH"].encoding["source"] == nexradlevel2_file
+
+    # an open file cannot be deep-copied at all; the data can be loaded after
+    # it is closed
+    with open(nexradlevel2_file, "rb") as f:
+        dtree = open_nexradlevel2_datatree(f, sweep=[0])
+    xarray.testing.assert_identical(
+        dtree["sweep_0"].dataset, expected["sweep_0"].dataset
+    )
+
+
 class _Unseekable(io.RawIOBase):
     # pipe-like stream: seek() raises io.UnsupportedOperation
     def __init__(self, data):

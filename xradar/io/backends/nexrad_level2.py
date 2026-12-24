@@ -258,6 +258,17 @@ CODE1 = {"fmt": "B"}
 CODE2 = {"fmt": "H"}
 
 
+def _read_filelike(fileobj):
+    """Read a file-like object from its start, if it is seekable."""
+    # rewind, the same file-like can be opened more than once
+    try:
+        fileobj.seek(0)
+    except (AttributeError, OSError):
+        # no seek (e.g. sockets) or not seekable (e.g. pipes)
+        pass
+    return fileobj.read()
+
+
 class NEXRADFile:
     """
     Class for accessing data in a NEXRAD (WSR-88D) Level II file.
@@ -304,14 +315,7 @@ class NEXRADFile:
         if isinstance(filename, (bytes, bytearray)):
             self._fh = np.frombuffer(filename, dtype=np.uint8)
         elif hasattr(filename, "read"):  # file-like object
-            # rewind, the same file-like is read again for every sweep
-            try:
-                filename.seek(0)
-            except (AttributeError, OSError):
-                # no seek (e.g. sockets) or not seekable (e.g. pipes)
-                pass
-            file_bytes = filename.read()
-            self._fh = np.frombuffer(file_bytes, dtype=np.uint8)
+            self._fh = np.frombuffer(_read_filelike(filename), dtype=np.uint8)
         elif isinstance(filename, (str, os.PathLike)):
             self._fp = open(filename, "rb")
             self._fh = np.memmap(self._fp.name, mode=mode)
@@ -1937,6 +1941,10 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
     ):
         if lock is None:
             lock = NEXRADL2_LOCK
+        if hasattr(filename, "read"):
+            # xarray deep-copies the lazy arrays with everything they refer to:
+            # this copies a file-like object every time, but never bytes
+            filename = _read_filelike(filename)
         manager = CachingFileManager(
             NEXRADLevel2File, filename, mode=mode, kwargs=kwargs
         )
@@ -2026,7 +2034,10 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
 
         array = NexradLevel2ArrayWrapper(self, name, var)
         data = indexing.LazilyOuterIndexedArray(array)
-        encoding = {"group": self._sweep_number, "source": self._filename}
+        encoding = {"group": self._sweep_number}
+        # paths only, like xarray: not the content of the file
+        if isinstance(self._filename, (str, os.PathLike)):
+            encoding["source"] = self._filename
 
         mname = nexrad_mapping.get(name, name)
         mapping = sweep_vars_mapping.get(mname, {})
