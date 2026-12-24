@@ -1019,26 +1019,45 @@ def test_write_odim_nat_times(odim_file, tmp_path, closing):
     np.testing.assert_array_equal(np.isnat(time2), nat)
     diff = (time2[~nat] - ds.time.values[~nat]) / np.timedelta64(1, "s")
     np.testing.assert_allclose(diff, 0, atol=1e-3)
+    # the root time coverage skips NaT, so the file can be written again
+    start = str(ds.time.values[~nat].min())[:19]
+    assert dtree2["time_coverage_start"] == f"{start}Z"
+    end = str(ds.time.values[~nat].max())[:19]
+    assert dtree2["time_coverage_end"] == f"{end}Z"
+    path2 = tmp_path / "again.h5"
+    xradar.io.to_odim(dtree2, path2, source="NOD:xxxxx")
+    with h5py.File(path2) as h5:
+        what = h5["what"].attrs
+        date_time = what["date"].decode() + what["time"].decode()
+    assert date_time == start.replace("-", "").replace("T", "").replace(":", "")
 
 
-def test_write_odim_nat_repeated_times(odim_file, tmp_path, closing):
-    # 1 s times are spread over the timed rays only, not the whole circle (#671)
+@pytest.mark.parametrize(
+    "missing",
+    [[(100, 160), (290, 310)], [(180, 360)]],  # positions in scan order
+    ids=["middle", "end"],
+)
+def test_write_odim_nat_repeated_times(odim_file, tmp_path, closing, missing):
+    # 1 s times, each timed ray keeps its place in the scan (#671)
     dtree = closing(open_odim_datatree(odim_file, sweep=[0]))
     ds = dtree["sweep_0"].to_dataset().sortby("azimuth")
-    time = ds.time.dt.floor("s").where(ds.azimuth < 180)
+    first = int(ds.time.values.argmin())
+    time = ds.time.dt.floor("s").values.copy()
     # a single first ray, so that a1gate does not depend on how ties sort
-    time.values[0] -= np.timedelta64(1, "s")
-    dtree["sweep_0"] = xr.DataTree(ds.assign_coords(time=time))
-    path = tmp_path / "sector.h5"
+    time[first] -= np.timedelta64(1, "s")
+    pos = (np.arange(360) - first) % 360
+    for start, stop in missing:
+        time[(pos >= start) & (pos < stop)] = np.datetime64("NaT", "ns")
+    dtree["sweep_0"] = xr.DataTree(ds.assign_coords(time=("azimuth", time)))
+    path = tmp_path / "gaps.h5"
     xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
-    nat = np.isnat(time.values)
+    nat = np.isnat(time)
     with h5py.File(path) as h5:
         how = h5["dataset1/how"].attrs
-        np.testing.assert_array_equal(np.isnan(how["startazT"]), nat)
-        np.testing.assert_array_equal(np.isnan(how["stopazT"]), nat)
-        written = np.nanmax(how["stopazT"]) - np.nanmin(how["startazT"])
-    span = np.ptp(time.values[~nat]) / np.timedelta64(1, "s")
-    np.testing.assert_allclose(written, span, atol=1)
+        mid = (how["startazT"] + how["stopazT"]) / 2
+    np.testing.assert_array_equal(np.isnan(mid), nat)
+    true = (ds.time.values - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
+    np.testing.assert_allclose(mid[~nat], true[~nat], rtol=0, atol=2)
 
 
 def test_write_odim_one_ray_time(odim_file, tmp_path, closing):

@@ -317,10 +317,10 @@ def to_odim(
 
         # handle non-uniform times (eg. only second-resolution)
         if np.count_nonzero(np.diff(tout_sorted)) < (len(tout_sorted) - 1):
-            tout[valid] = np.roll(
-                np.linspace(tout_sorted[0], tout_sorted[-1], len(tout_sorted)),
-                np.count_nonzero(valid[:a1gate]),
-            )
+            # one step per ray in scan order, so rays without time keep their slot
+            pos = (np.arange(len(tout))[valid] - a1gate) % len(tout)
+            ramp = np.linspace(tout_sorted[0], tout_sorted[-1], pos.max() + 1)
+            tout[valid] = ramp[pos]
             tout_sorted = np.sort(tout[valid])
 
         halft = np.diff(tout_sorted) / 2.0
