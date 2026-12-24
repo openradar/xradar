@@ -90,6 +90,7 @@ from .common import (
     _open_sweeps,
     _read_head,
     _resolve_sweeps,
+    _source_encoding,
     _validate_ray_dim,
 )
 
@@ -4295,10 +4296,7 @@ class IrisStore(_ManagedStoreMixin, AbstractDataStore):
         dim = self.root.first_dimension
 
         data = indexing.LazilyOuterIndexedArray(IrisArrayWrapper(self, name, var))
-        encoding = {"group": self._group}
-        # paths only, like xarray: not the content of the file
-        if isinstance(self._filename, (str, os.PathLike)):
-            encoding["source"] = self._filename
+        encoding = {"group": self._group, **_source_encoding(self._filename)}
 
         if mname is None:
             mname = iris_mapping.get(name, name)

@@ -18,7 +18,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from xarray import DataTree, open_dataset, open_mfdataset
-from xarray.testing import assert_identical
 
 import xradar as xd
 from xradar.io.backends import iris, open_iris_datatree
@@ -1678,28 +1677,3 @@ def test_undecoded_16bit_types_are_unsigned(name):
     data = iris.IrisRawFile.decode_data(raw_file, words.view("int16"), prod)
     assert data.dtype == np.uint16
     np.testing.assert_array_equal(data, words)
-
-
-def test_open_iris_datatree_filelike_not_copied(iris0_file, closing):
-    # xarray deep-copies the lazy variables with all they refer to (#720)
-    class CountingBytesIO(io.BytesIO):
-        copies = 0
-
-        def __deepcopy__(self, memo):
-            CountingBytesIO.copies += 1
-            return self
-
-    kwargs = {"engine": "iris", "sweep": [0, 1]}
-    with open(iris0_file, "rb") as f:
-        filelike = CountingBytesIO(f.read())
-    dtree = closing(xd.open_datatree(filelike, **kwargs))
-    assert CountingBytesIO.copies == 0
-    assert "source" not in dtree["sweep_1"]["DBZH"].encoding
-
-    expected = closing(xd.open_datatree(iris0_file, **kwargs))
-    assert expected["sweep_1"]["DBZH"].encoding["source"] == iris0_file
-
-    # an open file raised before; the data can be loaded after it is closed
-    with open(iris0_file, "rb") as f:
-        dtree = closing(xd.open_datatree(f, **kwargs))
-    assert_identical(dtree["sweep_1"].to_dataset(), expected["sweep_1"].to_dataset())

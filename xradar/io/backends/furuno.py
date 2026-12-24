@@ -42,7 +42,6 @@ import datetime as dt
 import gzip
 import io
 import math
-import os
 import struct
 from collections import OrderedDict
 
@@ -97,6 +96,7 @@ from .common import (
     _open_sweeps,
     _read_head,
     _resolve_single_sweep,
+    _source_encoding,
     _unpack_dictionary,
     _validate_ray_dim,
 )
@@ -609,10 +609,7 @@ class FurunoStore(_ManagedStoreMixin, AbstractDataStore):
         dim = self.root.first_dimension
 
         data = indexing.LazilyOuterIndexedArray(FurunoArrayWrapper(var))
-        encoding = {"group": self._group}
-        # paths only, like xarray: not the content of the file
-        if isinstance(self._filename, (str, os.PathLike)):
-            encoding["source"] = self._filename
+        encoding = {"group": self._group, **_source_encoding(self._filename)}
         if name == "PHIDP":
             add_offset = 360 * -32768 / 65535
             scale_factor = 360 / 65535

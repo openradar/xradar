@@ -733,6 +733,9 @@ def _as_bytes(source):
     xarray deep-copies the lazy variables with all they refer to, which copies a
     file-like object every time, but never bytes (#720).
     """
+    if isinstance(source, os.PathLike):
+        # py.path.local has a read() too: it is a path, not a file-like object
+        return os.fspath(source) if hasattr(source, "read") else source
     if hasattr(source, "read"):
         # rewind, the object may have been read before
         try:
@@ -746,6 +749,11 @@ def _as_bytes(source):
     if isinstance(source, bytearray):
         return bytes(source)
     return source
+
+
+def _source_encoding(filename):
+    """``source`` encoding: paths only, like xarray, not the content of the file."""
+    return {"source": filename} if isinstance(filename, (str, os.PathLike)) else {}
 
 
 def _open_sweeps(open_sweep, sweeps):
