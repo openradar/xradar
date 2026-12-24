@@ -123,3 +123,24 @@ def test_to_cfradial1_after_map_over_sweeps_where(file_store, tmp_path, closing)
     xd.io.to_cfradial1(filtered, outfile)
     reopened = closing(xd.io.open_cfradial1_datatree(outfile))
     assert "sweep_0" in reopened
+
+
+@pytest.mark.parametrize("sweep", [2, [5, 2], ["sweep_5", "sweep_2"], "sweep_3"])
+def test_to_cfradial2_sweep_root_lists_returned_sweeps(cfradial1_file, closing, sweep):
+    # the root listed all sweeps of the dataset (#733)
+    with xr.open_dataset(cfradial1_file) as ds:
+        dtree = closing(xd.transform.to_cfradial2(ds, sweep=sweep))
+    names = [name for name in dtree.children if name.startswith("sweep_")]
+    assert len(names) == len([sweep] if isinstance(sweep, (int, str)) else sweep)
+    assert dtree["sweep_group_name"].values.tolist() == names
+    assert dtree["sweep_fixed_angle"].values.tolist() == [
+        dtree[name]["sweep_fixed_angle"].item() for name in names
+    ]
+
+
+def test_to_cfradial2_without_sweep_lists_all_sweeps(cfradial1_file, closing):
+    with xr.open_dataset(cfradial1_file) as ds:
+        dtree = closing(xd.transform.to_cfradial2(ds))
+    names = [name for name in dtree.children if name.startswith("sweep_")]
+    assert len(names) == 9
+    assert dtree["sweep_group_name"].values.tolist() == names
