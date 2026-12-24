@@ -1375,6 +1375,12 @@ def create_volume(
         root_ds["time_coverage_end"] = time_coverage_end.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     root_ds.attrs["volume_number"] = volume_number
+    # the variable is the one CfRadial2 and FM301 define, keep dtype and attributes
+    old = root_ds.get("volume_number")
+    root_ds["volume_number"] = xr.DataArray(
+        volume_number if old is None else old.dtype.type(volume_number),
+        attrs={} if old is None else old.attrs,
+    )
 
     # Step 7: Assemble final tree
     volume = xr.DataTree(root_ds, name="root")

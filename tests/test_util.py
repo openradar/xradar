@@ -1408,3 +1408,17 @@ def test_build_groups_dict_metadata_from_sweep_attributes(monkeypatch):
     # the noise differs between the sweeps: it is left out, the others are not
     assert "noise_hc" not in calib
     assert not groups["/sweep_0"].attrs
+
+
+def test_create_volume_volume_number_variable(imd_file, closing):
+    # the root variable and the root attribute hold the same volume number (#702)
+    tree = closing(xd.io.open_imd_datatree(imd_file))
+    assert int(tree["volume_number"]) == 0
+    volume = util.create_volume([tree], volume_number=7)
+    assert volume.attrs["volume_number"] == 7
+    assert int(volume["volume_number"]) == 7
+    assert volume["volume_number"].dtype == tree["volume_number"].dtype
+    # the default is unchanged
+    assert int(util.create_volume([tree])["volume_number"]) == 0
+    # the input tree is not modified
+    assert int(tree["volume_number"]) == 0
