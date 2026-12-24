@@ -820,3 +820,18 @@ def test_cfradial1_string_variables_are_decoded(odim_file, temp_file):
         assert tree["sweep_0"]["prt_mode"].values == "not_set"
     with xr.open_dataset(temp_file, engine="cfradial1", group="sweep_0") as ds:
         assert ds["follow_mode"].values == "not_set"
+
+
+@pytest.mark.parametrize("dtype", ["int32", "float32", "float64"])
+def test_cfradial1_root_sweep_group_name_ignores_sweep_number_dtype(
+    tmp_path, closing, dtype
+):
+    # a float sweep_number gave "sweep_0.0", not the name of the group (#732)
+    ds, _, _ = _ragged_cfradial1_dataset()
+    ds["sweep_number"] = ds.sweep_number.astype(dtype)
+    path = tmp_path / "sweep_number.nc"
+    ds.to_netcdf(path, engine="netcdf4")
+    dtree = closing(xd.open_datatree(path, engine="cfradial1"))
+    names = [name for name in dtree.children if name.startswith("sweep_")]
+    assert names == ["sweep_0", "sweep_1"]
+    assert dtree["sweep_group_name"].values.tolist() == names
