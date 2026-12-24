@@ -1408,3 +1408,26 @@ def test_build_groups_dict_metadata_from_sweep_attributes(monkeypatch):
     # the noise differs between the sweeps: it is left out, the others are not
     assert "noise_hc" not in calib
     assert not groups["/sweep_0"].attrs
+
+
+def test_create_volume_nat_ray_times(imd_file, closing):
+    # rays without time do not set the time coverage (#721)
+    tree = closing(xd.io.open_imd_datatree(imd_file))
+    ds = tree["sweep_0"].to_dataset()
+    expected = util.create_volume([tree])
+    time = ds.time.values.copy()
+    time[:5] = np.datetime64("NaT", "ns")
+    tree["sweep_0"]["time"] = ds.time.copy(data=time)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        volume = util.create_volume([tree])
+    for name in ("time_coverage_start", "time_coverage_end"):
+        assert volume[name].item().startswith("20")
+    assert volume["time_coverage_end"] == expected["time_coverage_end"]
+
+    # a sweep without any ray time has no time to place it in the volume
+    nat = np.full(time.shape, np.datetime64("NaT", "ns"))
+    tree["sweep_0"]["time"] = ds.time.copy(data=nat)
+    with pytest.raises(ValueError, match="all ray times of sweep_0 are NaT"):
+        util.create_volume([tree])
