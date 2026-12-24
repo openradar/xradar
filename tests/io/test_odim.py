@@ -618,3 +618,9 @@ def test_odim_how_value_missing_in_one_dataset(odim_how_file, closing):
     # the radar constant H differs between the datasets: left out
     assert "radar_constant_h" not in calib
     assert "radar_constant_h" in messages
+
+
+def test_open_odim_without_ni(odim_file2, closing):
+    # the file has no how/NI: no nyquist_velocity instead of an object None
+    dtree = closing(xd.open_datatree(odim_file2, engine="odim", sweep=[0]))
+    assert "nyquist_velocity" not in dtree["sweep_0"].dataset
