@@ -2,7 +2,7 @@
 
 ## Development (unreleased)
 
-* FIX: opening a NEXRAD Level II volume from a file-like object reads it into one buffer shared by all sweeps, it was copied again for every moment of every sweep. Files opened with ``open(path, "rb")`` work now, they raised a ``TypeError``. The ``source`` encoding of the moments is now set for paths only, not to the file-like object or bytes ({issue}`707`, {pull}`719`) by [@aladinor](https://github.com/aladinor)
+* FIX: opening a NEXRAD Level II volume from a file-like object reads it into one buffer shared by all sweeps, it was copied again for every moment of every sweep. Files opened with ``open(path, "rb")``, streams that cannot be rewound and ``bytearray`` work now, they raised an error. The ``source`` encoding of the moments is now set for paths only, not to the file-like object or bytes ({issue}`707`, {pull}`719`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` keeps the ``what/undetect`` of ODIM and GAMIC sources instead of writing the dtype maximum: the readers now also keep ``_Undetect`` in the encoding of the moment, where ``to_odim`` reads it ({issue}`693`, {pull}`694`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes integer variables such as the int64 ``gate_id`` without an ``OverflowError``; for int64 and uint64 the default ``undetect``/``nodata`` is the largest double the type holds ({issue}`681`, {pull}`692`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes the root ``what/date`` and ``what/time`` from ``time_coverage_start``, the time was taken from ``time_coverage_end`` ({issue}`672`, {pull}`678`) by [@aladinor](https://github.com/aladinor)
