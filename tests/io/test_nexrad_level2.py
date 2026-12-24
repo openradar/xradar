@@ -3653,6 +3653,27 @@ class TestRealChunkFiles:
             dtree = xd.open_datatree(chunk_bytes, engine="nexradlevel2", sweep=[1])
         assert dtree["sweep_1"].sizes["azimuth"] == 720
 
+    def test_partial_chunks_pad_with_cftime(self, nexrad_chunks_klot):
+        """cftime times are padded like datetime64 ones (#703)."""
+        cftime = pytest.importorskip("cftime")
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:8]]
+        kwargs = {"engine": "nexradlevel2", "incomplete_sweep": "pad", "sweep": [1]}
+        coder = xarray.coders.CFDatetimeCoder(use_cftime=True)
+        with pytest.warns(UserWarning, match="is incomplete and is padded"):
+            expected = xarray.open_datatree(chunk_bytes, **kwargs)
+            dtree = xarray.open_datatree(chunk_bytes, decode_times=coder, **kwargs)
+        ds = dtree["sweep_1"].to_dataset()
+        assert ds.sizes["azimuth"] == 720
+        assert ds.time.dtype == object
+        assert not ds.time.isnull().any()
+        # the same instants as without cftime (the decoding differs by microseconds)
+        micros = cftime.date2num(
+            ds.time.values, "microseconds since 1970-01-01", "standard"
+        )
+        expected_us = expected["sweep_1"].to_dataset().time.values
+        expected_us = expected_us.astype("datetime64[us]").astype("int64")
+        np.testing.assert_allclose(micros, expected_us, atol=1000)
+
     @pytest.mark.parametrize(
         "mode, message", [("drop", "Dropped"), ("pad", "is padded")]
     )

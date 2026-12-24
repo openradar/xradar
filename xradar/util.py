@@ -687,6 +687,34 @@ def _ipol_time(da, dim0, a1gate=0, direction=1):
     return da.where(da.notnull(), interpolated)
 
 
+def _ipol_time_cftime(ds, **kwargs):
+    """``ipol_time`` for times of cftime objects (``np.isnan`` does not take them).
+
+    The times are converted to ``datetime64[us]``, interpolated, and converted
+    back to cftime objects of the same calendar.
+    """
+    import cftime
+
+    dim0 = get_primary_angle(ds)
+    values = ds.time.values
+    missing = xr.DataArray(values, dims=ds.time.dims).isnull().values
+    # nothing to do, or no time to interpolate from
+    if not missing.any() or missing.all():
+        return ds
+
+    calendar = values[~missing][0].calendar
+    units = "microseconds since 1970-01-01 00:00:00"
+    numbers = np.full(values.shape, np.iinfo("int64").min, dtype="int64")  # NaT
+    numbers[~missing] = cftime.date2num(values[~missing], units, calendar)
+    ds_dt64 = ds.assign({"time": ([dim0], numbers.view("datetime64[us]"))})
+
+    out = ipol_time(ds_dt64, **kwargs)
+
+    ints = out.time.values.astype("datetime64[us]").astype("int64")
+    times = cftime.num2date(ints, units, calendar, only_use_cftime_datetimes=True)
+    return out.assign({"time": ([dim0], times)})
+
+
 def ipol_time(ds, *, a1gate_idx=None, direction=None, **kwargs):
     """Interpolate/extrapolate missing time steps (NaT).
 
@@ -710,6 +738,10 @@ def ipol_time(ds, *, a1gate_idx=None, direction=None, **kwargs):
     # get first dim and sort to get common state
     dim0 = get_primary_angle(ds)
     ds = ds.sortby(dim0)
+
+    # cftime objects (use_cftime=True): the interpolation needs integer times
+    if ds.time.dtype == object:
+        return _ipol_time_cftime(ds, a1gate_idx=a1gate_idx, direction=direction)
 
     # return early, if nothing to do
     if not np.isnan(ds.time).any():
