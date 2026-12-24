@@ -36,6 +36,7 @@ import sys
 
 import h5py
 import numpy as np
+import xarray as xr
 
 from ..backends.common import _maybe_decode
 from ..backends.odim import _ODIM_SOURCE_TO_GLOBAL_ATTRS, ODIM_TO_FM301_NAMES
@@ -92,6 +93,10 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
     for idx in data_idx:
         value = source[keys[idx]]
         h5_data = destination.create_group(data_list[idx])
+        # undecoded (mask_and_scale=False): the scaling is still in the attributes
+        cf_keys = {"scale_factor", "add_offset", "_FillValue"}
+        if cf_keys & value.attrs.keys() and not cf_keys & value.encoding.keys():
+            value = xr.decode_cf(value.to_dataset())[value.name]
         enc = value.encoding
         dtype = np.dtype(enc.get("dtype", value.dtype))
 
@@ -188,6 +193,13 @@ def to_odim(
         Compression filter name, defaults to "gzip".
     compression_opts : compression strategy
         options as needed by above filter, defaults to 6
+
+    Notes
+    -----
+    A variable with ``scale_factor``, ``add_offset`` or ``_FillValue`` in its
+    attributes (and none of them in its encoding) is taken as packed, as xarray
+    does on writing. After decoding by hand, remove these attributes or decode
+    with :func:`xarray.decode_cf` instead.
     """
     root = dtree["/"]
 
@@ -213,6 +225,11 @@ def to_odim(
             raise TypeError(
                 f"{grp}: to_odim needs decoded times (datetime64), got "
                 f"{ds.time.dtype}. Open the file with decode_times=True."
+            )
+        if np.isnat(ds.time.values).all():
+            raise ValueError(
+                f"{grp}: to_odim needs ray times, but all are NaT. "
+                "Set the time coordinate or drop the sweep."
             )
         dim0 = "elevation" if "elevation" in ds.dims else "azimuth"
         mode = _maybe_decode(np.asarray(ds.get("sweep_mode", "")).item())
@@ -318,18 +335,25 @@ def to_odim(
 
         # how group, p. 14 ff.
         h5_ds_how = h5_dataset.create_group("how")
-        tout = [tx.astype("O") / 1e9 for tx in ds.sortby(dim0).time.values]
-        tout_sorted = sorted(tout)
+        # seconds since 1970, NaN for rays without time (#671)
+        tout = ds.sortby(dim0).time.values - np.datetime64(0, "ns")
+        tout = tout / np.timedelta64(1, "s")
+        valid = ~np.isnan(tout)
+        tout_sorted = np.sort(tout[valid])
 
-        # handle non-uniform times (eg. only second-resolution)
-        if np.count_nonzero(np.diff(tout_sorted)) < (len(tout_sorted) - 1):
+        # handle non-uniform times (eg. only second-resolution); not with NaT rays,
+        # the spreading needs the first ray and a complete scan
+        if valid.all() and np.count_nonzero(np.diff(tout_sorted)) < (
+            len(tout_sorted) - 1
+        ):
             tout = np.roll(
                 np.linspace(tout_sorted[0], tout_sorted[-1], len(tout)), a1gate
             )
-            tout_sorted = sorted(tout)
+            tout_sorted = np.sort(tout)
 
-        difft = np.diff(tout_sorted) / 2.0
-        difft = np.insert(difft, 0, difft[0])
+        halft = np.diff(tout_sorted) / 2.0
+        difft = np.zeros(len(tout))
+        difft[valid] = np.insert(halft, 0, halft[0] if halft.size else 0.0)
         azout = ds.sortby(dim0).azimuth
         diffa = np.diff(azout) / 2.0
         diffa = np.insert(diffa, 0, diffa[0])
