@@ -786,3 +786,22 @@ def test_cfradial2_to_odim_date(file_store, tmp_path):
         xd.io.to_odim(tree, outfile, source="NOD:spol")
     with h5py.File(outfile) as h5:
         assert h5["what"].attrs["date"] == b"20080604"
+
+
+@pytest.mark.parametrize("mode", ["rhi", "manual_rhi", "elevation_surveillance"])
+def test_cfradial2_elevation_modes_have_elevation_ray_dim(
+    file_store, tmp_path, closing, mode
+):
+    # the ray dimension of ray_dim="auto" follows the mode like in CfRadial1 (#723)
+    filename = file_store.fetch(
+        "cfrad.20211011_223602.712_to_20211011_223612.091_DOW8_RHI.nc"
+    )
+    source = closing(xd.open_datatree(filename, engine="cfradial1"))
+    source["sweep_0"]["sweep_mode"] = xr.DataArray(mode)
+    path = tmp_path / "rhi.nc"
+    xd.io.to_cfradial2(source, path)
+    dtree = closing(xd.open_datatree(path, engine="cfradial2", ray_dim="auto"))
+    ds = dtree["sweep_0"].to_dataset()
+    assert ds.sweep_mode == mode
+    assert "elevation" in ds.dims
+    assert "azimuth" not in ds.dims

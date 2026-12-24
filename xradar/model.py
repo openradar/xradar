@@ -831,6 +831,9 @@ def get_nyquist_velocity_attrs(units="m s-1"):
 #: The per-moment ``coordinates`` attribute every reader writes.
 MOMENT_COORDINATES = "elevation azimuth range latitude longitude altitude time"
 
+#: sweep modes whose rays are along ``elevation`` at a fixed azimuth
+ELEVATION_SWEEP_MODES = ("rhi", "manual_rhi", "elevation_surveillance")
+
 
 def _cf_moment_attrs(moment):
     """CF attrs of a known moment, in the fixed order of ``moment_attrs``;
@@ -1193,7 +1196,7 @@ def conform_cfradial2_sweep_group(obj, optional, dim0=None, sort=True):
         sweep_mode = obj.sweep_mode.load().values.item()
         if isinstance(sweep_mode, bytes):
             sweep_mode = sweep_mode.decode()
-        dim0 = "elevation" if sweep_mode == "rhi" else "azimuth"
+        dim0 = "elevation" if sweep_mode in ELEVATION_SWEEP_MODES else "azimuth"
         if dim0 not in obj.dims:
             dim0 = "time"
             assert dim0 in obj.dims

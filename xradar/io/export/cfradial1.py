@@ -34,6 +34,7 @@ import numpy as np
 import xarray as xr
 
 from ...model import (
+    ELEVATION_SWEEP_MODES,
     georeferencing_correction_subgroup,
     radar_calibration_subgroup,
     radar_parameters_subgroup,
@@ -364,7 +365,7 @@ def _combine_sweeps(dtree, dim0=None, range_geometry="common"):
         if dim0 is None:
             dim0 = (
                 "elevation"
-                if str(sweep_ds.sweep_mode.load().values) == "rhi"
+                if str(sweep_ds.sweep_mode.load().values) in ELEVATION_SWEEP_MODES
                 else "azimuth"
             )
             if dim0 not in sweep_ds.dims:
