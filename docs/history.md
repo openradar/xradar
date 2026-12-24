@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: the ODIM reader reads an RHI dataset as the standard writes it, with the ray angles and times in the ``how`` of the dataset: without ``how/startazA`` the azimuth of all rays is ``where/az_angle`` instead of values from 0 to 360 degrees, the ray times come from ``how/startelT`` and ``how/stopelT`` if present, and ``where/a1gate`` is no longer required, its absence raised a ``KeyError``. PPI sweeps are unchanged ({issue}`725`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` keeps the ``what/undetect`` of ODIM and GAMIC sources instead of writing the dtype maximum: the readers now also keep ``_Undetect`` in the encoding of the moment, where ``to_odim`` reads it ({issue}`693`, {pull}`694`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes integer variables such as the int64 ``gate_id`` without an ``OverflowError``; for int64 and uint64 the default ``undetect``/``nodata`` is the largest double the type holds ({issue}`681`, {pull}`692`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes the root ``what/date`` and ``what/time`` from ``time_coverage_start``, the time was taken from ``time_coverage_end`` ({issue}`672`, {pull}`678`) by [@aladinor](https://github.com/aladinor)
