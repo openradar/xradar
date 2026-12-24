@@ -299,7 +299,7 @@ Appending later cuts does not change these names. Groups with no preceding
 split keep their original cut indices, including gaps in a partial recording.
 Each split or renumbered group carries the original one-based
 ``nexrad_elevation_number`` attribute. The root's ``actual_elevation_cuts``
-counts physical cuts, rather than output groups.
+counts physical cuts, rather than output groups; a restarted cut counts once.
 
 For example, ``xd.open_datatree(filename, engine="nexradlevel2", sweep=4)``
 opens every grid belonging to the zero-based recorded cut 4. The ``sweep``
@@ -394,9 +394,10 @@ dtree = xd.io.open_nexradlevel2_datatree(all_bytes)
 
 When working with partial volumes (not all chunks have arrived yet), the last
 sweep is typically incomplete. A sweep that lost its start-of-elevation or
-end-of-elevation radial is incomplete too, anywhere in the volume. So is the first
-attempt of a cut that the radar restarted. The ``incomplete_sweep`` parameter
-controls how these are handled:
+end-of-elevation radial is incomplete too, and so is the first attempt of a cut
+that the radar restarted. The first cut of the data is not found without its
+start-of-elevation radial. The ``incomplete_sweep`` parameter controls how
+incomplete sweeps are handled:
 
 - ``incomplete_sweep="drop"`` (default): Incomplete sweeps are excluded from
   the DataTree and a warning is emitted. This is the safest option for
