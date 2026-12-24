@@ -460,3 +460,49 @@ def test_uf_open_datatree_unknown_keyword(open_datatree, name, uf_file_1):
     # max_angle selects sweeps of a list of files, not of a single file (#688)
     with pytest.raises(TypeError, match=f"unexpected keyword argument '{name}'"):
         open_datatree(uf_file_1, engine="uf", sweep=[0], **{name: 1})
+
+
+def test_open_uf_datatree_filelike_not_copied(uf_file_2, closing):
+    # xarray deep-copies the lazy variables with all they refer to (#720)
+    class CountingBytesIO(io.BytesIO):
+        copies = 0
+
+        def __deepcopy__(self, memo):
+            CountingBytesIO.copies += 1
+            return self
+
+    kwargs = {"engine": "uf", "sweep": [0, 1]}
+    with open(uf_file_2, "rb") as f:
+        filelike = CountingBytesIO(f.read())
+    dtree = closing(xd.open_datatree(filelike, **kwargs))
+    assert CountingBytesIO.copies == 0
+    assert "source" not in dtree["sweep_1"]["DBTH"].encoding
+
+    expected = closing(xd.open_datatree(uf_file_2, **kwargs))
+    assert expected["sweep_1"]["DBTH"].encoding["source"] == uf_file_2
+
+    # an open file cannot be deep-copied at all; the data can be loaded after
+    # it is closed
+    with open(uf_file_2, "rb") as f:
+        dtree = closing(xd.open_datatree(f, **kwargs))
+    xarray.testing.assert_identical(
+        dtree["sweep_1"].dataset, expected["sweep_1"].dataset
+    )
+
+
+class _Unseekable(io.BytesIO):
+    def seek(self, *args):
+        raise io.UnsupportedOperation("seek")
+
+
+@pytest.mark.parametrize("source", [_Unseekable, bytearray])
+def test_open_uf_datatree_read_once(uf_file_2, source, closing):
+    # the input is read once and kept as bytes (#720)
+    kwargs = {"engine": "uf", "sweep": [0, 1]}
+    with open(uf_file_2, "rb") as f:
+        data = source(f.read())
+    dtree = closing(xd.open_datatree(data, **kwargs))
+    expected = closing(xd.open_datatree(uf_file_2, **kwargs))
+    xarray.testing.assert_identical(
+        dtree["sweep_1"].dataset, expected["sweep_1"].dataset
+    )

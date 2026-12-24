@@ -77,6 +77,7 @@ from .common import (
     SITE_COORDS_PARAM_DOC,
     _apply_reindex_coord,
     _apply_site_as_coords,
+    _as_bytes,
     _build_groups_dict,
     _compose_docstring,
     _deprecate_first_dim,
@@ -4267,6 +4268,7 @@ class IrisStore(_ManagedStoreMixin, AbstractDataStore):
     def open(cls, filename, mode="r", group=None, lock=None, **kwargs):
         if lock is None:
             lock = IRIS_LOCK
+        filename = _as_bytes(filename)
         manager = CachingFileManager(IrisRawFile, filename, mode=mode, kwargs=kwargs)
         return cls(manager, group=group, lock=lock)
 
@@ -4293,7 +4295,10 @@ class IrisStore(_ManagedStoreMixin, AbstractDataStore):
         dim = self.root.first_dimension
 
         data = indexing.LazilyOuterIndexedArray(IrisArrayWrapper(self, name, var))
-        encoding = {"group": self._group, "source": self._filename}
+        encoding = {"group": self._group}
+        # paths only, like xarray: not the content of the file
+        if isinstance(self._filename, (str, os.PathLike)):
+            encoding["source"] = self._filename
 
         if mname is None:
             mname = iris_mapping.get(name, name)
@@ -4551,6 +4556,8 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
         ray_dim = _validate_ray_dim(ray_dim)
 
+        # read a stream once, for the sweep names and for all sweeps
+        filename_or_obj = _as_bytes(filename_or_obj)
         sweeps = _resolve_sweeps(sweep, lambda: _get_iris_group_names(filename_or_obj))
 
         ds_kwargs = dict(

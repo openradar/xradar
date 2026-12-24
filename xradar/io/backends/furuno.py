@@ -42,6 +42,7 @@ import datetime as dt
 import gzip
 import io
 import math
+import os
 import struct
 from collections import OrderedDict
 
@@ -81,6 +82,7 @@ from .common import (
     UINT4,
     _apply_reindex_coord,
     _apply_site_as_coords,
+    _as_bytes,
     _build_groups_dict,
     _calculate_angle_res,
     _compose_docstring,
@@ -476,23 +478,20 @@ class FurunoFile:
     def first_dimension(self):
         obs_mode = None
         if self.version in [3, 103]:
-            # extract mode from filename
-            if ".scn" in self.filename:
-                obs_mode = 1
-            elif ".sppi" in self.filename:
-                obs_mode = 1
-            elif ".rhi" in self.filename:
-                obs_mode = 2
-            elif isinstance(self.filename, io.BytesIO):
+            # extract mode from filename, bytes and file-like objects have none
+            name = self.filename
+            if not isinstance(name, str):
                 if self._obsmode is None:
                     raise ValueError(
-                        "Furuno `observation mode` can't be extracted from `io.BytesIO`. "
-                        "Please use kwarg `obsmode=1` for PPI or `obsmode=2` "
-                        "for RHI sweeps."
+                        "Furuno `observation mode` can't be extracted from bytes or "
+                        "file-like objects. Please use kwarg `obsmode=1` for PPI or "
+                        "`obsmode=2` for RHI sweeps."
                     )
                 obs_mode = self._obsmode
-            else:
-                pass
+            elif ".scn" in name or ".sppi" in name:
+                obs_mode = 1
+            elif ".rhi" in name:
+                obs_mode = 2
         else:
             obs_mode = self.header["observation_mode"]
         if obs_mode in [1, 3, 4]:
@@ -584,6 +583,7 @@ class FurunoStore(_ManagedStoreMixin, AbstractDataStore):
 
     @classmethod
     def open(cls, filename, mode="r", group=None, **kwargs):
+        filename = _as_bytes(filename)
         manager = CachingFileManager(FurunoFile, filename, mode=mode, kwargs=kwargs)
         return cls(manager, group=group)
 
@@ -609,7 +609,10 @@ class FurunoStore(_ManagedStoreMixin, AbstractDataStore):
         dim = self.root.first_dimension
 
         data = indexing.LazilyOuterIndexedArray(FurunoArrayWrapper(var))
-        encoding = {"group": self._group, "source": self._filename}
+        encoding = {"group": self._group}
+        # paths only, like xarray: not the content of the file
+        if isinstance(self._filename, (str, os.PathLike)):
+            encoding["source"] = self._filename
         if name == "PHIDP":
             add_offset = 360 * -32768 / 65535
             scale_factor = 360 / 65535

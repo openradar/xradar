@@ -727,6 +727,27 @@ def _keep_close(new, source):
     return new
 
 
+def _as_bytes(source):
+    """Read a file-like object or a bytearray into bytes, anything else is kept.
+
+    xarray deep-copies the lazy variables with all they refer to, which copies a
+    file-like object every time, but never bytes (#720).
+    """
+    if hasattr(source, "read"):
+        # rewind, the object may have been read before
+        try:
+            source.seek(0)
+        except (AttributeError, OSError):
+            # no seek (e.g. sockets) or not seekable (e.g. pipes)
+            pass
+        data = source.read()
+        # memoryview raises a TypeError for str (text mode)
+        return data if isinstance(data, bytes) else bytes(memoryview(data))
+    if isinstance(source, bytearray):
+        return bytes(source)
+    return source
+
+
 def _open_sweeps(open_sweep, sweeps):
     """Open every sweep with ``open_sweep(sweep)`` and return the datasets.
 

@@ -9,6 +9,7 @@ Ported from wradlib.
 
 import datetime
 import gzip
+import io
 import os
 import shutil
 import struct
@@ -804,3 +805,37 @@ def test_furuno_store_radar_parameters():
         "half_power_beam_width_v": 2.76
     }
     assert params({}) == {}
+
+
+def test_open_furuno_datatree_filelike_not_copied(furuno_scnx_file, closing):
+    # xarray deep-copies the lazy variables with all they refer to (#720)
+    class CountingBytesIO(io.BytesIO):
+        copies = 0
+
+        def __deepcopy__(self, memo):
+            CountingBytesIO.copies += 1
+            return self
+
+    with gzip.open(furuno_scnx_file) as f:
+        filelike = CountingBytesIO(f.read())
+    dtree = closing(xd.open_datatree(filelike, engine="furuno"))
+    assert CountingBytesIO.copies == 0
+    assert "source" not in dtree["sweep_0"]["DBZH"].encoding
+
+    expected = closing(xd.open_datatree(furuno_scnx_file, engine="furuno"))
+    assert expected["sweep_0"]["DBZH"].encoding["source"] == furuno_scnx_file
+
+
+def test_open_furuno_scn_from_bytes(furuno_scn_file, closing):
+    # bytes have no file name to take the observation mode from
+    with gzip.open(furuno_scn_file) as f:
+        data = f.read()
+    with pytest.raises(
+        ValueError, match="Furuno `observation mode` can't be extracted"
+    ):
+        xd.open_datatree(data, engine="furuno")
+    dtree = closing(xd.open_datatree(data, engine="furuno", obsmode=1))
+    expected = closing(xd.open_datatree(furuno_scn_file, engine="furuno"))
+    np.testing.assert_array_equal(
+        dtree["sweep_0"]["DBZH"].values, expected["sweep_0"]["DBZH"].values
+    )
