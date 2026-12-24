@@ -37,9 +37,12 @@ import sys
 import h5py
 import numpy as np
 
+from ..backends.common import _maybe_decode
 from ..backends.odim import _ODIM_SOURCE_TO_GLOBAL_ATTRS, ODIM_TO_FM301_NAMES
 
 FM301_TO_ODIM_NAMES = {v: k for k, v in ODIM_TO_FM301_NAMES.items()}
+
+_RHI_MODES = {"rhi", "manual_rhi", "elevation_surveillance"}
 
 
 def _write_odim(source, destination):
@@ -212,6 +215,13 @@ def to_odim(
                 f"{ds.time.dtype}. Open the file with decode_times=True."
             )
         dim0 = "elevation" if "elevation" in ds.dims else "azimuth"
+        mode = _maybe_decode(np.asarray(ds.get("sweep_mode", "")).item())
+        if mode in _RHI_MODES and "azimuth" in ds.dims:
+            raise ValueError(
+                f"{grp}: to_odim needs the rays of an RHI (sweep_mode {mode!r}) on "
+                "elevation, but they are on azimuth. Swap the dimension first: "
+                'ds.swap_dims(azimuth="elevation").'
+            )
         has_moments |= any({dim0, "range"} == set(var.dims) for var in ds.values())
     if not has_moments:
         raise ValueError(
@@ -323,6 +333,8 @@ def to_odim(
         azout = ds.sortby(dim0).azimuth
         diffa = np.diff(azout) / 2.0
         diffa = np.insert(diffa, 0, diffa[0])
+        if dim0 == "elevation":
+            diffa = 0.0  # the azimuth is fixed: no ray width from its jitter
         elout = ds.sortby(dim0).elevation
         diffe = np.diff(elout) / 2.0
         diffe = np.insert(diffe, 0, diffe[0])
@@ -345,8 +357,6 @@ def to_odim(
             }
             ds_how.update(optional)
         if dim0 == "elevation":
-            # the azimuth is fixed: no ray width from its jitter
-            ds_how.update(startazA=azout, stopazA=azout)
             # names of the ray times of an RHI, readers often only know the above
             ds_how.update(startelT=tout - difft, stopelT=tout + difft)
         _write_odim(ds_how, h5_ds_how)
