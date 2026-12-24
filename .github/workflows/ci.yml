@@ -87,7 +87,7 @@ jobs:
     - name: Upload coverage to Codecov - unit
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
       with:
-        files: ./coverage_unit.xml, ./coverage_file.xml
+        files: ./coverage_unit.xml,./coverage_file.xml
         disable_search: true
         flags: unittests
         env_vars: RUNNER_OS,PYTHON_VERSION
@@ -253,7 +253,7 @@ jobs:
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          files: ./coverage_unit.xml, ./coverage_file.xml
+          files: ./coverage_unit.xml,./coverage_file.xml
           disable_search: true
           flags: unittests
           env_vars: RUNNER_OS,PYTHON_VERSION
