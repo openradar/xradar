@@ -2,7 +2,7 @@
 
 ## Development (unreleased)
 
-* FIX: the CfRadial1 reader subsets the root ``sweep_group_name`` and ``sweep_fixed_angle`` to the sweeps selected with ``sweep=``, they listed all sweeps of the file, also after ``to_cfradial2`` ({issue}`729`) by [@aladinor](https://github.com/aladinor)
+* FIX: the CfRadial1 reader subsets the root ``sweep_group_name`` and ``sweep_fixed_angle`` to the sweeps selected with ``sweep=``, they listed all sweeps of the file, also after ``to_cfradial2`` ({issue}`729`, {pull}`731`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` keeps the ``what/undetect`` of ODIM and GAMIC sources instead of writing the dtype maximum: the readers now also keep ``_Undetect`` in the encoding of the moment, where ``to_odim`` reads it ({issue}`693`, {pull}`694`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes integer variables such as the int64 ``gate_id`` without an ``OverflowError``; for int64 and uint64 the default ``undetect``/``nodata`` is the largest double the type holds ({issue}`681`, {pull}`692`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes the root ``what/date`` and ``what/time`` from ``time_coverage_start``, the time was taken from ``time_coverage_end`` ({issue}`672`, {pull}`678`) by [@aladinor](https://github.com/aladinor)
