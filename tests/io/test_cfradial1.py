@@ -402,9 +402,9 @@ def test_cfradial1_export_range_within_tolerance(cfradial1_file, tmp_path):
         assert out.sizes["range"] == nrange
 
 
-def test_cfradial1_export_single_sweep_keeps_scalars(odim_file3, tmp_path):
+def test_cfradial1_export_single_sweep_keeps_scalars(odim_file, tmp_path):
     # one sweep is not concatenated, its scalars must not get a time dimension
-    dtree = xd.io.open_odim_datatree(odim_file3)
+    dtree = xd.io.open_odim_datatree(odim_file, sweep=[0])
     assert dtree["sweep_0"].dataset.nyquist_velocity.dims == ()
     path = tmp_path / "single_sweep.nc"
     xd.io.to_cfradial1(dtree, path)
