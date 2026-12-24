@@ -4212,6 +4212,33 @@ def test_open_nexradlevel2_datatree_filelike_all_sweeps(nexradlevel2_file):
     )
 
 
+def test_open_nexradlevel2_datatree_filelike_not_copied(nexradlevel2_file, closing):
+    # xarray deep-copies the lazy variables with all they refer to (#707)
+    class CountingBytesIO(io.BytesIO):
+        copies = 0
+
+        def __deepcopy__(self, memo):
+            CountingBytesIO.copies += 1
+            return self
+
+    kwargs = {"engine": "nexradlevel2", "sweep": [0, 1]}
+    filelike = CountingBytesIO(Path(nexradlevel2_file).read_bytes())
+    dtree = closing(xd.open_datatree(filelike, **kwargs))
+    assert CountingBytesIO.copies == 0
+    assert "source" not in dtree["sweep_0"]["DBZH"].encoding
+
+    expected = closing(xd.open_datatree(nexradlevel2_file, **kwargs))
+    assert expected["sweep_0"]["DBZH"].encoding["source"] == nexradlevel2_file
+
+    # an open file cannot be deep-copied at all; the data can be loaded after
+    # it is closed
+    with open(nexradlevel2_file, "rb") as f:
+        dtree = closing(xd.open_datatree(f, **kwargs))
+    xarray.testing.assert_identical(
+        dtree["sweep_0"].dataset, expected["sweep_0"].dataset
+    )
+
+
 class _Unseekable(io.RawIOBase):
     # pipe-like stream: seek() raises io.UnsupportedOperation
     def __init__(self, data):
@@ -4241,6 +4268,30 @@ def test_open_nexradlevel2_filelike_not_seekable(nexradlevel2_file, cls):
     with NEXRADLevel2File(cls(data)) as nex:
         assert nex.volume_header["icao"] == b"KATX"
         assert len(nex.msg_31_data_header) > 0
+
+
+@pytest.mark.parametrize(
+    "source",
+    [_Unseekable, lambda data: _NoSeek(memoryview(data)), bytearray],
+    ids=["unseekable", "memoryview", "bytearray"],
+)
+def test_open_nexradlevel2_datatree_as_bytes(nexradlevel2_file, source, closing):
+    # the input is read once and kept as bytes (#707)
+    kwargs = {"engine": "nexradlevel2", "sweep": 0}
+    data = source(Path(nexradlevel2_file).read_bytes())
+    dtree = closing(xd.open_datatree(data, **kwargs))
+    expected = closing(xd.open_datatree(nexradlevel2_file, **kwargs))
+    xarray.testing.assert_identical(
+        dtree["sweep_0"].dataset, expected["sweep_0"].dataset
+    )
+
+
+def test_open_nexradlevel2_text_filelike(nexradlevel2_file):
+    # the text must not be taken as a path
+    with pytest.raises(TypeError, match="bytes-like object is required"):
+        open_dataset(
+            io.StringIO(nexradlevel2_file), engine="nexradlevel2", group="sweep_0"
+        )
 
 
 def test_open_nexradlevel2_not_an_archive(tmp_path):

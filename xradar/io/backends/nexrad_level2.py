@@ -258,6 +258,23 @@ CODE1 = {"fmt": "B"}
 CODE2 = {"fmt": "H"}
 
 
+def _as_bytes(source):
+    """Read a file-like object or a bytearray into bytes, paths are kept."""
+    if hasattr(source, "read"):
+        # rewind, the same file-like can be opened more than once
+        try:
+            source.seek(0)
+        except (AttributeError, OSError):
+            # no seek (e.g. sockets) or not seekable (e.g. pipes)
+            pass
+        data = source.read()
+        # memoryview raises a TypeError for str (text mode)
+        return data if isinstance(data, bytes) else bytes(memoryview(data))
+    if isinstance(source, bytearray):
+        return bytes(source)
+    return source
+
+
 class NEXRADFile:
     """
     Class for accessing data in a NEXRAD (WSR-88D) Level II file.
@@ -304,14 +321,7 @@ class NEXRADFile:
         if isinstance(filename, (bytes, bytearray)):
             self._fh = np.frombuffer(filename, dtype=np.uint8)
         elif hasattr(filename, "read"):  # file-like object
-            # rewind, the same file-like is read again for every sweep
-            try:
-                filename.seek(0)
-            except (AttributeError, OSError):
-                # no seek (e.g. sockets) or not seekable (e.g. pipes)
-                pass
-            file_bytes = filename.read()
-            self._fh = np.frombuffer(file_bytes, dtype=np.uint8)
+            self._fh = np.frombuffer(_as_bytes(filename), dtype=np.uint8)
         elif isinstance(filename, (str, os.PathLike)):
             self._fp = open(filename, "rb")
             self._fh = np.memmap(self._fp.name, mode=mode)
@@ -1950,6 +1960,9 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
     ):
         if lock is None:
             lock = NEXRADL2_LOCK
+        # xarray deep-copies the lazy arrays with everything they refer to:
+        # this copies a file-like object every time, but never bytes
+        filename = _as_bytes(filename)
         manager = CachingFileManager(
             NEXRADLevel2File, filename, mode=mode, kwargs=kwargs
         )
@@ -2039,7 +2052,10 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
 
         array = NexradLevel2ArrayWrapper(self, name, var)
         data = indexing.LazilyOuterIndexedArray(array)
-        encoding = {"group": self._sweep_number, "source": self._filename}
+        encoding = {"group": self._sweep_number}
+        # paths only, like xarray: not the content of the file
+        if isinstance(self._filename, (str, os.PathLike)):
+            encoding["source"] = self._filename
 
         mname = nexrad_mapping.get(name, name)
         mapping = sweep_vars_mapping.get(mname, {})
@@ -2401,6 +2417,9 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
                     "The first chunk must be the S file (volume scan start) "
                     "which contains the volume header and metadata."
                 )
+        else:
+            # read a stream once, for the metadata and for the sweeps
+            filename_or_obj = _as_bytes(filename_or_obj)
 
         # Single metadata read. Reading incomplete_sweeps triggers
         # data_header parsing and populates nex.data — needed for
