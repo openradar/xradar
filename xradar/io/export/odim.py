@@ -189,6 +189,13 @@ def to_odim(
         Compression filter name, defaults to "gzip".
     compression_opts : compression strategy
         options as needed by above filter, defaults to 6
+
+    Notes
+    -----
+    A variable with ``scale_factor``, ``add_offset`` or ``_FillValue`` in its
+    attributes (and none of them in its encoding) is taken as packed, as xarray
+    does on writing. After decoding by hand, remove these attributes or decode
+    with :func:`xarray.decode_cf` instead.
     """
     root = dtree["/"]
 
