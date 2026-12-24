@@ -30,6 +30,23 @@ def test_cfradial1_dataset_has_close(cfradial1_file):
     ds.close()
 
 
+@pytest.mark.parametrize("sweep", [2, [5, 2], ["sweep_5", "sweep_2"]])
+def test_cfradial1_partial_open_root_sweeps(cfradial1_file, sweep, temp_file, closing):
+    # the root lists the returned sweeps, not all sweeps of the file (#729)
+    dtree = closing(xd.open_datatree(cfradial1_file, engine="cfradial1", sweep=sweep))
+    names = list(dtree.children)
+    assert dtree["sweep_group_name"].values.tolist() == names
+    np.testing.assert_array_equal(
+        dtree["sweep_fixed_angle"],
+        [dtree[name]["sweep_fixed_angle"] for name in names],
+    )
+
+    # a warning about missing sweep groups would be an error
+    xd.io.to_cfradial2(dtree.copy(), temp_file)
+    back = closing(xd.open_datatree(temp_file, engine="cfradial2"))
+    assert list(back.children) == names
+
+
 def test_compare_sweeps(cfradial1_file, temp_file, closing):
     # Open the data tree
     # todo: implement a roundtrip function
@@ -251,6 +268,16 @@ def test_cfradial1_rhi_sweep_dimension(tmp_path, closing):
         dtree = src.xradar.to_cfradial2_datatree()
     assert dtree["sweep_1"].dataset.sweep_mode.item() == "rhi"
     assert "elevation" in dtree["sweep_1"].dataset.dims
+
+
+def test_cfradial1_partial_open_second_sweep(tmp_path, closing):
+    # synthetic file, so this runs without open-radar-data (#729)
+    ds, _, _ = _ragged_cfradial1_dataset()
+    path = tmp_path / "ragged_cfradial1.nc"
+    ds.to_netcdf(path, engine="netcdf4")
+    dtree = closing(xd.open_datatree(path, engine="cfradial1", sweep=[1]))
+    assert dtree["sweep_group_name"].values.tolist() == ["sweep_0"]
+    assert dtree["sweep_fixed_angle"].values.tolist() == [90.0]
 
 
 def test_cfradial1_export_variable_gates_roundtrip(cfradial1n_file, tmp_path, closing):
