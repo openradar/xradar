@@ -621,7 +621,10 @@ def test_odim_how_value_missing_in_one_dataset(odim_how_file, closing):
 
 
 def _write_odim_rhi(path, how=None, where=None):
-    """Write an RHI as in ODIM_H5 2.2 Section 7.4, plus the given attributes."""
+    """Write an RHI as in ODIM_H5 2.2 Section 7.4, plus the given attributes.
+
+    ``None`` leaves an attribute out.
+    """
     nrays, nbins = 6, 4
     elevation = np.arange(nrays) + 0.5
     attrs = {
@@ -647,6 +650,7 @@ def _write_odim_rhi(path, how=None, where=None):
     with h5py.File(path, "w") as f:
         f.attrs["Conventions"] = np.bytes_("ODIM_H5/V2_2")
         for name, values in attrs.items():
+            values = {k: v for k, v in values.items() if v is not None}
             f.require_group(name).attrs.update(values)
         f["dataset1/data1/data"] = np.full((nrays, nbins), 100, "uint8")
 
@@ -703,3 +707,26 @@ def test_open_odim_rhi_ray_times(tmp_path, closing, names):
     _write_odim_rhi(path, how=how, where=dict(a1gate=0))
     ds = closing(xd.open_datatree(path, engine="odim"))["sweep_0"].to_dataset()
     np.testing.assert_allclose(_seconds(ds), 2.25 + 0.5 * np.arange(6), atol=1e-6)
+
+
+@pytest.mark.parametrize("mode", ["rhi", "azimuth_surveillance"])
+def test_open_odim_a1gate(tmp_path, closing, mode):
+    # where/a1gate rotates the times made from the start and end of the dataset
+    path = tmp_path / "a1gate.h5"
+    how, where = {}, dict(a1gate=2)
+    if mode == "azimuth_surveillance":
+        where.update(az_angle=None, elangle=1.0)
+        # the ray times of an RHI are not used for a PPI
+        how = dict(startelT=np.full(6, 1.7e9), stopelT=np.full(6, 1.7e9))
+    _write_odim_rhi(path, how=how, where=where)
+    ds = closing(xd.open_datatree(path, engine="odim"))["sweep_0"].to_dataset()
+    assert ds.sweep_mode == mode
+    np.testing.assert_allclose(_seconds(ds), [4.5, 5.5, 0.5, 1.5, 2.5, 3.5])
+
+
+def test_open_odim_ppi_needs_a1gate(tmp_path):
+    # only an RHI may come without where/a1gate
+    path = tmp_path / "ppi.h5"
+    _write_odim_rhi(path, where=dict(az_angle=None, elangle=1.0))
+    with pytest.raises(KeyError, match="a1gate"):
+        xd.open_datatree(path, engine="odim")
