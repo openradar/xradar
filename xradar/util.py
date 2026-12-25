@@ -48,6 +48,7 @@ import io
 import warnings
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 from scipy import interpolate
 
@@ -667,6 +668,10 @@ def _ipol_time(da, dim0, a1gate=0, direction=1):
     # drop NaT from selection for creation of interpolator
     da_sel = da_sel.dropna(dim0)
 
+    # one time has no rate to interpolate with, it is used for all rays
+    if da_sel.size == 1:
+        return da.fillna(da_sel.values[0])
+
     # setup interpolator
     ipol = interpolate.interp1d(
         da_sel[dim0].values,
@@ -705,7 +710,8 @@ def ipol_time(ds, *, a1gate_idx=None, direction=None, **kwargs):
     Returns
     -------
     ds : xarray.Dataset
-        Dataset with interpolated/extrapolated timesteps.
+        Dataset with interpolated/extrapolated timesteps. If only one ray has a
+        time, all rays get that time.
     """
     # get first dim and sort to get common state
     dim0 = get_primary_angle(ds)
@@ -1303,6 +1309,12 @@ def format_zulu(dt):
     return str(rounded) + "Z"
 
 
+def _time_bound(bound):
+    """Time bound of create_volume as naive UTC."""
+    ts = pd.to_datetime(bound)
+    return ts.tz_convert(None) if ts.tzinfo else ts
+
+
 def create_volume(
     sweeps,
     time_coverage_start=None,
@@ -1313,6 +1325,29 @@ def create_volume(
 ):
     """
     Combine sweeps into a single stacked radar volume with optional time and angle filtering.
+
+    Parameters
+    ----------
+    sweeps : list of xarray.DataTree
+        Trees whose ``sweep_N`` groups are combined, the root metadata is
+        taken from the first one.
+    time_coverage_start : str, numpy.datetime64 or datetime.datetime, optional
+        Keep sweeps which start at or after this time. Naive values are UTC,
+        aware values are converted to UTC, str is ISO 8601.
+    time_coverage_end : str, numpy.datetime64 or datetime.datetime, optional
+        Keep sweeps which end at or before this time, as ``time_coverage_start``.
+    min_angle : float, optional
+        Keep sweeps with a fixed angle of at least this value in degrees.
+    max_angle : float, optional
+        Keep sweeps with a fixed angle of at most this value in degrees.
+    volume_number : int, optional
+        Stored as ``volume_number`` attribute of the root, defaults to 0.
+
+    Returns
+    -------
+    volume : xarray.DataTree
+        Root and the kept sweeps as ``sweep_0``, ``sweep_1``, ... sorted by
+        start time.
     """
 
     # Step 1: Extract (ds, time, angle) tuples
@@ -1330,11 +1365,11 @@ def create_volume(
 
     # Step 2: Filter by time
     if time_coverage_start is not None:
-        t_start = np.datetime64(time_coverage_start)
-        sweep_entries = [entry for entry in sweep_entries if entry[1] >= t_start]
+        t_start = _time_bound(time_coverage_start)
+        sweep_entries = [e for e in sweep_entries if e[1] >= t_start.to_datetime64()]
     if time_coverage_end is not None:
-        t_end = np.datetime64(time_coverage_end)
-        sweep_entries = [entry for entry in sweep_entries if entry[2] <= t_end]
+        t_end = _time_bound(time_coverage_end)
+        sweep_entries = [e for e in sweep_entries if e[2] <= t_end.to_datetime64()]
 
     # Step 3: Filter by angle
     if min_angle is not None:
@@ -1366,13 +1401,11 @@ def create_volume(
     if time_coverage_start is None:
         root_ds["time_coverage_start"] = format_zulu(sweep_entries[0][1])
     else:
-        root_ds["time_coverage_start"] = time_coverage_start.strftime(
-            "%Y-%m-%dT%H:%M:%SZ"
-        )
+        root_ds["time_coverage_start"] = t_start.strftime("%Y-%m-%dT%H:%M:%SZ")
     if time_coverage_end is None:
         root_ds["time_coverage_end"] = format_zulu(sweep_entries[-1][2])
     else:
-        root_ds["time_coverage_end"] = time_coverage_end.strftime("%Y-%m-%dT%H:%M:%SZ")
+        root_ds["time_coverage_end"] = t_end.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     root_ds.attrs["volume_number"] = volume_number
 
