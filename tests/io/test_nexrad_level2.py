@@ -3745,6 +3745,26 @@ class TestRealChunkFiles:
         assert found.shape == expected.shape
         assert (found == expected).all(axis=1).sum() == 600
 
+    def test_missing_end_radial_single_ray(self, nexrad_chunks_klot):
+        """A cut with a single ray before another cut is padded (#643)."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:19]]
+        kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+        intact = xd.open_datatree(chunk_bytes, **kwargs)
+        # keep only the first radial message of the second cut
+        block = bz2.decompress(chunk_bytes[7][4:])
+        size = int.from_bytes(block[12:14], "big")  # in halfwords
+        record = bz2.compress(block[: 12 + 2 * size])
+        chunk_bytes[7:13] = [len(record).to_bytes(4, "big") + record]
+        with pytest.warns(UserWarning, match="sweep_1 is incomplete and is padded"):
+            padded = xd.open_datatree(chunk_bytes, incomplete_sweep="pad", **kwargs)
+        assert list(padded.children) == ["sweep_0", "sweep_1", "sweep_2"]
+        for name in ("sweep_0", "sweep_2"):
+            xarray.testing.assert_identical(padded[name].dataset, intact[name].dataset)
+        found = padded["sweep_1"].dataset.DBZH.values
+        expected = intact["sweep_1"].dataset.DBZH.values
+        assert found.shape == expected.shape
+        assert (found == expected).all(axis=1).sum() == 1
+
     def test_restarted_cut(self, nexrad_chunks_klot):
         """The first attempt of a restarted cut is an incomplete sweep (#643)."""
         chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:13]]
