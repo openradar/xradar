@@ -121,7 +121,10 @@ def _get_azimuth_how(how):
     return azimuth_data
 
 
-def _get_azimuth_where(where):
+def _get_azimuth_where(where, dim0="azimuth"):
+    if dim0 == "elevation":
+        # RHI: all rays are at the fixed azimuth where/az_angle
+        return np.full(where["nrays"], _get_fixed_dim_and_angle(where)[1], "float64")
     res = 360.0 / where["nrays"]
     return np.arange(res / 2.0, 360.0, res, dtype="float32")
 
@@ -159,11 +162,14 @@ def _get_elevation_where(where):
     return np.ones(where["nrays"], dtype="float32") * where["elangle"]
 
 
-def _get_time_how(how):
+def _get_time_how(how, dim0="azimuth"):
+    # ODIM_H5 names the ray times of an RHI startelT and stopelT
+    if dim0 == "elevation" and "startelT" in how and "stopelT" in how:
+        return (how["startelT"] + how["stopelT"]) / 2.0
     return (how["startazT"] + how["stopazT"]) / 2.0
 
 
-def _get_time_what(what, where, nrays=None):
+def _get_time_what(what, where, nrays=None, dim0="azimuth"):
     startdate = _maybe_decode(what["startdate"])
     starttime = _maybe_decode(what["starttime"])
     # take care for missing enddate/endtime
@@ -190,7 +196,9 @@ def _get_time_what(what, where, nrays=None):
     else:
         delta = (end - start) / nrays
         time_data = np.arange(start + delta / 2.0, end, delta)
-        time_data = np.roll(time_data, shift=+where["a1gate"])
+        # a1gate is the first azimuth radiated, an RHI does not have it
+        if dim0 == "azimuth" or "a1gate" in where:
+            time_data = np.roll(time_data, shift=+where["a1gate"])
     return time_data
 
 
@@ -530,10 +538,10 @@ class _OdimH5NetCDFMetadata(_H5NetCDFMetadata):
 
     def _get_ray_times(self, nrays=None):
         try:
-            time_data = _get_time_how(self.how)
+            time_data = _get_time_how(self.how, self.dim0)
             self._need_time_recalc = False
         except (AttributeError, KeyError, TypeError):
-            time_data = _get_time_what(self.what, self.where, nrays)
+            time_data = _get_time_what(self.what, self.where, nrays, self.dim0)
             self._need_time_recalc = True
         return time_data
 
@@ -571,7 +579,7 @@ class _OdimH5NetCDFMetadata(_H5NetCDFMetadata):
         try:
             azimuth = _get_azimuth_how(self.how)
         except (AttributeError, KeyError, TypeError):
-            azimuth = _get_azimuth_where(self.where)
+            azimuth = _get_azimuth_where(self.where, self.dim0)
         return Variable((self.dim0,), azimuth, get_azimuth_attrs())
 
     @property

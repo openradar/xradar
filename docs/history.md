@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: the ODIM reader reads an RHI dataset as the standard writes it, with the ray angles and times in the ``how`` of the dataset: without ``how/startazA`` the azimuth of all rays is ``where/az_angle`` instead of values from 0 to 360 degrees, the ray times come from ``how/startelT`` and ``how/stopelT`` if present, and ``where/a1gate`` is no longer required, its absence raised a ``KeyError``. PPI sweeps are unchanged ({issue}`725`, {pull}`742`) by [@aladinor](https://github.com/aladinor)
 * FIX: the CfRadial1 reader subsets the root ``sweep_group_name`` and ``sweep_fixed_angle`` to the sweeps selected with ``sweep=``, they listed all sweeps of the file, also after ``to_cfradial2`` ({issue}`729`, {pull}`731`) by [@aladinor](https://github.com/aladinor)
 * FIX: opening a NEXRAD Level II volume from a file-like object reads it into one buffer shared by all sweeps, it was copied again for every moment of every sweep. Files opened with ``open(path, "rb")``, streams that cannot be rewound and ``bytearray`` work now, they raised an error. The ``source`` encoding of the moments is now set for paths only, not to the file-like object or bytes ({issue}`707`, {pull}`719`) by [@aladinor](https://github.com/aladinor)
 * FIX: the ODIM and GAMIC readers leave out ``nyquist_velocity`` when the sweep has no ``how/NI`` (GAMIC: ``how/nyquist_velocity``), they returned a variable with value ``None`` and dtype ``object`` ({issue}`715`, {pull}`718`) by [@aladinor](https://github.com/aladinor)
