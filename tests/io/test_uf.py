@@ -19,8 +19,17 @@ from xradar.io.backends.uf import (
     UFBackendEntrypoint,
     UFFile,
     UFStore,
+    open_sweeps_as_dict,
     open_uf_datatree,
 )
+
+
+class _CountingBytesIO(io.BytesIO):
+    copies = 0
+
+    def __deepcopy__(self, memo):
+        self.copies += 1
+        return self
 
 
 def test_open_uf_backend(uf_file_1):
@@ -460,3 +469,11 @@ def test_uf_open_datatree_unknown_keyword(open_datatree, name, uf_file_1):
     # max_angle selects sweeps of a list of files, not of a single file (#688)
     with pytest.raises(TypeError, match=f"unexpected keyword argument '{name}'"):
         open_datatree(uf_file_1, engine="uf", sweep=[0], **{name: 1})
+
+
+def test_uf_open_sweeps_as_dict_filelike_not_copied(uf_file_2, closing):
+    with open(uf_file_2, "rb") as f:
+        filelike = _CountingBytesIO(f.read())
+    sweeps = open_sweeps_as_dict(filelike, sweeps=["sweep_0"])
+    closing(sweeps["sweep_0"])
+    assert filelike.copies == 0

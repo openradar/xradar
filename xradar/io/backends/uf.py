@@ -56,6 +56,7 @@ from xradar.io.backends.common import (
     SITE_COORDS_PARAM_DOC,
     _apply_reindex_coord,
     _apply_site_as_coords,
+    _as_bytes,
     _assign_root,
     _compose_docstring,
     _deprecate_first_dim,
@@ -69,6 +70,7 @@ from xradar.io.backends.common import (
     _open_legacy_datatree,
     _read_head,
     _resolve_sweeps,
+    _source_encoding,
     _validate_ray_dim,
 )
 from xradar.model import (
@@ -593,6 +595,7 @@ class UFStore(_ManagedStoreMixin, AbstractDataStore):
     def open(cls, filename, mode="r", group=None, lock=None, **kwargs):
         if lock is None:
             lock = UF_LOCK
+        filename = _as_bytes(filename)
         manager = CachingFileManager(UFFile, filename, mode=mode, kwargs=kwargs)
         return cls(manager, group=group, lock=lock)
 
@@ -600,6 +603,7 @@ class UFStore(_ManagedStoreMixin, AbstractDataStore):
     def open_groups(cls, filename, groups, mode="r", lock=None, **kwargs):
         if lock is None:
             lock = UF_LOCK
+        filename = _as_bytes(filename)
         manager = CachingFileManager(UFFile, filename, mode=mode, kwargs=kwargs)
         return {group: cls(manager, group=group, lock=lock) for group in groups}
 
@@ -632,7 +636,7 @@ class UFStore(_ManagedStoreMixin, AbstractDataStore):
         else:
             dim = None
         data = indexing.LazilyOuterIndexedArray(UFArrayWrapper(self, name, var))
-        encoding = {"group": self._group, "source": self._filename}
+        encoding = {"group": self._group, **_source_encoding(self._filename)}
 
         mname = uf_mapping.get(name, name)
         mapping = sweep_vars_mapping.get(mname, {})
@@ -902,6 +906,9 @@ class UFBackendEntrypoint(BackendEntrypoint):
     ):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
         ray_dim = _validate_ray_dim(ray_dim)
+
+        # read a stream once, for the sweep names and for all sweeps
+        filename_or_obj = _as_bytes(filename_or_obj)
 
         def _discover():
             with UFFile(filename_or_obj, loaddata=False) as ufh:
