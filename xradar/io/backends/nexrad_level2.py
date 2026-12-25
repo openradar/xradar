@@ -780,7 +780,7 @@ class NEXRADLevel2File(NEXRADRecordFile):
 
         A sweep is incomplete when it was force-closed because the data
         ended mid-sweep (e.g. chunk files that don't cover a full VCP), or when
-        its start-of-elevation radial is missing.
+        its start-of-elevation or end-of-elevation radial is missing.
         """
         # Trigger data_header parsing so self._data is populated
         _ = self.data_header
@@ -1008,6 +1008,20 @@ class NEXRADLevel2File(NEXRADRecordFile):
         _msg_31_header = []
         _msg_31_data_header = []
 
+        def close_incomplete_sweep():
+            # Store the open sweep if it never saw an end-of-elevation radial.
+            # A radial without data blocks is junk, not the start of a cut.
+            if (
+                current_sweep >= 0
+                and current_sweep not in self._data
+                and sweep["msg_31_data_header"]
+            ):
+                sweep["record_end"] = sweep_msg_31_header[-1]["record_number"]
+                sweep["intermediate_records"] = sweep_intermediate_records
+                sweep["complete"] = False
+                self._data[current_sweep] = sweep
+                _msg_31_header.append(sweep_msg_31_header)
+
         while self.init_next_record():
             current_header += 1
             # get message headers
@@ -1049,6 +1063,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
                     and msg_31_header["elevation_number"]
                     != sweep_msg_31_header[-1]["elevation_number"]
                 ):
+                    # the end radial is missing, or the radar restarted the cut
+                    close_incomplete_sweep()
                     current_sweep += 1
                     # create new sweep object
                     sweep = OrderedDict()
@@ -1176,14 +1192,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
             else:
                 sweep_intermediate_records.append(msg_header)
 
-        # Close any in-progress sweep that never saw an end-of-elevation marker.
-        # This happens with chunk files where the data ends mid-sweep.
-        if current_sweep >= 0 and current_sweep not in self._data:
-            sweep["record_end"] = self.rh.recnum
-            sweep["intermediate_records"] = sweep_intermediate_records
-            sweep["complete"] = False
-            self._data[current_sweep] = sweep
-            _msg_31_header.append(sweep_msg_31_header)
+        # chunk files can end mid-sweep
+        close_incomplete_sweep()
 
         return data_header, _msg_31_header, _msg_31_data_header
 
@@ -2433,7 +2443,10 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
             # gaps like [0..9, 11] that range(act_sweeps) would mis-index.
             # See #361.
             present_keys = sorted(nex.data)
-            act_sweeps = len(present_keys)
+            # a restarted cut is recorded twice with one elevation number
+            act_sweeps = len(
+                {rays[0]["elevation_number"] for rays in nex.msg_31_header}
+            )
             elev_data = nex.msg_5.get("elevation_data", []) if nex.msg_5 else []
             # nominal azimuth spacing of the incomplete sweeps, used for
             # padding; msg_31_header is compacted past interior gaps:
@@ -2565,7 +2578,9 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
 
 _NEXRAD_PARAMS_DOC = """
 incomplete_sweep : {"drop", "pad"}, optional
-    How to handle sweeps with fewer rays than the VCP nominal count.
+    How to handle incomplete sweeps: the data ended mid-sweep, the
+    start-of-elevation or end-of-elevation radial is missing, or the radar
+    restarted the cut (its first attempt is incomplete).
     ``"drop"`` (default) excludes them with a UserWarning; ``"pad"``
     keeps them with NaN-filled rays so the reindexed azimuth grid is
     complete.
@@ -2712,7 +2727,9 @@ def open_nexradlevel2_datatree(
     incomplete_sweep : {"drop", "pad"}, optional
         How to handle incomplete sweeps (sweeps that were force-closed because
         the data ended mid-sweep, e.g. chunk files). A sweep that lost its
-        start-of-elevation radial is incomplete too, anywhere in the volume.
+        start-of-elevation or end-of-elevation radial is incomplete too, and
+        so is the first attempt of a cut that the radar restarted. The first
+        cut of the data is not found without its start-of-elevation radial.
         ``"drop"`` (default) excludes incomplete sweeps and emits a warning.
         ``"pad"`` includes them, reindexing to a full azimuth grid with
         NaN-filled rays for missing positions.
