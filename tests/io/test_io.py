@@ -777,14 +777,14 @@ def test_write_odim_changed_moment_drops_undetect(odim_file3, temp_file, closing
     # the raw undetect of the source has no meaning in another packing (#693)
     dtree = closing(open_odim_datatree(odim_file3, sweep=[0]))
     ds = dtree["sweep_0"].to_dataset()
-    packing = {"dtype": np.dtype("int16"), "scale_factor": 0.01, "_FillValue": -32768}
+    packing = {"dtype": np.dtype("int16"), "scale_factor": 0.01, "_FillValue": -9999}
     ds["DBZH"] = ds["DBZH"] + 1
     ds["DBZH"].encoding = packing
     ds["VRADH"].encoding = packing
     dtree["sweep_0"] = xr.DataTree(ds)
     xradar.io.to_odim(dtree, temp_file, source="NOD:xxxxx")
     what = _odim_nodata_undetect(temp_file)
-    assert what[b"DBZH"] == what[b"VRADH"] == (-32768, -32768)
+    assert what[b"DBZH"] == what[b"VRADH"] == (-9999, -9999)
 
 
 @pytest.mark.parametrize(

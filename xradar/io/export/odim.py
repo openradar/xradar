@@ -111,7 +111,7 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
         scale_factor = float(enc.get("scale_factor", 1.0))
         add_offset = float(enc.get("add_offset", 0.0))
         _fillvalue = float(enc.get("_FillValue", max_value))
-        # without an undetect code use nodata, any other code can be a measured value
+        # without an undetect code use nodata, no measured gate has it if _FillValue is set
         undetect = float(enc.get("_Undetect", _fillvalue))
         what = {
             "quantity": FM301_TO_ODIM_NAMES.get(value.name, value.name),
@@ -197,6 +197,9 @@ def to_odim(
 
     Notes
     -----
+    ``what/undetect`` is ``_Undetect`` from the encoding (set by the ODIM and GAMIC
+    readers), otherwise it is equal to ``what/nodata``.
+
     A variable with ``scale_factor``, ``add_offset`` or ``_FillValue`` in its
     attributes (and none of them in its encoding) is taken as packed, as xarray
     does on writing. After decoding by hand, remove these attributes or decode
