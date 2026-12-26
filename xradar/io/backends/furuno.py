@@ -60,6 +60,7 @@ from xarray.core.utils import FrozenDict
 from xarray.core.variable import Variable
 
 from ...model import (
+    _calculate_angle_res,
     get_altitude_attrs,
     get_azimuth_attrs,
     get_elevation_attrs,
@@ -82,7 +83,6 @@ from .common import (
     _apply_reindex_coord,
     _apply_site_as_coords,
     _build_groups_dict,
-    _calculate_angle_res,
     _compose_docstring,
     _deprecate_first_dim,
     _deprecation_warning,
