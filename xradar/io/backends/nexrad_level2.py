@@ -258,6 +258,23 @@ CODE1 = {"fmt": "B"}
 CODE2 = {"fmt": "H"}
 
 
+def _as_bytes(source):
+    """Read a file-like object or a bytearray into bytes, paths are kept."""
+    if hasattr(source, "read"):
+        # rewind, the same file-like can be opened more than once
+        try:
+            source.seek(0)
+        except (AttributeError, OSError):
+            # no seek (e.g. sockets) or not seekable (e.g. pipes)
+            pass
+        data = source.read()
+        # memoryview raises a TypeError for str (text mode)
+        return data if isinstance(data, bytes) else bytes(memoryview(data))
+    if isinstance(source, bytearray):
+        return bytes(source)
+    return source
+
+
 class NEXRADFile:
     """
     Class for accessing data in a NEXRAD (WSR-88D) Level II file.
@@ -304,14 +321,7 @@ class NEXRADFile:
         if isinstance(filename, (bytes, bytearray)):
             self._fh = np.frombuffer(filename, dtype=np.uint8)
         elif hasattr(filename, "read"):  # file-like object
-            # rewind, the same file-like is read again for every sweep
-            try:
-                filename.seek(0)
-            except (AttributeError, OSError):
-                # no seek (e.g. sockets) or not seekable (e.g. pipes)
-                pass
-            file_bytes = filename.read()
-            self._fh = np.frombuffer(file_bytes, dtype=np.uint8)
+            self._fh = np.frombuffer(_as_bytes(filename), dtype=np.uint8)
         elif isinstance(filename, (str, os.PathLike)):
             self._fp = open(filename, "rb")
             self._fh = np.memmap(self._fp.name, mode=mode)
@@ -1144,6 +1154,17 @@ class NEXRADLevel2File(NEXRADRecordFile):
                                 block_header[k] = v
                         sweep["msg_31_data_header"] = block_header
                         _msg_31_data_header.append(sweep)
+                # unambiguous range and nyquist velocity can change within a sweep
+                # (sector PRFs): MSG_1 has them in its header, MSG_31 in the RAD
+                # block of each ray
+                if msg_type == 31:
+                    self.rh.pos = msg_31_header["block_pointer_3"] + 12 + LEN_MSG_HEADER
+                    buf = self._rh.read(RAD_PER_RAY.size, width=1)
+                    if buf[:4].tobytes() == b"RRAD" and len(buf) == RAD_PER_RAY.size:
+                        (
+                            msg_31_header["unambig_range"],
+                            msg_31_header["nyquist_vel"],
+                        ) = RAD_PER_RAY.unpack(buf)
                 sweep_msg_31_header.append(msg_31_header)
                 if status in [2, 4]:
                     # 2 - end of elevation
@@ -1803,6 +1824,8 @@ RADIAL_DATA_BLOCK = OrderedDict(
 LEN_RADIAL_DATA_BLOCK = struct.calcsize(
     _get_fmt_string(RADIAL_DATA_BLOCK, byte_order=">")
 )
+# only unambig_range (6-7) and nyquist_vel (16-17), read for every ray
+RAD_PER_RAY = struct.Struct(">6xh8xh")
 
 DATA_BLOCK_CONSTANT_IDENTIFIERS = OrderedDict(
     [
@@ -1937,6 +1960,9 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
     ):
         if lock is None:
             lock = NEXRADL2_LOCK
+        # xarray deep-copies the lazy arrays with everything they refer to:
+        # this copies a file-like object every time, but never bytes
+        filename = _as_bytes(filename)
         manager = CachingFileManager(
             NEXRADLevel2File, filename, mode=mode, kwargs=kwargs
         )
@@ -2026,7 +2052,10 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
 
         array = NexradLevel2ArrayWrapper(self, name, var)
         data = indexing.LazilyOuterIndexedArray(array)
-        encoding = {"group": self._sweep_number, "source": self._filename}
+        encoding = {"group": self._sweep_number}
+        # paths only, like xarray: not the content of the file
+        if isinstance(self._filename, (str, os.PathLike)):
+            encoding["source"] = self._filename
 
         mname = nexrad_mapping.get(name, name)
         mapping = sweep_vars_mapping.get(mname, {})
@@ -2108,15 +2137,15 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
         else:
             fixed_angle = elevation[0]
 
-        # nyquist velocity and unambiguous range, constant over the sweep
-        # MSG_31 RAD block (Table XVII-H) or MSG_1 header (Table III)
+        # nyquist velocity and unambiguous range of each ray (see get_data_header),
         # scaled by 0.01 m s-1 and 0.1 km
-        rad = self.ds.get("sweep_constant_data", {}).get("RAD", msg_31_header[0])
-        nyquist = rad.get("nyquist_vel", 0) / 100.0
-        unambiguous_range = rad.get("unambig_range", 0) * 100.0
+        nyquist = np.array([ms.get("nyquist_vel", 0) for ms in msg_31_header]) / 100.0
+        unambiguous_range = (
+            np.array([ms.get("unambig_range", 0) for ms in msg_31_header]) * 100.0
+        )
         # surveillance-only MSG_1 cuts carry zero values
-        nyquist = nyquist if nyquist > 0 else np.nan
-        unambiguous_range = unambiguous_range if unambiguous_range > 0 else np.nan
+        nyquist[nyquist <= 0] = np.nan
+        unambiguous_range[unambiguous_range <= 0] = np.nan
 
         coords = {
             "azimuth": Variable((dim,), azimuth, get_azimuth_attrs(), encoding),
@@ -2131,9 +2160,9 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
             "prt_mode": Variable((), prt_mode),
             "follow_mode": Variable((), follow_mode),
             "sweep_fixed_angle": Variable((), fixed_angle),
-            "nyquist_velocity": Variable((), nyquist, get_nyquist_velocity_attrs()),
+            "nyquist_velocity": Variable((dim,), nyquist, get_nyquist_velocity_attrs()),
             "unambiguous_range": Variable(
-                (), unambiguous_range, get_unambiguous_range_attrs()
+                (dim,), unambiguous_range, get_unambiguous_range_attrs()
             ),
         }
 
@@ -2388,6 +2417,9 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
                     "The first chunk must be the S file (volume scan start) "
                     "which contains the volume header and metadata."
                 )
+        else:
+            # read a stream once, for the metadata and for the sweeps
+            filename_or_obj = _as_bytes(filename_or_obj)
 
         # Single metadata read. Reading incomplete_sweeps triggers
         # data_header parsing and populates nex.data — needed for
@@ -2779,20 +2811,21 @@ def open_sweeps_as_dict(
             group_ds.encoding["engine"] = "nexradlevel2"
 
             # handle duplicates and reindex
-            # For incomplete sweeps in pad mode, auto-detect angle parameters
-            # and force angle reindex even without reindex_coord["angle"]
+            # Incomplete sweeps are padded to the full circle, also without
+            # reindex_coord["angle"]
             if decode_coords and sweep_idx in incomplete_sweeps:
-                angle_params = util.extract_angle_parameters(group_ds)
                 # use the nominal azimuth spacing of the sweep (MSG_31
-                # azimuth_resolution), the measured one is jittery (#396)
+                # azimuth_resolution), the measured one is jittery (#396) and
+                # a single ray has none (#675)
                 angle_res = angle_resolution.get(sweep_idx)
                 if angle_res is None:
+                    angle_params = util.extract_angle_parameters(group_ds)
                     angle_res = float(angle_params["angle_res"])
                 reindex_kwargs = {
-                    "start_angle": angle_params["start_angle"],
-                    "stop_angle": angle_params["stop_angle"],
+                    "start_angle": 0,
+                    "stop_angle": 360,
                     "angle_res": angle_res,
-                    "direction": angle_params["direction"],
+                    "direction": 1,
                 }
                 ignored = (
                     " The given reindex_coord['angle'] is not used for this sweep."
