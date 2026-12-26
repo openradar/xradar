@@ -633,3 +633,53 @@ def test_open_odim_nyquist_velocity(odim_file, closing):
     nyquist = dtree["sweep_0"].dataset.nyquist_velocity
     assert nyquist.dtype == float
     np.testing.assert_allclose(nyquist, expected)
+
+
+def test_open_odim_root_ni(odim_file3, closing):
+    # this file has how/NI only at the root (#717)
+    with h5py.File(odim_file3) as f:
+        expected = f["how"].attrs["NI"]
+    dtree = closing(xd.open_datatree(odim_file3, engine="odim", sweep=[0]))
+    np.testing.assert_allclose(dtree["sweep_0"]["nyquist_velocity"], expected)
+
+
+def test_open_odim_root_how(tmp_path, closing):
+    # how of the file applies to all datasets, how of a dataset wins (#717)
+    path = tmp_path / "root_how.h5"
+    rays = np.arange(4.0)
+    times = 1700000010.0 + rays  # 10 s after the start of the datasets
+    with h5py.File(path, "w") as f:
+        f.attrs["Conventions"] = np.bytes_("ODIM_H5/V2_2")
+        f.create_group("where").attrs.update(dict(lon=10.0, lat=50.0, height=100.0))
+        f.create_group("how").attrs.update(
+            dict(NI=30.0, startelA=rays, stopelA=rays + 1)
+            | dict(startazA=90 * rays + 10, stopazA=90 * rays + 12)
+            | dict(startazT=times, stopazT=times + 0.5)
+        )
+        for i, nrays in enumerate([4, 4, 5], 1):
+            dataset = f.create_group(f"dataset{i}")
+            dataset.create_group("what").attrs.update(
+                dict(startdate=b"20231114", starttime=b"221320", enddate=b"20231114")
+                | dict(endtime=b"221325")
+            )
+            dataset.create_group("where").attrs.update(
+                dict(elangle=1.0, nrays=nrays, nbins=3, a1gate=0)
+                | dict(rstart=0.0, rscale=100.0)
+            )
+            dataset.create_group("data1/what").attrs["quantity"] = b"DBZH"
+            dataset["data1/data"] = np.ones((nrays, 3), "uint8")
+        f.create_group("dataset2/how").attrs.update(dict(NI=20.0, elangles=rays + 5))
+
+    dtree = closing(xd.open_datatree(path, engine="odim"))
+    first, second, third = (dtree[f"sweep_{i}"] for i in range(3))
+    assert first["nyquist_velocity"] == 30.0
+    np.testing.assert_array_equal(first["elevation"], rays + 0.5)
+    np.testing.assert_array_equal(first["azimuth"], 90 * rays + 11)
+    seconds = (first["time"] - np.datetime64("2023-11-14T22:13:20")).values
+    np.testing.assert_allclose(seconds / np.timedelta64(1, "s"), 10.25 + rays)
+    # its own values, also if the file has the same angles under another name
+    assert second["nyquist_velocity"] == 20.0
+    np.testing.assert_array_equal(second["elevation"], rays + 5)
+    # the arrays of the file do not fit 5 rays
+    np.testing.assert_array_equal(third["elevation"], np.ones(5))
+    np.testing.assert_array_equal(third["azimuth"], 72 * np.arange(5) + 36)
