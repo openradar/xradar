@@ -854,7 +854,9 @@ def test_write_odim_packed_angles(tmp_path, dim0):
     )
     dtree = xr.DataTree.from_dict({"/": root, "sweep_0": ds.assign_coords(packed)})
     path = tmp_path / "packed.h5"
-    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
+    # the ray angles of an RHI are always written
+    optional_how = dim0 == "azimuth"
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=optional_how)
     with h5py.File(path) as h5:
         how = dict(h5["dataset1/how"].attrs)
     for key, name in [("azA", "azimuth"), ("elA", "elevation")]:
