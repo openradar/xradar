@@ -88,6 +88,7 @@ from .common import (
     _prepare_backend_ds,
     _read_nc_header,
     _resolve_sweeps,
+    _sweep_index,
     _validate_ray_dim,
 )
 
@@ -823,7 +824,7 @@ class OdimStore(_ManagedStoreMixin, AbstractDataStore):
             manager = DummyFileManager(root)
 
         self._manager = manager
-        self._group = f"/dataset{int(group[6:])+1}"
+        self._group = f"/dataset{_sweep_index(group) + 1}"
         self._filename = self.filename
         self.is_remote = is_remote_uri(self._filename)
         self.lock = ensure_lock(lock)

@@ -2302,7 +2302,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=None,
-        group=None,
+        group="sweep_0",
         lock=None,
         ray_dim=None,
         first_dim=None,
