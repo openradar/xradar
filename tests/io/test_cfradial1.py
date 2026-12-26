@@ -30,6 +30,23 @@ def test_cfradial1_dataset_has_close(cfradial1_file):
     ds.close()
 
 
+@pytest.mark.parametrize("sweep", [2, [5, 2], ["sweep_5", "sweep_2"]])
+def test_cfradial1_partial_open_root_sweeps(cfradial1_file, sweep, temp_file, closing):
+    # the root lists the returned sweeps, not all sweeps of the file (#729)
+    dtree = closing(xd.open_datatree(cfradial1_file, engine="cfradial1", sweep=sweep))
+    names = list(dtree.children)
+    assert dtree["sweep_group_name"].values.tolist() == names
+    np.testing.assert_array_equal(
+        dtree["sweep_fixed_angle"],
+        [dtree[name]["sweep_fixed_angle"] for name in names],
+    )
+
+    # a warning about missing sweep groups would be an error
+    xd.io.to_cfradial2(dtree.copy(), temp_file)
+    back = closing(xd.open_datatree(temp_file, engine="cfradial2"))
+    assert list(back.children) == names
+
+
 def test_compare_sweeps(cfradial1_file, temp_file, closing):
     # Open the data tree
     # todo: implement a roundtrip function
@@ -253,6 +270,16 @@ def test_cfradial1_rhi_sweep_dimension(tmp_path, closing):
     assert "elevation" in dtree["sweep_1"].dataset.dims
 
 
+def test_cfradial1_partial_open_second_sweep(tmp_path, closing):
+    # synthetic file, so this runs without open-radar-data (#729)
+    ds, _, _ = _ragged_cfradial1_dataset()
+    path = tmp_path / "ragged_cfradial1.nc"
+    ds.to_netcdf(path, engine="netcdf4")
+    dtree = closing(xd.open_datatree(path, engine="cfradial1", sweep=[1]))
+    assert dtree["sweep_group_name"].values.tolist() == ["sweep_0"]
+    assert dtree["sweep_fixed_angle"].values.tolist() == [90.0]
+
+
 def test_cfradial1_export_variable_gates_roundtrip(cfradial1n_file, tmp_path, closing):
     # the export is padded to (time, range), so the ragged index variables
     # must not be written (#416)
@@ -375,9 +402,9 @@ def test_cfradial1_export_range_within_tolerance(cfradial1_file, tmp_path):
         assert out.sizes["range"] == nrange
 
 
-def test_cfradial1_export_single_sweep_keeps_scalars(odim_file3, tmp_path):
+def test_cfradial1_export_single_sweep_keeps_scalars(odim_file, tmp_path):
     # one sweep is not concatenated, its scalars must not get a time dimension
-    dtree = xd.io.open_odim_datatree(odim_file3)
+    dtree = xd.io.open_odim_datatree(odim_file, sweep=[0])
     assert dtree["sweep_0"].dataset.nyquist_velocity.dims == ()
     path = tmp_path / "single_sweep.nc"
     xd.io.to_cfradial1(dtree, path)

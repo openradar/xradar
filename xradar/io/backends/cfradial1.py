@@ -437,8 +437,14 @@ def _cfradial1_groups(
     fix_second_angle,
 ):
     """Split the CfRadial1 dataset ``ds`` into the CfRadial2 groups dict."""
+    # the root lists the returned sweeps, sweep_0, sweep_1, ... in file order
+    indices = [i for i in range(ds.sizes["sweep"]) if f"sweep_{i}" in sweeps]
+    root = ds
+    if len(indices) < ds.sizes["sweep"]:
+        root = ds.isel(sweep=indices)
+        root["sweep_number"] = root.sweep_number.copy(data=np.arange(len(indices)))
     groups_dict = {
-        "/": _get_required_root_dataset(ds, optional=optional),
+        "/": _get_required_root_dataset(root, optional=optional),
     }
     if optional_groups:
         groups_dict["/radar_parameters"] = _get_subgroup(ds, radar_parameters_subgroup)
