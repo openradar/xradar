@@ -1309,7 +1309,7 @@ def create_volume(
     time_coverage_end=None,
     min_angle=None,
     max_angle=None,
-    volume_number=0,
+    volume_number=None,
 ):
     """
     Combine sweeps into a single stacked radar volume with optional time and angle filtering.
@@ -1374,13 +1374,23 @@ def create_volume(
     else:
         root_ds["time_coverage_end"] = time_coverage_end.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    root_ds.attrs["volume_number"] = volume_number
-    # the variable is the one CfRadial2 and FM301 define, keep dtype and attributes
+    # the root variable is the one CfRadial2 and FM301 define: set it only for a
+    # given number, otherwise the number of the first file is kept; the attribute
+    # follows the variable
     old = root_ds.get("volume_number")
-    root_ds["volume_number"] = xr.DataArray(
-        volume_number if old is None else old.dtype.type(volume_number),
-        attrs={} if old is None else old.attrs,
-    )
+    if volume_number is not None:
+        if old is None:
+            root_ds["volume_number"] = xr.DataArray(volume_number)
+        else:
+            # keeps dtype, attributes and encoding (e.g. _FillValue)
+            root_ds["volume_number"] = old.copy(
+                data=np.array(volume_number, dtype=old.dtype)
+            )
+    elif old is not None:
+        volume_number = int(old)
+    else:
+        volume_number = 0
+    root_ds.attrs["volume_number"] = volume_number
 
     # Step 7: Assemble final tree
     volume = xr.DataTree(root_ds, name="root")
