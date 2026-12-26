@@ -376,7 +376,7 @@ class _H5NetCDFMetadata:
             "altitude": self.altitude,
         }
 
-        if self.nyquist_velocity is not None:
+        if self._nyquist_velocity is not None:
             coordinates["nyquist_velocity"] = self.nyquist_velocity
 
         return coordinates

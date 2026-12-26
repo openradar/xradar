@@ -36,9 +36,28 @@ from importlib.metadata import version
 import numpy as np
 import xarray as xr
 
-from ...model import conform_cfradial2_sweep_group, validate_global_attrs
+from ...model import (
+    conform_cfradial2_sweep_group,
+    optional_sweep_metadata_vars,
+    validate_global_attrs,
+)
 from ...util import has_import
 from .cfradial1 import _encode_bool_attrs
+
+#: optional sweep metadata with one value per ray, ``(time)`` in CfRadial 2.0
+#: Section 5.3 and in the sweep variables of FM301
+_PER_RAY_METADATA_VARS = {
+    "scan_rate",
+    "antenna_transition",
+    "pulse_width",
+    "calib_index",
+    "rx_range_resolution",
+    "prt",
+    "prt_ratio",
+    "nyquist_velocity",
+    "unambiguous_range",
+    "n_samples",
+}
 
 
 def _resolve_attrs_encoding(ds):
@@ -127,12 +146,18 @@ def to_cfradial2(
     # iterate over DataTree and make subgroups cfradial2 compliant
     for grp in dtree.groups:
         if "sweep" in grp:
-            dtree[grp] = xr.DataTree(
-                conform_cfradial2_sweep_group(
-                    dtree[grp].to_dataset(inherit="all_coords"),
-                    optional=False,
-                )
+            ds = conform_cfradial2_sweep_group(
+                dtree[grp].to_dataset(inherit="all_coords"),
+                optional=False,
+                keep=optional_sweep_metadata_vars,
             )
+            # one value per sweep: the standard has it on every ray
+            per_ray = {
+                name: ds[name].variable.set_dims(ds["time"].sizes)
+                for name in _PER_RAY_METADATA_VARS & set(ds.variables)
+                if ds[name].ndim == 0
+            }
+            dtree[grp] = xr.DataTree(ds.assign(per_ray))
 
     # netCDF attributes can't be bool, and attributes must not clash with the
     # encoding of the variables (data read back from a CfRadial2 file)
