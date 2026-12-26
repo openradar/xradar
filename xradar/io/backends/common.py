@@ -18,6 +18,7 @@ import inspect
 import io
 import numbers
 import os
+import re
 import reprlib
 import struct
 import textwrap
@@ -724,6 +725,21 @@ def _keep_close(new, source):
     """
     new.set_close(source._close)
     return new
+
+
+def _sweep_index(group):
+    """Return the sweep number of a group name ``"sweep_N"`` or ``"/sweep_N"``.
+
+    Raises a ``ValueError`` which names the argument if ``group`` is anything
+    else, e.g. ``None`` (#623).
+    """
+    match = re.fullmatch(r"/?sweep_(\d+)", group) if isinstance(group, str) else None
+    if match is None:
+        raise ValueError(
+            f"group must be the name of a sweep like 'sweep_0', got {group!r}. "
+            "Use xarray.open_datatree to open all sweeps."
+        )
+    return int(match.group(1))
 
 
 def _open_sweeps(open_sweep, sweeps):

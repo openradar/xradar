@@ -69,6 +69,7 @@ from xradar.io.backends.common import (
     _open_legacy_datatree,
     _read_head,
     _resolve_sweeps,
+    _sweep_index,
     _validate_ray_dim,
 )
 from xradar.model import (
@@ -584,7 +585,7 @@ class UFStore(_ManagedStoreMixin, AbstractDataStore):
     def __init__(self, manager, group=None, lock=UF_LOCK):
         self._manager = manager
         # Accept both ``"sweep_N"`` and ``"/sweep_N"`` (NodePath form).
-        self._group = int(group.rsplit("sweep_", 1)[-1]) + 1
+        self._group = _sweep_index(group) + 1
         self._filename = self.filename
         self._need_time_recalc = False
         self.lock = ensure_lock(lock)
@@ -813,7 +814,7 @@ class UFBackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=None,
-        group=None,
+        group="sweep_0",
         lock=None,
         ray_dim=None,
         first_dim=None,
