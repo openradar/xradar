@@ -1486,3 +1486,20 @@ def test_ipol_time_cftime(a1gate):
     np.testing.assert_array_equal(
         back, expected.time.values.astype("datetime64[us]").astype("int64")
     )
+
+
+def test_ipol_time_cftime_nothing_to_interpolate():
+    # all times valid, or none to interpolate from: the dataset is returned as it is
+    cftime = pytest.importorskip("cftime")
+    ds = model.create_sweep_dataset().swap_dims({"time": "azimuth"})
+    times = np.empty(ds.sizes["azimuth"], dtype=object)
+    times[:] = [
+        cftime.DatetimeGregorian(2026, 1, 1, 0, 0, i % 60) for i in range(times.size)
+    ]
+    full = ds.assign({"time": (["azimuth"], times)})
+    xr.testing.assert_identical(util.ipol_time(full), full.sortby("azimuth"))
+
+    none = np.empty(times.shape, dtype=object)
+    none[:] = None
+    empty = ds.assign({"time": (["azimuth"], none)})
+    assert util.ipol_time(empty).time.isnull().all()
