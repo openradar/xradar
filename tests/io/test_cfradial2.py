@@ -533,6 +533,118 @@ def test_cfradial2_repeated_roundtrip_is_stable(
             tree.close()
 
 
+@pytest.mark.parametrize("ray_dim", ["time", "auto"])
+@pytest.mark.parametrize(
+    "engine, file_fixture, names",
+    [
+        (
+            "cfradial1",
+            "cfradial1_file",
+            {
+                "antenna_transition",
+                "n_samples",
+                "nyquist_velocity",
+                "prt",
+                "prt_ratio",
+                "pulse_width",
+                "scan_rate",
+                "unambiguous_range",
+            },
+        ),
+        ("odim", "odim_file", {"nyquist_velocity"}),
+        ("gamic", "gamic_file", {"nyquist_velocity"}),
+        (
+            "nexradlevel2",
+            "nexradlevel2_file",
+            {"nyquist_velocity", "unambiguous_range"},
+        ),
+        ("hpl", "hpl_file2", {"antenna_transition"}),
+        pytest.param(
+            "imd",
+            "imd_file",
+            {
+                "n_samples",
+                "nyquist_velocity",
+                "prt",
+                "prt_ratio",
+                "pulse_width",
+                "rays_angle_resolution",
+                "scan_rate",
+                "unambiguous_range",
+            },
+            # get_azimuth_attrs warns for the azimuths of this file
+            marks=pytest.mark.filterwarnings(
+                "ignore:Mean of empty slice:RuntimeWarning"
+            ),
+        ),
+    ],
+)
+def test_to_cfradial2_keeps_optional_sweep_metadata(
+    engine, file_fixture, names, ray_dim, request, tmp_path, closing
+):
+    # CfRadial2 has them per ray, one value per sweep is written to every ray (#676)
+    filename = request.getfixturevalue(file_fixture)
+    source = closing(xd.open_datatree(filename, engine=engine))
+    outfile = tmp_path / "out.nc"
+    xd.io.to_cfradial2(source, outfile)
+    result = closing(xd.open_datatree(outfile, engine="cfradial2", ray_dim=ray_dim))
+
+    assert list(result.match("sweep_*")) == list(source.match("sweep_*"))
+    for sweep in source.match("sweep_*"):
+        expected = source[sweep].to_dataset().sortby("time")
+        actual = result[sweep].to_dataset().sortby("time")
+        assert names == set(expected) & xd.model.optional_sweep_metadata_vars
+        assert names == set(actual) & xd.model.optional_sweep_metadata_vars
+        for name in names:
+            # the only one here that CfRadial2 defines per sweep
+            dims = () if name == "rays_angle_resolution" else actual["time"].dims
+            assert actual[name].dims == dims
+            assert actual[name].dtype == expected[name].dtype
+            assert actual[name].attrs == expected[name].attrs
+            np.testing.assert_array_equal(
+                actual[name], np.broadcast_to(expected[name], actual[name].shape)
+            )
+        # not CfRadial2 sweep variables
+        assert not {"r_calib_index", "measured_transmit_power_h"} & set(actual)
+
+
+def test_to_cfradial2_metadata_name_is_dimension(odim_file, tmp_path, closing):
+    # prt(time) next to prt_sequence(time, prt): prt must not end up in time (#676)
+    source = closing(xd.open_datatree(odim_file, engine="odim", sweep=[0]))
+    sweep = source["sweep_0"].to_dataset()
+    nrays = sweep.sizes["azimuth"]
+    source["sweep_0"].dataset = sweep.assign(
+        prt=("azimuth", np.linspace(2e-3, 1e-3, nrays)),
+        prt_sequence=(("azimuth", "prt"), np.ones((nrays, 2))),
+    )
+    outfile = tmp_path / "out.nc"
+    xd.io.to_cfradial2(source, outfile)
+    result = closing(xd.open_datatree(outfile, engine="cfradial2"))["sweep_0"]
+
+    expected = sweep.sortby("time")
+    np.testing.assert_array_equal(result["time"], expected["time"])
+    np.testing.assert_array_equal(result["azimuth"], expected["azimuth"])
+    assert result["prt_sequence"].dims == ("time", "prt")
+
+
+def test_to_cfradial2_per_ray_nyquist_velocity(nexradlevel2_file, tmp_path, closing):
+    # the values stay on their rays, the export sorts the rays by time (#676)
+    source = closing(
+        xd.open_datatree(nexradlevel2_file, engine="nexradlevel2", sweep=[0])
+    )
+    sweep = source["sweep_0"].to_dataset()
+    nyquist = np.where(sweep.azimuth < 90, 24.01, 8.81)
+    source["sweep_0"].dataset = sweep.assign(nyquist_velocity=("azimuth", nyquist))
+    outfile = tmp_path / "out.nc"
+    xd.io.to_cfradial2(source, outfile)
+    result = closing(xd.open_datatree(outfile, engine="cfradial2"))["sweep_0"]
+
+    assert result["nyquist_velocity"].dims == ("time",)
+    np.testing.assert_array_equal(
+        result["nyquist_velocity"], np.where(result["azimuth"] < 90, 24.01, 8.81)
+    )
+
+
 def test_cfradial2_export_writes_sweep_group_names(odim_file, tmp_path):
     # some readers fill sweep_group_name with the sweep numbers, the file must
     # list the names of the sweep groups

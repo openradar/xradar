@@ -380,11 +380,10 @@ def _assign_root(sweeps):
         Input list with station vars dropped from sweep datasets (index 1+).
     """
     # extract time coverage
-    times = np.array(
-        [[ts.time.values.min(), ts.time.values.max()] for ts in sweeps[1:]]
-    ).flatten()
-    time_coverage_start = min(times)
-    time_coverage_end = max(times)
+    times = np.hstack([ts.time.values for ts in sweeps[1:]])
+    # fmin and fmax skip NaT (rays without time)
+    time_coverage_start = np.fmin.reduce(times)
+    time_coverage_end = np.fmax.reduce(times)
 
     time_coverage_start_str = str(time_coverage_start)[:19] + "Z"
     time_coverage_end_str = str(time_coverage_end)[:19] + "Z"
