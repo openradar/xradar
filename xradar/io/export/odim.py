@@ -321,7 +321,13 @@ def to_odim(
         h5_ds_where = h5_dataset.create_group("where")
         rscale = ds.range.values[1] / 1.0 - ds.range.values[0]
         rstart = (ds.range.values[0] - rscale / 2.0) / 1000.0
-        a1gate = np.argsort(ds.sortby(dim0).time.values)[0]
+        # first ray in scan order: several rays can share the first time, take the
+        # one after the largest gap between them, seen in scan direction (#710)
+        time = ds.sortby(dim0).time.values
+        clockwise = np.sum(time[1:] > time[:-1]) >= np.sum(time[1:] < time[:-1])
+        first = np.flatnonzero(time == t[0])
+        gap = np.argmax(np.diff(first, prepend=first[-1] - len(time)))
+        a1gate = first[gap] if clockwise else first[gap - 1]
         fixed_angle = "az_angle" if dim0 == "elevation" else "elangle"
         ds_where = {
             fixed_angle: ds["sweep_fixed_angle"].values,
@@ -346,9 +352,9 @@ def to_odim(
         if valid.all() and np.count_nonzero(np.diff(tout_sorted)) < (
             len(tout_sorted) - 1
         ):
-            tout = np.roll(
-                np.linspace(tout_sorted[0], tout_sorted[-1], len(tout)), a1gate
-            )
+            position = (np.arange(len(tout)) - a1gate) * (1 if clockwise else -1)
+            tout = np.linspace(tout_sorted[0], tout_sorted[-1], len(tout))
+            tout = tout[position % len(tout)]
             tout_sorted = np.sort(tout)
 
         halft = np.diff(tout_sorted) / 2.0

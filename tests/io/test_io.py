@@ -1127,8 +1127,6 @@ def test_write_odim_repeated_times_spread(odim_file, tmp_path, closing):
     ds = dtree["sweep_0"].to_dataset().sortby("azimuth")
     first = int(ds.time.values.argmin())
     time = ds.time.dt.floor("s").values.copy()
-    # a single first ray, so that a1gate does not depend on how ties sort
-    time[first] -= np.timedelta64(1, "s")
     dtree["sweep_0"] = xr.DataTree(ds.assign_coords(time=("azimuth", time)))
     path = tmp_path / "spread.h5"
     xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
@@ -1136,6 +1134,31 @@ def test_write_odim_repeated_times_spread(odim_file, tmp_path, closing):
         how = h5["dataset1/how"].attrs
         mid = (how["startazT"] + how["stopazT"]) / 2
     assert (np.diff(np.roll(mid, -first)) > 0).all()
+
+
+@pytest.mark.parametrize("direction", [1, -1], ids=["clockwise", "counter-clockwise"])
+@pytest.mark.parametrize("a1gate", [1, 200, 358])  # 1 and 358: first rays across north
+def test_write_odim_repeated_first_time(tmp_path, direction, a1gate):
+    # the first four rays share the first time (#710)
+    ds = xradar.model.create_sweep_dataset(
+        shape=(360, 10), elevation=1.0, direction=direction, a1gate=a1gate
+    )
+    ds = ds.swap_dims(time="azimuth").sortby("azimuth")
+    ds = ds.assign(DBZH=ds.azimuth * ds.range, sweep_number=0, sweep_fixed_angle=1.0)
+    first = ds.time.values.argmin()
+    true = (ds.time.values - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
+    root = ds[["longitude", "latitude", "altitude"]].assign(
+        time_coverage_start="2022-08-27T10:00:00Z"
+    )
+    sweep = ds.assign_coords(time=ds.time.dt.floor("s"))
+    dtree = xr.DataTree.from_dict({"/": root, "sweep_0": sweep})
+    path = tmp_path / "first.h5"
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
+    with h5py.File(path) as h5:
+        assert h5["dataset1/where"].attrs["a1gate"] == first
+        how = h5["dataset1/how"].attrs
+        mid = (how["startazT"] + how["stopazT"]) / 2
+    np.testing.assert_allclose(mid, true, rtol=0, atol=1)
 
 
 def test_write_odim_one_ray_time(odim_file, tmp_path, closing):
