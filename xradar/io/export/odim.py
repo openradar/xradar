@@ -208,7 +208,11 @@ def to_odim(
 
         ds = dtree.to_dataset()
         names = ["longitude", "latitude", "altitude"]
-        dtree.dataset = ds.assign_coords({name: ds[name].median() for name in names})
+        site = {name: ds[name].load().median() for name in names}
+        dtree.dataset = ds.assign_coords(site)
+
+    The check and this median use all rays of the file, also if only some sweeps
+    were opened.
     """
     root = dtree["/"]
 
@@ -262,9 +266,8 @@ def to_odim(
         ("lat", "latitude"),
         ("height", "altitude"),
     ]:
-        # fmin and fmax skip NaN
-        where[key] = np.fmin.reduce(root[name].values, axis=None)
-        if where[key] < np.fmax.reduce(root[name].values, axis=None):
+        where[key] = root[name].min().values
+        if where[key] < root[name].max():
             raise ValueError(
                 f"to_odim needs one site position, but {name} differs between the "
                 "rays and ODIM_H5 cannot store a moving radar. If the radar did not "

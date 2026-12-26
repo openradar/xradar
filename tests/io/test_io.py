@@ -1309,22 +1309,25 @@ def test_write_odim_site_per_ray(odim_file, tmp_path, closing):
         assert actual[name].shape == ()
         assert actual[name] == root[name]
 
-    # a moving radar
-    path = tmp_path / "moving.h5"
+    # any difference is refused, also GPS jitter
+    path = tmp_path / "jitter.h5"
     for name in names:
-        moving = same | {name: ("time", [np.nan, 1.0, 2.0, 3.0])}
-        dtree.dataset = root.assign_coords(moving)
+        v = root[name].item()
+        jitter = same | {name: ("time", [np.nan, v, v + 4e-6, v])}
+        dtree.dataset = root.assign_coords(jitter)
         with pytest.raises(ValueError, match=f"{name} differs between the rays"):
             xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
         assert not path.exists()
 
-    # the way out in the docstring
+    # the way out in the docstring, also with dask
+    dtree.dataset = dtree.to_dataset().chunk()
     ds = dtree.to_dataset()
-    dtree.dataset = ds.assign_coords({name: ds[name].median() for name in names})
+    site = {name: ds[name].load().median() for name in names}
+    dtree.dataset = ds.assign_coords(site)
     xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
     actual = closing(open_odim_datatree(path))
-    assert actual["altitude"] == 2.0
-    assert actual["latitude"] == root["latitude"]
+    for name in names:
+        assert actual[name] == root[name]
 
 
 def test_write_odim_hpl_rhi(hpl_file1, tmp_path, closing):
