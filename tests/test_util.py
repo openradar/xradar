@@ -4,6 +4,7 @@
 
 """Tests for `xradar` util package."""
 
+import datetime as dt
 import os
 import subprocess
 import sys
@@ -1020,6 +1021,23 @@ def test_ipol_time2(missing, a1gate, rot):
             dsx.pipe(util.ipol_time, direction=direction)
 
 
+@pytest.mark.parametrize("a1gate", [None, 5])
+def test_ipol_time_single_time(a1gate):
+    # one time has no rate to interpolate with, all rays get it (#675)
+    ds = model.create_sweep_dataset().swap_dims({"time": "azimuth"})
+    time = ds.time[5].values
+    ds["time"] = ds.time.where(ds.time == time)
+    out = util.ipol_time(ds, a1gate_idx=a1gate)
+    assert out.time.dtype == ds.time.dtype
+    assert (out.time == time).all()
+    # two times still give a rate: the rays in between are interpolated
+    ds = model.create_sweep_dataset().swap_dims({"time": "azimuth"})
+    ds["time"] = ds.time.where(ds.azimuth.isin(ds.azimuth[[5, 6]]))
+    out = util.ipol_time(ds, a1gate_idx=a1gate)
+    assert not out.time.isnull().any()
+    assert len(np.unique(out.time)) > 2
+
+
 def test_get_sweep_keys(cfradial1_sgp_file, closing):
     # Test finding sweep keys
     dtree = closing(io.open_cfradial1_datatree(cfradial1_sgp_file))
@@ -1408,6 +1426,38 @@ def test_build_groups_dict_metadata_from_sweep_attributes(monkeypatch):
     # the noise differs between the sweeps: it is left out, the others are not
     assert "noise_hc" not in calib
     assert not groups["/sweep_0"].attrs
+
+
+_PLUS2 = dt.timezone(dt.timedelta(hours=2))
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        str,
+        np.datetime64,
+        dt.datetime.fromisoformat,
+        lambda t: f"{t}Z",
+        lambda t: f"{t}+00:00",
+        lambda t: dt.datetime.fromisoformat(f"{t}+00:00").astimezone(_PLUS2),
+    ],
+    ids=["str", "dt64", "dt", "str-Z", "str-offset", "dt-aware"],
+)
+def test_create_volume_time_bounds(file_store, closing, kind):
+    filename = file_store.fetch("cor-main131125105503.RAW2049")
+    tree = closing(xd.open_datatree(filename, engine="iris", sweep=[0, 1, 2]))
+
+    # sub-second bounds select sweeps exactly, the labels are truncated:
+    # sweep_0 starts before the start bound, sweep_2 ends after the end bound
+    volume = util.create_volume(
+        [tree],
+        time_coverage_start=kind("2013-11-25T10:55:04.900000"),
+        time_coverage_end=kind("2013-11-25T10:56:19.500000"),
+    )
+
+    assert volume["time_coverage_start"].item() == "2013-11-25T10:55:04Z"
+    assert volume["time_coverage_end"].item() == "2013-11-25T10:56:19Z"
+    assert len(volume.children) == 1
 
 
 def test_create_volume_nat_ray_times(imd_file, closing):
