@@ -322,7 +322,8 @@ def to_odim(
         rscale = ds.range.values[1] / 1.0 - ds.range.values[0]
         rstart = (ds.range.values[0] - rscale / 2.0) / 1000.0
         # first ray in scan order: several rays can share the first time, take the
-        # one after the largest gap between them, seen in scan direction (#710)
+        # one after the largest gap between them, seen in scan direction (#710);
+        # the direction is that of most time steps along the angle
         time = ds.sortby(dim0).time.values
         clockwise = np.sum(time[1:] > time[:-1]) >= np.sum(time[1:] < time[:-1])
         first = np.flatnonzero(time == t[0])

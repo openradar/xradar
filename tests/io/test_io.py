@@ -1136,15 +1136,23 @@ def test_write_odim_repeated_times_spread(odim_file, tmp_path, closing):
     assert (np.diff(np.roll(mid, -first)) > 0).all()
 
 
-@pytest.mark.parametrize("direction", [1, -1], ids=["clockwise", "counter-clockwise"])
-@pytest.mark.parametrize("a1gate", [1, 200, 358])  # 1 and 358: first rays across north
-def test_write_odim_repeated_first_time(tmp_path, direction, a1gate):
+@pytest.mark.parametrize("direction", [1, -1], ids=["up", "down"])
+@pytest.mark.parametrize(
+    "dim0, a1gate",
+    # 1 and 358: first rays across north
+    [("azimuth", 1), ("azimuth", 200), ("azimuth", 358), ("elevation", 0)],
+)
+def test_write_odim_repeated_first_time(tmp_path, dim0, a1gate, direction):
     # the first four rays share the first time (#710)
-    ds = xradar.model.create_sweep_dataset(
-        shape=(360, 10), elevation=1.0, direction=direction, a1gate=a1gate
-    )
-    ds = ds.swap_dims(time="azimuth").sortby("azimuth")
-    ds = ds.assign(DBZH=ds.azimuth * ds.range, sweep_number=0, sweep_fixed_angle=1.0)
+    if dim0 == "azimuth":
+        kwargs = dict(elevation=1.0, direction=direction, a1gate=a1gate)
+    else:
+        kwargs = dict(azimuth=1.0, sweep="RHI")
+    ds = xradar.model.create_sweep_dataset(shape=(360, 10), **kwargs)
+    if dim0 == "elevation":
+        ds["elevation"] = ("time", ds.elevation.values[::direction])
+    ds = ds.swap_dims(time=dim0).sortby(dim0)
+    ds = ds.assign(DBZH=ds[dim0] * ds.range, sweep_number=0, sweep_fixed_angle=1.0)
     first = ds.time.values.argmin()
     true = (ds.time.values - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
     root = ds[["longitude", "latitude", "altitude"]].assign(
@@ -1153,12 +1161,16 @@ def test_write_odim_repeated_first_time(tmp_path, direction, a1gate):
     sweep = ds.assign_coords(time=ds.time.dt.floor("s"))
     dtree = xr.DataTree.from_dict({"/": root, "sweep_0": sweep})
     path = tmp_path / "first.h5"
-    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
+    # the ray times of an RHI are always written
+    optional_how = dim0 == "azimuth"
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=optional_how)
     with h5py.File(path) as h5:
         assert h5["dataset1/where"].attrs["a1gate"] == first
         how = h5["dataset1/how"].attrs
         mid = (how["startazT"] + how["stopazT"]) / 2
     np.testing.assert_allclose(mid, true, rtol=0, atol=1)
+    # spread over the rays in scan order
+    assert (np.diff(mid[np.argsort(true)]) > 0).all()
 
 
 def test_write_odim_one_ray_time(odim_file, tmp_path, closing):
