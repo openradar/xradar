@@ -6,6 +6,7 @@
 
 import os
 import warnings
+from datetime import datetime
 from functools import partial
 
 import numpy as np
@@ -610,6 +611,51 @@ def test_open_imd_datatree_single_element_list(imd_file, closing):
     dtree = closing(open_imd_datatree([imd_file]))
     assert isinstance(dtree, DataTree)
     assert "sweep_0" in dtree.children
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"min_angle": 99},
+        {"max_angle": 0},
+        {"time_coverage_start": datetime(2030, 1, 1)},
+        {"time_coverage_end": datetime(2000, 1, 1)},
+    ],
+)
+@pytest.mark.parametrize("opener", [open_imd_datatree, open_imd_volumes])
+def test_imd_one_file_list_filter_raises(imd_file, opener, kwargs):
+    with pytest.raises(ValueError, match="No sweeps remain after filtering"):
+        opener([imd_file], **kwargs)
+
+
+def test_open_imd_datatree_one_file_list_volume_args(imd_file, closing):
+    start, end = datetime(2000, 1, 1), datetime(2030, 1, 1)
+    dtree = closing(
+        open_imd_datatree(
+            [imd_file],
+            min_angle=0,
+            max_angle=99,
+            time_coverage_start=start,
+            time_coverage_end=end,
+            volume_number=7,
+        )
+    )
+    assert list(dtree.children) == ["sweep_0"]
+    assert dtree.attrs["volume_number"] == 7
+    assert dtree["time_coverage_start"].item() == "2000-01-01T00:00:00Z"
+    assert dtree["time_coverage_end"].item() == "2030-01-01T00:00:00Z"
+    # each argument counts on its own
+    dtree = closing(open_imd_datatree([imd_file], volume_number=7))
+    assert dtree.attrs["volume_number"] == 7
+
+
+def test_open_imd_datatree_one_file_list_unfiltered(imd_file, closing):
+    single = closing(open_imd_datatree(imd_file))
+    # None means "not set"
+    for kwargs in ({}, {"min_angle": None, "volume_number": None}):
+        dtree = closing(open_imd_datatree([imd_file], **kwargs))
+        xr.testing.assert_identical(dtree, single)
+        assert "volume_number" not in dtree.attrs
 
 
 def test_read_imd_sweep_reindex_angle(imd_file):
