@@ -51,6 +51,7 @@
 * FIX: the CfRadial1 reader decodes all string variables of the root and the sweeps; only ``sweep_mode`` was decoded, the others (``follow_mode``, ``prt_mode``, ``platform_type``, ``time_coverage_start``, ...) came back as bytes ({issue}`554`, {pull}`625`) by [@syedhamidali](https://github.com/syedhamidali)
 * FIX: IRIS 16-bit data types without a decoding function (e.g. ``DB_HCLASS2``) load with the ``uint16`` dtype they declare instead of ``int16``, which turned words from 0x8000 on negative. ``to_odim`` now writes ``DB_HCLASS2`` as ``uint16`` with ``nodata`` 65535 (before ``int16``, 32767) ({issue}`599`, {pull}`626`) by [@syedhamidali](https://github.com/syedhamidali)
 * FIX: ``IrisRawFile(rawdata=True)``: the mean ``azimuth`` is in BIN2 counts, signed like ``azi_start`` and ``azi_stop``, and takes the wrap at 2**16 counts the shorter way round; degree thresholds on the counts made 268 of 360 rays wrong in a sample sweep. ``site_coords`` returns longitude and latitude as the stored BIN4 counts, they were shifted by 360. Files with ``DB_XHDR`` open: the moment keeps the stored words and ``dtime_ms`` is read from them, it raised ``IndexError``. Decoded output is unchanged ({issue}`639`, {pull}`640`) by [@aladinor](https://github.com/aladinor)
+* FIX: ``xradar.transform.to_cfradial2(ds, sweep=...)`` lists only the returned sweeps in the root ``sweep_group_name`` and ``sweep_fixed_angle``, they listed all sweeps of the dataset ({issue}`733`, {pull}`741`) by [@syedhamidali](https://github.com/syedhamidali)
 
 ## 0.14.0 (2026-12-02)
 
