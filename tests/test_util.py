@@ -1458,3 +1458,48 @@ def test_create_volume_time_bounds(file_store, closing, kind):
     assert volume["time_coverage_start"].item() == "2013-11-25T10:55:04Z"
     assert volume["time_coverage_end"].item() == "2013-11-25T10:56:19Z"
     assert len(volume.children) == 1
+
+
+@pytest.mark.parametrize("a1gate", [None, 0, 5, 359])
+def test_ipol_time_cftime(a1gate):
+    # cftime times gave a TypeError in np.isnan (#703); the result equals datetime64's
+    cftime = pytest.importorskip("cftime")
+    ds = model.create_sweep_dataset().swap_dims({"time": "azimuth"})
+    ds["time"] = ds.time.where(~ds.azimuth.isin(ds.azimuth[[3, 4, 100, 359]]))
+    expected = util.ipol_time(ds, a1gate_idx=a1gate)
+
+    values = ds.time.values
+    missing = np.isnat(values)
+    times = np.empty(values.shape, dtype=object)
+    times[~missing] = cftime.num2date(
+        values[~missing].astype("datetime64[us]").astype("int64"),
+        "microseconds since 1970-01-01",
+        "standard",
+        only_use_cftime_datetimes=True,
+    )
+    times[missing] = None
+    out = util.ipol_time(ds.assign({"time": (["azimuth"], times)}), a1gate_idx=a1gate)
+
+    assert out.time.dtype == object
+    assert not out.time.isnull().any()
+    back = cftime.date2num(out.time.values, "microseconds since 1970-01-01", "standard")
+    np.testing.assert_array_equal(
+        back, expected.time.values.astype("datetime64[us]").astype("int64")
+    )
+
+
+def test_ipol_time_cftime_nothing_to_interpolate():
+    # all times valid, or none to interpolate from: the dataset is returned as it is
+    cftime = pytest.importorskip("cftime")
+    ds = model.create_sweep_dataset().swap_dims({"time": "azimuth"})
+    times = np.empty(ds.sizes["azimuth"], dtype=object)
+    times[:] = [
+        cftime.DatetimeGregorian(2026, 1, 1, 0, 0, i % 60) for i in range(times.size)
+    ]
+    full = ds.assign({"time": (["azimuth"], times)})
+    xr.testing.assert_identical(util.ipol_time(full), full.sortby("azimuth"))
+
+    none = np.empty(times.shape, dtype=object)
+    none[:] = None
+    empty = ds.assign({"time": (["azimuth"], none)})
+    assert util.ipol_time(empty).time.isnull().all()
