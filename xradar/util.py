@@ -1356,8 +1356,10 @@ def create_volume(
         for key in get_sweep_keys(dt):
             ds = xr.decode_cf(dt[key].dataset)
             time = ds["time"].values.astype("datetime64[ns]")
-            mask = time != np.datetime64("NaT", "ns")
-            time = time[mask]
+            # rays without time (NaT) do not count for the time of the sweep
+            time = time[~np.isnat(time)]
+            if time.size == 0:
+                raise ValueError(f"create_volume: all ray times of {key} are NaT.")
             t0 = time.min()
             t1 = time.max()
             angle = float(ds["sweep_fixed_angle"].item())
