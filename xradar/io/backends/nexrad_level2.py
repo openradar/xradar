@@ -1154,6 +1154,9 @@ class NEXRADLevel2File(NEXRADRecordFile):
                                 block_header[k] = v
                         sweep["msg_31_data_header"] = block_header
                         _msg_31_data_header.append(sweep)
+                elif current_sweep in self._data:
+                    # the cut has ended already, its last chunk arrived twice
+                    continue
                 # unambiguous range and nyquist velocity can change within a sweep
                 # (sector PRFs): MSG_1 has them in its header, MSG_31 in the RAD
                 # block of each ray

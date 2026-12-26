@@ -3774,6 +3774,18 @@ class TestRealChunkFiles:
             dtree["sweep_2"].dataset, intact["sweep_2"].dataset
         )
 
+    @pytest.mark.parametrize("last", [6, 12])
+    def test_repeated_end_chunk(self, nexrad_chunks_klot, last):
+        """The last chunk of a cut arrives twice, its rays count once (#661)."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:13]]
+        kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+        expected = xd.open_datatree(chunk_bytes, **kwargs)
+        chunk_bytes.insert(last, chunk_bytes[last])
+        with NEXRADLevel2File(b"".join(chunk_bytes), loaddata=False) as nex:
+            assert [len(rays) for rays in nex.msg_31_header] == [720, 720]
+        dtree = xd.open_datatree(chunk_bytes, **kwargs)
+        xarray.testing.assert_identical(dtree, expected)
+
     def test_partial_chunks_pad_mode(self, nexrad_chunks_klot):
         """Partial chunks with pad mode produce full azimuth grid with NaN."""
         chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:15]]
