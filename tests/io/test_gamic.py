@@ -364,3 +364,15 @@ def test_gamic_not_finite_values_are_skipped(gamic_file, tmp_path, closing):
     np.testing.assert_allclose(
         dtree["radar_calibration"].dataset.noise_power_v, -3.5802
     )
+
+
+def test_gamic_without_nyquist_velocity(gamic_file, tmp_path, closing):
+    # a scan without the value has no nyquist_velocity instead of an object None
+    path = tmp_path / "gamic_no_nyquist.h5"
+    shutil.copy(gamic_file, path)
+    with h5py.File(path, "a") as f:
+        del f["scan0/how"].attrs["nyquist_velocity"]
+        expected = float(f["scan1/how"].attrs["nyquist_velocity"])
+    dtree = closing(xd.open_datatree(path, engine="gamic", sweep=[0, 1]))
+    assert "nyquist_velocity" not in dtree["sweep_0"].dataset
+    np.testing.assert_allclose(dtree["sweep_1"].dataset.nyquist_velocity, expected)
