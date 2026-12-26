@@ -200,6 +200,15 @@ def to_odim(
     attributes (and none of them in its encoding) is taken as packed, as xarray
     does on writing. After decoding by hand, remove these attributes or decode
     with :func:`xarray.decode_cf` instead.
+
+    ODIM_H5 has one ``where/lon``, ``lat`` and ``height`` per file. Site positions
+    per ray are written as one value if all rays agree, a ``ValueError`` is raised
+    if they differ. For a radar that did not move (e.g. GPS jitter) set one position
+    first::
+
+        ds = dtree.to_dataset()
+        names = ["longitude", "latitude", "altitude"]
+        dtree.dataset = ds.assign_coords({name: ds[name].median() for name in names})
     """
     root = dtree["/"]
 
@@ -246,6 +255,22 @@ def to_odim(
             "but no sweep has one; open a CfRadial2 file with ray_dim='auto'."
         )
 
+    # where group, lon, lat, height, mandatory, one value each
+    where = {}
+    for key, name in [
+        ("lon", "longitude"),
+        ("lat", "latitude"),
+        ("height", "altitude"),
+    ]:
+        # fmin and fmax skip NaN
+        where[key] = np.fmin.reduce(root[name].values, axis=None)
+        if where[key] < np.fmax.reduce(root[name].values, axis=None):
+            raise ValueError(
+                f"to_odim needs one site position, but {name} differs between the "
+                "rays and ODIM_H5 cannot store a moving radar. If the radar did not "
+                "move, set one position first, see the notes in the to_odim docstring."
+            )
+
     h5 = h5py.File(filename, "w")
 
     # root group, only Conventions for ODIM_H5
@@ -278,12 +303,6 @@ def to_odim(
     h5_what = h5.create_group("what")
     _write_odim(what, h5_what)
 
-    # where group, lon, lat, height, mandatory
-    where = {
-        "lon": root["longitude"].values,
-        "lat": root["latitude"].values,
-        "height": root["altitude"].values,
-    }
     h5_where = h5.create_group("where")
     _write_odim(where, h5_where)
 

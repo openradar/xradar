@@ -1294,6 +1294,39 @@ def test_write_odim_rhi(file_store, tmp_path, closing, mode, optional_how):
     _assert_odim_rhi(actual, source)
 
 
+def test_write_odim_site_per_ray(odim_file, tmp_path, closing):
+    # ODIM_H5 has one site position, an array could not be read back (#724)
+    dtree = closing(open_odim_datatree(odim_file, sweep=[0]))
+    root = dtree.to_dataset()
+    names = ["longitude", "latitude", "altitude"]
+    # the same position for all rays, one without position
+    same = {k: ("time", [np.nan] + [root[k].item()] * 3) for k in names}
+    dtree.dataset = root.assign_coords(same)
+    path = tmp_path / "same.h5"
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+    actual = closing(open_odim_datatree(path))
+    for name in names:
+        assert actual[name].shape == ()
+        assert actual[name] == root[name]
+
+    # a moving radar
+    path = tmp_path / "moving.h5"
+    for name in names:
+        moving = same | {name: ("time", [np.nan, 1.0, 2.0, 3.0])}
+        dtree.dataset = root.assign_coords(moving)
+        with pytest.raises(ValueError, match=f"{name} differs between the rays"):
+            xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+        assert not path.exists()
+
+    # the way out in the docstring
+    ds = dtree.to_dataset()
+    dtree.dataset = ds.assign_coords({name: ds[name].median() for name in names})
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+    actual = closing(open_odim_datatree(path))
+    assert actual["altitude"] == 2.0
+    assert actual["latitude"] == root["latitude"]
+
+
 def test_write_odim_hpl_rhi(hpl_file1, tmp_path, closing):
     dtree = closing(xr.open_datatree(hpl_file1, engine="hpl"))
     path = tmp_path / "rhi.h5"

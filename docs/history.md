@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: ``to_odim`` writes one ``where/lon``, ``lat`` and ``height`` for a tree with one site position per ray (mobile radars), as ODIM_H5 defines them; it wrote arrays, and xradar could not read the file back. It raises a ``ValueError``, before the file is created, if the position differs between the rays; the docstring shows how to set one position for a radar that did not move ({issue}`724`) by [@aladinor](https://github.com/aladinor)
 * FIX: the CfRadial1 reader subsets the root ``sweep_group_name`` and ``sweep_fixed_angle`` to the sweeps selected with ``sweep=``, they listed all sweeps of the file, also after ``to_cfradial2`` ({issue}`729`, {pull}`731`) by [@aladinor](https://github.com/aladinor)
 * FIX: opening a NEXRAD Level II volume from a file-like object reads it into one buffer shared by all sweeps, it was copied again for every moment of every sweep. Files opened with ``open(path, "rb")``, streams that cannot be rewound and ``bytearray`` work now, they raised an error. The ``source`` encoding of the moments is now set for paths only, not to the file-like object or bytes ({issue}`707`, {pull}`719`) by [@aladinor](https://github.com/aladinor)
 * FIX: the ODIM and GAMIC readers leave out ``nyquist_velocity`` when the sweep has no ``how/NI`` (GAMIC: ``how/nyquist_velocity``), they returned a variable with value ``None`` and dtype ``object`` ({issue}`715`, {pull}`718`) by [@aladinor](https://github.com/aladinor)
