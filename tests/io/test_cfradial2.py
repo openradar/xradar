@@ -2,6 +2,7 @@
 # Copyright (c) 2026, openradar developers.
 # Distributed under the MIT License. See LICENSE for more info.
 
+import warnings
 from importlib.metadata import version
 
 import h5py
@@ -786,3 +787,24 @@ def test_cfradial2_to_odim_date(file_store, tmp_path):
         xd.io.to_odim(tree, outfile, source="NOD:spol")
     with h5py.File(outfile) as h5:
         assert h5["what"].attrs["date"] == b"20080604"
+
+
+def test_cfradial2_stored_angle_res_does_not_survive_irregular_angles(
+    odim_file, tmp_path, closing, recwarn
+):
+    # the sweep had a regular grid, its angle_res is stored; 12 irregular rays
+    # have none, the stored value must not stay (#728)
+    source = closing(xd.open_datatree(odim_file, engine="odim", sweep=[0]))
+    ds = source["sweep_0"].to_dataset()
+    ds.azimuth.attrs["angle_res"] = 1.0
+    keep = np.sort(np.random.default_rng(0).choice(ds.sizes["azimuth"], 12, False))
+    keep = np.unique(np.r_[0, keep * 29 % ds.sizes["azimuth"]])
+    thin = ds.sortby("azimuth").isel(azimuth=keep)
+    thin.azimuth.attrs["angle_res"] = 1.0
+    source["sweep_0"] = xr.DataTree(thin)
+    path = tmp_path / "irregular.nc"
+    xd.io.to_cfradial2(source, path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        back = closing(xd.open_datatree(path, engine="cfradial2"))
+    assert "angle_res" not in back["sweep_0"].azimuth.attrs

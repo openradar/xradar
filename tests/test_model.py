@@ -295,3 +295,9 @@ def test_azimuth_attrs_irregular_angles_have_no_angle_res(recwarn):
     assert not [w for w in recwarn if "Mean of empty slice" in str(w.message)]
     # regular angles still get it
     assert model.get_azimuth_attrs(np.arange(0.5, 360, 1.0))["angle_res"] == 1.0
+
+
+def test_azimuth_attrs_gap_keeps_angle_res():
+    # a mostly regular sweep with a gap still has its resolution
+    azi = np.delete(np.arange(0.5, 360, 1.0), slice(10, 20))
+    assert model.get_azimuth_attrs(azi)["angle_res"] == 1.0
