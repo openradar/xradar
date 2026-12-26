@@ -1204,7 +1204,9 @@ def conform_cfradial2_sweep_group(obj, optional, dim0=None, sort=True, keep=()):
             sweep_mode = sweep_mode.decode()
         dim0 = "elevation" if sweep_mode in ELEVATION_SWEEP_MODES else "azimuth"
         if dim0 not in obj.dims:
-            dim0 = "time"
+            # e.g. a tree saved before manual_rhi had elevation as ray dimension
+            other = "azimuth" if dim0 == "elevation" else "elevation"
+            dim0 = other if other in obj.dims else "time"
             assert dim0 in obj.dims
 
     keep_vars = determine_cfradial2_sweep_variables(obj, optional, dim0)

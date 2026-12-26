@@ -883,3 +883,37 @@ def test_cfradial1_elevation_modes_have_elevation_ray_dim(
 def test_cfradial1_ppi_mode_keeps_azimuth_ray_dim(cfradial1_file, closing):
     dtree = closing(xd.open_datatree(cfradial1_file, engine="cfradial1", sweep=[0]))
     assert "azimuth" in dtree["sweep_0"].dims
+
+
+@pytest.mark.parametrize("order", ["ppi_first", "rhi_first"])
+@pytest.mark.parametrize("mode", ["rhi", "manual_rhi", "elevation_surveillance"])
+def test_cfradial1_export_mixed_ppi_and_elevation_sweeps(
+    file_store, tmp_path, closing, mode, order
+):
+    # the ray dimension of the first sweep was used for all sweeps (#723)
+    path = _rhi_file_with_mode(file_store, tmp_path, mode)
+    dtree = closing(xd.open_datatree(path, engine="cfradial1"))
+    # the file has one site position per ray (#657), two sweeps need one
+    root = dtree.to_dataset(inherit=False)
+    site = {k: root[k].values[0] for k in ["longitude", "latitude", "altitude"]}
+    dtree.dataset = root.drop_vars("altitude_agl").assign_coords(site)
+    rhi = dtree["sweep_0"].to_dataset()
+    ppi = rhi.swap_dims(elevation="azimuth").assign(
+        sweep_mode="azimuth_surveillance", sweep_number=1
+    )
+    first, second = (ppi, rhi) if order == "ppi_first" else (rhi, ppi)
+    tree = dtree.copy()
+    tree["sweep_0"] = xr.DataTree(first.assign(sweep_number=0))
+    tree["sweep_1"] = xr.DataTree(second.assign(sweep_number=1))
+    out = tmp_path / "mixed.nc"
+    xd.io.to_cfradial1(tree, out)
+
+    back = closing(xd.open_datatree(out, engine="cfradial1"))
+    modes = {
+        name: str(back[name].to_dataset().sweep_mode.item())
+        for name in ("sweep_0", "sweep_1")
+    }
+    for name, sweep_mode in modes.items():
+        ray_dim = "azimuth" if sweep_mode == "azimuth_surveillance" else "elevation"
+        assert ray_dim in back[name].dims, (name, sweep_mode)
+    assert sorted(modes.values()) == sorted([mode, "azimuth_surveillance"])

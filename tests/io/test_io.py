@@ -1337,7 +1337,8 @@ def test_write_odim_rhi_on_azimuth(file_store, tmp_path, closing, mode):
 
 @pytest.mark.parametrize("mode", ["manual_rhi", "elevation_surveillance"])
 def test_write_odim_cfradial1_rhi_mode(file_store, tmp_path, closing, mode):
-    # the CfRadial1 reader puts only the rays of mode "rhi" on elevation
+    # the CfRadial1 reader puts the rays of these modes on elevation, like "rhi"
+    # (#723), so they are written as an RHI
     filename = file_store.fetch(
         "cfrad.20211011_223602.712_to_20211011_223612.091_DOW8_RHI.nc"
     )
@@ -1347,10 +1348,18 @@ def test_write_odim_cfradial1_rhi_mode(file_store, tmp_path, closing, mode):
         ds.to_netcdf(source)
     dtree = closing(xr.open_datatree(source, engine="cfradial1"))
     assert dtree["sweep_0"].sweep_mode == mode
+    assert "elevation" in dtree["sweep_0"].dims
+    # the file has one site position per ray, ODIM has one per file
+    root = dtree.to_dataset(inherit=False).drop_vars("altitude_agl")
+    site = {k: root[k].values[0] for k in ["longitude", "latitude", "altitude"]}
+    dtree.dataset = root.assign_coords(site)
     path = tmp_path / "rhi.h5"
-    with pytest.raises(ValueError, match="sweep_0: to_odim needs the rays of an RHI"):
-        xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
-    assert not path.exists()
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx")
+    with h5py.File(path) as h5:
+        assert h5["dataset1/what"].attrs["product"] == b"RHI"
+    actual = closing(open_odim_datatree(path))["sweep_0"].to_dataset()
+    assert actual.sweep_mode == "rhi"
+    assert "elevation" in actual.dims
 
 
 def test_write_odim_ppi_and_rhi(odim_file, file_store, tmp_path, closing):

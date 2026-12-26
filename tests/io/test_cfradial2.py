@@ -10,6 +10,7 @@ import pytest
 import xarray as xr
 
 import xradar as xd
+from xradar import model
 from xradar.io.backends import cfradial2 as cf2
 from xradar.io.export import cfradial2 as export_cf2
 
@@ -917,3 +918,38 @@ def test_cfradial2_elevation_modes_have_elevation_ray_dim(
     assert ds.sweep_mode == mode
     assert "elevation" in ds.dims
     assert "azimuth" not in ds.dims
+
+
+@pytest.mark.parametrize("mode", ["rhi", "manual_rhi", "elevation_surveillance"])
+def test_cfradial2_ppi_and_elevation_sweeps_ray_dims(
+    file_store, tmp_path, closing, mode
+):
+    # ray_dim="auto" gives each sweep the dimension of its mode (#723)
+    filename = file_store.fetch(
+        "cfrad.20211011_223602.712_to_20211011_223612.091_DOW8_RHI.nc"
+    )
+    source = closing(xd.open_datatree(filename, engine="cfradial1"))
+    rhi = source["sweep_0"].to_dataset().assign(sweep_mode=mode)
+    ppi = rhi.swap_dims(elevation="azimuth").assign(
+        sweep_mode="azimuth_surveillance", sweep_number=1
+    )
+    source["sweep_0"] = xr.DataTree(rhi)
+    source["sweep_1"] = xr.DataTree(ppi)
+    path = tmp_path / "mixed.nc"
+    xd.io.to_cfradial2(source, path)
+    dtree = closing(xd.open_datatree(path, engine="cfradial2", ray_dim="auto"))
+    assert "elevation" in dtree["sweep_0"].dims
+    assert "azimuth" not in dtree["sweep_0"].dims
+    assert "azimuth" in dtree["sweep_1"].dims
+    assert "elevation" not in dtree["sweep_1"].dims
+
+
+def test_conform_cfradial2_sweep_group_old_ray_dimension():
+    # a manual_rhi sweep on azimuth, as saved by an earlier release, was a bare
+    # AssertionError
+    ds = model.create_sweep_dataset().swap_dims({"time": "azimuth"})
+    ds["sweep_mode"] = xr.DataArray("manual_rhi")
+    assert "azimuth" in ds.dims and "elevation" not in ds.dims
+    out = model.conform_cfradial2_sweep_group(ds, optional=False)
+    assert out.sweep_mode == "manual_rhi"
+    assert out.sizes["time"] == ds.sizes["azimuth"]
