@@ -35,7 +35,6 @@ __doc__ = __doc__.format("\n   ".join(__all__))
 import datetime as dt
 import io
 import warnings
-from collections import ChainMap
 
 import h5netcdf
 import numpy as np
@@ -526,21 +525,24 @@ class _OdimH5NetCDFMetadata(_H5NetCDFMetadata):
     def grp(self):
         return self._root[self._group.split("/")[0]]
 
-    @property
-    def how(self):
-        """Get how-group attributes, of the dataset and of the file."""
-        if self._how is None:
-            # top-level how applies to all datasets (ODIM_H5 section 4.4)
-            groups = (self.grp, self._root)
-            self._how = ChainMap(*(g["how"].attrs for g in groups if "how" in g))
-        return self._how
+    def _from_how(self, func):
+        """Apply func to the how of the dataset, else to the how of the file."""
+        try:
+            return func(self.how)
+        except (AttributeError, KeyError, TypeError):
+            # top-level how applies to all datasets (ODIM_H5 section 4.4),
+            # its arrays only to those with that many rays
+            how, nrays = self._root["how"].attrs, self.where["nrays"]
+            return func(
+                {k: v for k, v in how.items() if k == "NI" or np.size(v) == nrays}
+            )
 
     def _get_fixed_dim_and_angle(self):
         return _get_fixed_dim_and_angle(self.where)
 
     def _get_ray_times(self, nrays=None):
         try:
-            time_data = _get_time_how(self.how)
+            time_data = self._from_how(_get_time_how)
             self._need_time_recalc = False
         except (AttributeError, KeyError, TypeError):
             time_data = _get_time_what(self.what, self.where, nrays)
@@ -579,7 +581,7 @@ class _OdimH5NetCDFMetadata(_H5NetCDFMetadata):
     @property
     def _azimuth(self):
         try:
-            azimuth = _get_azimuth_how(self.how)
+            azimuth = self._from_how(_get_azimuth_how)
         except (AttributeError, KeyError, TypeError):
             azimuth = _get_azimuth_where(self.where)
         return Variable((self.dim0,), azimuth, get_azimuth_attrs())
@@ -587,7 +589,7 @@ class _OdimH5NetCDFMetadata(_H5NetCDFMetadata):
     @property
     def _elevation(self):
         try:
-            elevation = _get_elevation_how(self.how)
+            elevation = self._from_how(_get_elevation_how)
         except (AttributeError, KeyError, TypeError):
             elevation = _get_elevation_where(self.where)
         return Variable((self.dim0,), elevation, get_elevation_attrs())
@@ -608,7 +610,7 @@ class _OdimH5NetCDFMetadata(_H5NetCDFMetadata):
     @property
     def _nyquist_velocity(self):
         try:
-            return float(self.how["NI"])
+            return float(self._from_how(lambda how: how["NI"]))
         except (AttributeError, KeyError, TypeError):
             return None
 
