@@ -633,3 +633,34 @@ def test_open_odim_nyquist_velocity(odim_file, closing):
     nyquist = dtree["sweep_0"].dataset.nyquist_velocity
     assert nyquist.dtype == float
     np.testing.assert_allclose(nyquist, expected)
+
+
+def test_open_odim_root_how(tmp_path, closing):
+    # how of the file applies to all datasets, how of a dataset wins (#717)
+    path = tmp_path / "root_how.h5"
+    with h5py.File(path, "w") as f:
+        f.attrs["Conventions"] = np.bytes_("ODIM_H5/V2_2")
+        f.create_group("where").attrs.update(dict(lon=10.0, lat=50.0, height=100.0))
+        f.create_group("how").attrs.update(
+            dict(NI=30.0, startelA=np.arange(4.0), stopelA=np.arange(4.0) + 1)
+        )
+        for i in [1, 2]:
+            dataset = f.create_group(f"dataset{i}")
+            dataset.create_group("what").attrs.update(
+                dict(startdate=b"20231114", starttime=b"221320", enddate=b"20231114")
+                | dict(endtime=b"221324")
+            )
+            dataset.create_group("where").attrs.update(
+                dict(az_angle=123.0, nrays=4, nbins=3, a1gate=0)
+                | dict(rstart=0.0, rscale=100.0)
+            )
+            dataset.create_group("data1/what").attrs["quantity"] = b"DBZH"
+            dataset["data1/data"] = np.ones((4, 3), "uint8")
+        f.create_group("dataset2/how").attrs["NI"] = 20.0
+
+    dtree = closing(xd.open_datatree(path, engine="odim"))
+    assert dtree["sweep_0"]["nyquist_velocity"] == 30.0
+    assert dtree["sweep_1"]["nyquist_velocity"] == 20.0
+    for sweep in ["sweep_0", "sweep_1"]:
+        # failed with a KeyError: 'elangle'
+        np.testing.assert_array_equal(dtree[sweep]["elevation"], np.arange(4) + 0.5)

@@ -35,6 +35,7 @@ __doc__ = __doc__.format("\n   ".join(__all__))
 import datetime as dt
 import io
 import warnings
+from collections import ChainMap
 
 import h5netcdf
 import numpy as np
@@ -524,6 +525,15 @@ class _OdimH5NetCDFMetadata(_H5NetCDFMetadata):
     @property
     def grp(self):
         return self._root[self._group.split("/")[0]]
+
+    @property
+    def how(self):
+        """Get how-group attributes, of the dataset and of the file."""
+        if self._how is None:
+            # top-level how applies to all datasets (ODIM_H5 section 4.4)
+            groups = (self.grp, self._root)
+            self._how = ChainMap(*(g["how"].attrs for g in groups if "how" in g))
+        return self._how
 
     def _get_fixed_dim_and_angle(self):
         return _get_fixed_dim_and_angle(self.where)
