@@ -4,10 +4,12 @@
 
 """Backends accept path-like and rewound file-like inputs."""
 
+import gzip
 import io
 from pathlib import Path
 
 import numpy as np
+import py
 import pytest
 import xarray as xr
 
@@ -85,3 +87,90 @@ def test_cfradial1_fix_second_angle_datatree(cfradial1_file):
     ):
         assert np.unique(fixed["sweep_0"].elevation.values).size == 1
         assert np.unique(raw["sweep_0"].elevation.values).size > 1
+
+
+class _CountingBytesIO(io.BytesIO):
+    copies = 0
+
+    def __deepcopy__(self, memo):
+        self.copies += 1
+        return self
+
+
+class _Unseekable(io.BytesIO):
+    def seek(self, *args):
+        raise io.UnsupportedOperation("seek")
+
+
+#: readers which read a file-like object into bytes (#720)
+_READ_ONCE = pytest.mark.parametrize(
+    "engine,file_fixture,moment",
+    [
+        ("furuno", "furuno_scnx_file", "DBZH"),
+        ("iris", "iris0_file", "DBZH"),
+        ("uf", "uf_file_2", "DBTH"),
+    ],
+)
+
+
+def _plain_file(filename, tmp_path):
+    """``filename`` as an uncompressed file."""
+    if not filename.endswith(".gz"):
+        return Path(filename)
+    path = tmp_path / Path(filename).stem
+    with gzip.open(filename) as f:
+        path.write_bytes(f.read())
+    return path
+
+
+@_READ_ONCE
+def test_filelike_not_copied(engine, file_fixture, moment, request, tmp_path, closing):
+    # xarray deep-copies the lazy variables with all they refer to (#720)
+    path = _plain_file(request.getfixturevalue(file_fixture), tmp_path)
+
+    filelike = _CountingBytesIO(path.read_bytes())
+    dtree = closing(xd.open_datatree(filelike, engine=engine, sweep=[0]))
+    assert filelike.copies == 0
+    assert "source" not in dtree["sweep_0"][moment].encoding
+
+    filelike = _CountingBytesIO(path.read_bytes())
+    ds = closing(xr.open_dataset(filelike, engine=engine, group="sweep_0"))
+    assert filelike.copies == 0
+    assert "source" not in ds[moment].encoding
+
+    ds = closing(xr.open_dataset(str(path), engine=engine, group="sweep_0"))
+    assert ds[moment].encoding["source"] == str(path)
+
+
+@pytest.mark.parametrize(
+    "kind", ["bytearray", "unseekable", "open", "already_read", "py_path"]
+)
+@_READ_ONCE
+def test_datatree_input_kinds(
+    engine, file_fixture, moment, kind, request, tmp_path, closing
+):
+    path = _plain_file(request.getfixturevalue(file_fixture), tmp_path)
+    if kind == "bytearray":
+        source = bytearray(path.read_bytes())
+    elif kind == "unseekable":
+        source = _Unseekable(path.read_bytes())
+    elif kind == "open":
+        source = closing(path.open("rb"))
+    elif kind == "already_read":
+        source = io.BytesIO(path.read_bytes())
+        source.read()
+    else:
+        # a path with a read() method in text mode
+        source = py.path.local(str(path))
+
+    # all sweeps: the names are read first, then the sweeps
+    actual = closing(xd.open_datatree(source, engine=engine))
+    if kind == "open":
+        # the data can be loaded after the file is closed
+        source.close()
+    expected = closing(xd.open_datatree(path, engine=engine))
+    xr.testing.assert_identical(
+        actual["sweep_0"].to_dataset(), expected["sweep_0"].to_dataset()
+    )
+    if kind == "py_path":
+        assert actual["sweep_0"][moment].encoding["source"] == str(path)
