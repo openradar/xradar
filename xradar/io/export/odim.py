@@ -68,6 +68,16 @@ def _write_odim(source, destination):
             destination.attrs[key] = value
 
 
+def _decode_packed(da):
+    """Decode a variable of a tree opened with ``mask_and_scale=False``."""
+    # undecoded: the scaling is still in the attributes
+    cf_keys = {"scale_factor", "add_offset", "_FillValue"}
+    if cf_keys & da.attrs.keys() and not cf_keys & da.encoding.keys():
+        # a coordinate needs another name in the dataset
+        da = xr.decode_cf(da.to_dataset(name="packed"))["packed"].rename(da.name)
+    return da
+
+
 def _write_odim_dataspace(source, destination, compression, compression_opts):
     """Write ODIM_H5 Dataspaces.
 
@@ -91,12 +101,8 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
     data_list = [f"data{i + 1}" for i in range(len(keys))]
     data_idx = np.argsort(data_list)
     for idx in data_idx:
-        value = source[keys[idx]]
+        value = _decode_packed(source[keys[idx]])
         h5_data = destination.create_group(data_list[idx])
-        # undecoded (mask_and_scale=False): the scaling is still in the attributes
-        cf_keys = {"scale_factor", "add_offset", "_FillValue"}
-        if cf_keys & value.attrs.keys() and not cf_keys & value.encoding.keys():
-            value = xr.decode_cf(value.to_dataset())[value.name]
         enc = value.encoding
         dtype = np.dtype(enc.get("dtype", value.dtype))
 
@@ -387,12 +393,12 @@ def to_odim(
         halft = np.diff(tout_sorted) / 2.0
         difft = np.zeros(len(tout))
         difft[valid] = np.insert(halft, 0, halft[0] if halft.size else 0.0)
-        azout = ds.sortby(dim0).azimuth
+        azout = _decode_packed(ds.sortby(dim0).azimuth)
         diffa = np.diff(azout) / 2.0
         diffa = np.insert(diffa, 0, diffa[0])
         if dim0 == "elevation":
             diffa = 0.0  # the azimuth is fixed: no ray width from its jitter
-        elout = ds.sortby(dim0).elevation
+        elout = _decode_packed(ds.sortby(dim0).elevation)
         diffe = np.diff(elout) / 2.0
         diffe = np.insert(diffe, 0, diffe[0])
 

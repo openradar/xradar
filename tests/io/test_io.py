@@ -842,6 +842,53 @@ def test_write_odim_raw_tree(file_fixture, open_datatree, request, temp_file, cl
             )
 
 
+def test_write_odim_raw_tree_angles(furuno_scn_file, tmp_path, closing):
+    # Furuno stores the angles packed, how has degrees (#726)
+    how = {}
+    for mask_and_scale in [True, False]:
+        dtree = closing(
+            xr.open_datatree(
+                furuno_scn_file, engine="furuno", mask_and_scale=mask_and_scale
+            )
+        )
+        path = tmp_path / f"{mask_and_scale}.h5"
+        xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=True)
+        with h5py.File(path) as h5:
+            how[mask_and_scale] = dict(h5["dataset1/how"].attrs)
+    assert how[True].keys() == how[False].keys()
+    for name, expected in how[True].items():
+        np.testing.assert_array_equal(how[False][name], expected, err_msg=name)
+
+
+@pytest.mark.parametrize("dim0", ["azimuth", "elevation"])
+def test_write_odim_packed_angles(tmp_path, dim0):
+    # raw counts of 0.01 degrees in both angles (#726)
+    kwargs = dict(elevation=1.0)
+    if dim0 == "elevation":
+        kwargs = dict(azimuth=1.0, sweep="RHI")
+    ds = xradar.model.create_sweep_dataset(shape=(90, 10), **kwargs)
+    ds = ds.swap_dims(time=dim0).sortby(dim0)
+    ds = ds.assign(DBZH=ds[dim0] * ds.range, sweep_number=0, sweep_fixed_angle=1.0)
+    angles = {name: ds[name].values for name in ["azimuth", "elevation"]}
+    packed = {
+        name: (dim0, np.rint(val * 100).astype("uint16"), {"scale_factor": 0.01})
+        for name, val in angles.items()
+    }
+    root = ds[["longitude", "latitude", "altitude"]].assign(
+        time_coverage_start="2022-08-27T10:00:00Z"
+    )
+    dtree = xr.DataTree.from_dict({"/": root, "sweep_0": ds.assign_coords(packed)})
+    path = tmp_path / "packed.h5"
+    # the ray angles of an RHI are always written
+    optional_how = dim0 == "azimuth"
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=optional_how)
+    with h5py.File(path) as h5:
+        how = dict(h5["dataset1/how"].attrs)
+    for key, name in [("azA", "azimuth"), ("elA", "elevation")]:
+        mid = (how[f"start{key}"] + how[f"stop{key}"]) / 2
+        np.testing.assert_allclose(mid, angles[name], rtol=0, atol=0.006)
+
+
 def test_write_odim_raw_tree_stored_values(odim_file3, temp_file, closing):
     # same integers and scaling as in the source file, not only same values (#696)
     raw = closing(open_odim_datatree(odim_file3, sweep=[0], mask_and_scale=False))
