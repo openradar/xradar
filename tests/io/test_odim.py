@@ -620,6 +620,118 @@ def test_odim_how_value_missing_in_one_dataset(odim_how_file, closing):
     assert "radar_constant_h" in messages
 
 
+def _write_odim_rhi(path, how=None, where=None):
+    """Write an RHI as in ODIM_H5 2.2 Section 7.4, plus the given attributes.
+
+    ``None`` leaves an attribute out.
+    """
+    nrays, nbins = 6, 4
+    elevation = np.arange(nrays) + 0.5
+    attrs = {
+        "what": dict(object=b"ELEV", version=b"H5rad 2.2", source=b"NOD:xxxxx"),
+        "where": dict(lon=10.0, lat=50.0, height=100.0),
+        "dataset1/what": dict(
+            product=b"RHI",
+            startdate=b"20231114",
+            starttime=b"221320",
+            enddate=b"20231114",
+            endtime=b"221326",
+        ),
+        "dataset1/where": dict(
+            az_angle=123.0, nrays=nrays, nbins=nbins, rstart=0.0, rscale=100.0
+        ),
+        "dataset1/how": dict(startelA=elevation - 0.5, stopelA=elevation + 0.5),
+        "dataset1/data1/what": dict(
+            quantity=b"DBZH", gain=0.5, offset=-32.0, nodata=255.0, undetect=0.0
+        ),
+    }
+    attrs["dataset1/where"].update(where or {})
+    attrs["dataset1/how"].update(how or {})
+    with h5py.File(path, "w") as f:
+        f.attrs["Conventions"] = np.bytes_("ODIM_H5/V2_2")
+        for name, values in attrs.items():
+            values = {k: v for k, v in values.items() if v is not None}
+            f.require_group(name).attrs.update(values)
+        f["dataset1/data1/data"] = np.full((nrays, nbins), 100, "uint8")
+
+
+def _seconds(ds):
+    """Ray times in seconds after the start of the dataset."""
+    return (ds.time.values - np.datetime64("2023-11-14T22:13:20")) / np.timedelta64(
+        1, "s"
+    )
+
+
+def test_open_odim_rhi(tmp_path, closing):
+    # no where/a1gate: failed with a KeyError (#725)
+    path = tmp_path / "rhi.h5"
+    _write_odim_rhi(path)
+    ds = closing(xd.open_datatree(path, engine="odim"))["sweep_0"].to_dataset()
+    assert ds.sweep_mode == "rhi"
+    assert ds.sweep_fixed_angle == 123.0
+    assert ds.DBZH.dims == ("elevation", "range")
+    np.testing.assert_allclose(ds.DBZH, 18.0)
+    np.testing.assert_array_equal(ds.elevation, np.arange(6) + 0.5)
+    # without ray times in how: evenly spaced from start to end
+    np.testing.assert_allclose(_seconds(ds), np.arange(6) + 0.5)
+
+
+@pytest.mark.parametrize("ray_azimuth", [False, True])
+def test_open_odim_rhi_azimuth(tmp_path, closing, ray_azimuth):
+    # was spread over 0 to 360 degrees without how/startazA (#725)
+    path = tmp_path / "rhi.h5"
+    expected = np.full(6, 123.0)
+    how = {}
+    if ray_azimuth:
+        # the measured azimuths win over the nominal where/az_angle
+        expected = 123.0 + np.arange(6) / 100
+        how = dict(startazA=expected, stopazA=expected)
+    _write_odim_rhi(path, how=how, where=dict(a1gate=0))
+    ds = closing(xd.open_datatree(path, engine="odim"))["sweep_0"].to_dataset()
+    assert ds.azimuth.dims == ("elevation",)
+    assert ds.azimuth.dtype == np.float64
+    np.testing.assert_allclose(ds.azimuth, expected, rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize("names", ["el", "az", "both"])
+def test_open_odim_rhi_ray_times(tmp_path, closing, names):
+    # startelT and stopelT were not read (#725)
+    path = tmp_path / "rhi.h5"
+    start = 1700000000.0 + 2 + 0.5 * np.arange(6)  # 2 s after the dataset start
+    how = {}
+    if names in ["az", "both"]:
+        shift = 1 if names == "both" else 0  # the elevation times win
+        how.update(startazT=start + shift, stopazT=start + shift + 0.5)
+    if names in ["el", "both"]:
+        how.update(startelT=start, stopelT=start + 0.5)
+    _write_odim_rhi(path, how=how, where=dict(a1gate=0))
+    ds = closing(xd.open_datatree(path, engine="odim"))["sweep_0"].to_dataset()
+    np.testing.assert_allclose(_seconds(ds), 2.25 + 0.5 * np.arange(6), atol=1e-6)
+
+
+@pytest.mark.parametrize("mode", ["rhi", "azimuth_surveillance"])
+def test_open_odim_a1gate(tmp_path, closing, mode):
+    # where/a1gate rotates the times made from the start and end of the dataset
+    path = tmp_path / "a1gate.h5"
+    how, where = {}, dict(a1gate=2)
+    if mode == "azimuth_surveillance":
+        where.update(az_angle=None, elangle=1.0)
+        # the ray times of an RHI are not used for a PPI
+        how = dict(startelT=np.full(6, 1.7e9), stopelT=np.full(6, 1.7e9))
+    _write_odim_rhi(path, how=how, where=where)
+    ds = closing(xd.open_datatree(path, engine="odim"))["sweep_0"].to_dataset()
+    assert ds.sweep_mode == mode
+    np.testing.assert_allclose(_seconds(ds), [4.5, 5.5, 0.5, 1.5, 2.5, 3.5])
+
+
+def test_open_odim_ppi_needs_a1gate(tmp_path):
+    # only an RHI may come without where/a1gate
+    path = tmp_path / "ppi.h5"
+    _write_odim_rhi(path, where=dict(az_angle=None, elangle=1.0))
+    with pytest.raises(KeyError, match="a1gate"):
+        xd.open_datatree(path, engine="odim")
+
+
 def test_open_odim_without_ni(odim_file2, closing):
     # the file has no how/NI: no nyquist_velocity instead of an object None
     dtree = closing(xd.open_datatree(odim_file2, engine="odim", sweep=[0]))
@@ -633,3 +745,53 @@ def test_open_odim_nyquist_velocity(odim_file, closing):
     nyquist = dtree["sweep_0"].dataset.nyquist_velocity
     assert nyquist.dtype == float
     np.testing.assert_allclose(nyquist, expected)
+
+
+def test_open_odim_root_ni(odim_file3, closing):
+    # this file has how/NI only at the root (#717)
+    with h5py.File(odim_file3) as f:
+        expected = f["how"].attrs["NI"]
+    dtree = closing(xd.open_datatree(odim_file3, engine="odim", sweep=[0]))
+    np.testing.assert_allclose(dtree["sweep_0"]["nyquist_velocity"], expected)
+
+
+def test_open_odim_root_how(tmp_path, closing):
+    # how of the file applies to all datasets, how of a dataset wins (#717)
+    path = tmp_path / "root_how.h5"
+    rays = np.arange(4.0)
+    times = 1700000010.0 + rays  # 10 s after the start of the datasets
+    with h5py.File(path, "w") as f:
+        f.attrs["Conventions"] = np.bytes_("ODIM_H5/V2_2")
+        f.create_group("where").attrs.update(dict(lon=10.0, lat=50.0, height=100.0))
+        f.create_group("how").attrs.update(
+            dict(NI=30.0, startelA=rays, stopelA=rays + 1)
+            | dict(startazA=90 * rays + 10, stopazA=90 * rays + 12)
+            | dict(startazT=times, stopazT=times + 0.5)
+        )
+        for i, nrays in enumerate([4, 4, 5], 1):
+            dataset = f.create_group(f"dataset{i}")
+            dataset.create_group("what").attrs.update(
+                dict(startdate=b"20231114", starttime=b"221320", enddate=b"20231114")
+                | dict(endtime=b"221325")
+            )
+            dataset.create_group("where").attrs.update(
+                dict(elangle=1.0, nrays=nrays, nbins=3, a1gate=0)
+                | dict(rstart=0.0, rscale=100.0)
+            )
+            dataset.create_group("data1/what").attrs["quantity"] = b"DBZH"
+            dataset["data1/data"] = np.ones((nrays, 3), "uint8")
+        f.create_group("dataset2/how").attrs.update(dict(NI=20.0, elangles=rays + 5))
+
+    dtree = closing(xd.open_datatree(path, engine="odim"))
+    first, second, third = (dtree[f"sweep_{i}"] for i in range(3))
+    assert first["nyquist_velocity"] == 30.0
+    np.testing.assert_array_equal(first["elevation"], rays + 0.5)
+    np.testing.assert_array_equal(first["azimuth"], 90 * rays + 11)
+    seconds = (first["time"] - np.datetime64("2023-11-14T22:13:20")).values
+    np.testing.assert_allclose(seconds / np.timedelta64(1, "s"), 10.25 + rays)
+    # its own values, also if the file has the same angles under another name
+    assert second["nyquist_velocity"] == 20.0
+    np.testing.assert_array_equal(second["elevation"], rays + 5)
+    # the arrays of the file do not fit 5 rays
+    np.testing.assert_array_equal(third["elevation"], np.ones(5))
+    np.testing.assert_array_equal(third["azimuth"], 72 * np.arange(5) + 36)
