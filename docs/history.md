@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: NEXRAD Level II: when the last chunk of a cut arrives twice, the repeated rays are skipped and the volume reads as without the repeated chunk; it did not open, or the cut had the rays twice. A cut with other rays after its end-of-elevation radial (chunks out of order) is an incomplete sweep ({issue}`661`, {pull}`752`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes ``what/undetect`` equal to ``what/nodata`` for sources without an undetect code (e.g. NEXRAD and CfRadial1), it was the dtype maximum, which measured gates can use, so other software took these gates as "no echo" ({issue}`727`, {pull}`751`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes one ``where/lon``, ``lat`` and ``height`` for a tree with one site position per ray (mobile radars), as ODIM_H5 defines them; it wrote arrays, and xradar could not read the file back. It raises a ``ValueError``, before the file is created, if the position differs between the rays; the docstring shows how to set one position for a radar that did not move ({issue}`724`, {pull}`749`) by [@aladinor](https://github.com/aladinor)
 * FIX: the ODIM reader reads the ``how`` attributes of the file root for datasets whose own ``how`` does not give the value, e.g. ``how/NI`` for ``nyquist_velocity`` and ``how/startelA`` and ``how/stopelA``; per-ray arrays of the root only for datasets with as many rays. Only the ``how`` of the dataset was read ({issue}`717`, {pull}`748`) by [@aladinor](https://github.com/aladinor)
