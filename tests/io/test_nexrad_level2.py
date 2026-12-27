@@ -269,10 +269,15 @@ def test_msg1_cut_with_only_its_end_radial():
         assert numbers == [[1, 1], [2], [3, 3]]
 
 
-def test_first_cut_with_only_its_end_radial():
+@pytest.mark.parametrize("compressed", [False, True])
+def test_first_cut_with_only_its_end_radial(compressed):
     # The first radial of the data opens a cut, it was stored as cut -1 (#608).
     volume = _msg1_volume((125, 250), (125, 250))
-    with NEXRADLevel2File(volume[:-4864] + volume[-2432:]) as nex:
+    parts = [volume[24:-4864], volume[-2432:]]  # metadata, end radial
+    if compressed:
+        parts = [bz2.compress(part) for part in parts]
+        parts = [len(part).to_bytes(4, "big") + part for part in parts]
+    with NEXRADLevel2File(volume[:24] + b"".join(parts)) as nex:
         assert nex.incomplete_sweeps == {0}
         assert [len(rays) for rays in nex.msg_31_header] == [1]
 
@@ -3874,12 +3879,20 @@ class TestRealChunkFiles:
         assert found.shape == expected.shape
         assert (found == expected).all(axis=1).sum() == 720 - 120 * len(lost)
 
-    def test_missing_metadata_record(self, nexrad_chunks_klot):
+    @pytest.mark.parametrize("misread_msg1", [False, True])
+    def test_missing_metadata_record(self, nexrad_chunks_klot, misread_msg1):
         """The first radials, read as metadata records, are no cut (#608)."""
         chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:13]]
         kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
         intact = xd.open_datatree(chunk_bytes, **kwargs)
         chunk_bytes[0] = chunk_bytes[0][:24]  # the volume header only
+        if misread_msg1:
+            # as in KLOT20250819_124953_V06: ray data that looks like a message
+            block = bytearray(bz2.decompress(chunk_bytes[1][4:]))
+            block[2432 + 15] = 1  # message type
+            block[2432 + 40 : 2432 + 42] = bytes([0, 1])  # radial status
+            record = bz2.compress(block)
+            chunk_bytes[1] = len(record).to_bytes(4, "big") + record
         with pytest.warns(UserWarning, match=r"Dropped 1 .* cut\(s\) \[0\]"):
             dtree = xd.open_datatree(chunk_bytes, **kwargs)
         assert list(dtree.children) == ["sweep_1"]

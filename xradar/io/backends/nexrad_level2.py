@@ -1043,14 +1043,15 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 # 5 - start of new elevation, last elevation in VCP
                 has_start = status in [0, 3, 5]
                 # the start radial can be missing, then the first radial or a new
-                # elevation number tells that a new cut has begun. A first MSG_31
-                # inside the metadata is misread, without data blocks it is junk
+                # elevation number tells that a new cut has begun. Inside the
+                # metadata only an uncompressed MSG_1 is read at its position, a
+                # MSG_31 without data blocks is junk
                 if has_start or (
                     (
-                        msg_type == 1
+                        (msg_type == 1 and not self.is_compressed)
                         or (
                             self.record_number >= METADATA_RECORDS
-                            and msg_31_header["block_count"] > 0
+                            and msg_31_header.get("block_count", 1) > 0
                         )
                     )
                     if current_sweep < 0
