@@ -30,7 +30,7 @@ from xradar.io.backends.nexrad_level2 import (
 )
 
 
-def _msg1_volume(ref_grid, doppler_grid, elevation_number=1):
+def _msg1_volume(ref_grid, doppler_grid, elevation_number=1, numbers=(1, 2)):
     """Two uncompressed Message 1 rays (ICD 2620002, Table III)."""
     volume = bytearray(b"ARCHIVE2.001" + struct.pack(">II4s", 18000, 0, b"TEST"))
     # The first 134 records are reserved for the volume metadata.
@@ -47,7 +47,7 @@ def _msg1_volume(ref_grid, doppler_grid, elevation_number=1):
             18000,
             100,
             ray * 4096,
-            ray + 1,
+            numbers[ray],
             status,
             100,
             elevation_number,
@@ -302,10 +302,8 @@ def test_msg1_missing_start_radial(nexradlevel2_msg1_file):
 )
 def test_azimuth_number_tells_missing_radials(numbers, incomplete):
     # The end radial has the number of radials of its cut (#711), 0 is not set.
-    volume = bytearray(_msg1_volume((125, 250), (125, 250)))
-    for record, number in zip((2, 1), numbers):
-        struct.pack_into(">H", volume, len(volume) - record * 2432 + 38, number)
-    with NEXRADLevel2File(bytes(volume)) as nex:
+    volume = _msg1_volume((125, 250), (125, 250), numbers=numbers)
+    with NEXRADLevel2File(volume) as nex:
         assert nex.incomplete_sweeps == incomplete
 
 
@@ -3538,9 +3536,11 @@ class TestRestartedCut:
     def test_chunks_starting_mid_sweep(self, nexrad_chunks_klot):
         """A hole after the S chunk leaves a fragment without a start radial."""
         chunks = [f.read_bytes() for f in nexrad_chunks_klot]
-        with xarray.open_datatree(
-            [chunks[0]] + chunks[4:], engine="nexradlevel2", sweep=[1]
-        ) as dtree:
+        del chunks[1:4]
+        with NEXRADLevel2File(b"".join(chunks), loaddata=False) as nex:
+            assert nex.incomplete_sweeps == set()  # the fragment is no cut (#608)
+            assert -1 in nex.data
+        with xarray.open_datatree(chunks, engine="nexradlevel2", sweep=[1]) as dtree:
             sweep = dtree["sweep_1"]
             # the rays of sweep_1 belong to the third cut of the VCP
             assert sweep["elevation"].median().item() == pytest.approx(0.92, abs=0.05)
@@ -3758,12 +3758,14 @@ class TestRealChunkFiles:
         assert found.shape == expected.shape
         assert (found == expected).all(axis=1).sum() == 600
 
-    def test_missing_middle_radials(self, nexrad_chunks_klot):
+    @pytest.mark.parametrize("repeated", [[], [2]])
+    def test_missing_middle_radials(self, nexrad_chunks_klot, repeated):
         """A cut that lost radials in the middle is incomplete (#711)."""
         chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:13]]
         kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
         intact = xd.open_datatree(chunk_bytes, **kwargs)
-        del chunk_bytes[3]  # 120 rays in the middle of sweep 0
+        # 120 rays in the middle of sweep 0, a repeated chunk does not replace them
+        chunk_bytes[3:4] = [chunk_bytes[i] for i in repeated]
         with pytest.warns(UserWarning, match=r"Dropped 1 .* cut\(s\) \[0\]"):
             dropped = xd.open_datatree(chunk_bytes, **kwargs)
         assert list(dropped.children) == ["sweep_1"]

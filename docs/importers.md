@@ -415,7 +415,10 @@ controls how incomplete sweeps are handled:
 
 - ``incomplete_sweep="pad"``: Incomplete sweeps are kept and reindexed to a
   full azimuth grid (360 or 720 azimuths depending on the auto-detected
-  angular resolution). Missing rays are filled with ``NaN``.
+  angular resolution). Missing rays are filled with ``NaN``. The rays are put on
+  the nominal grid, so a legacy Message 1 cut (more than 360 rays) can lose a few
+  recorded rays. ``xr.open_dataset(..., engine="nexradlevel2", group="sweep_N")``
+  returns the recorded rays.
 
 ```python
 # Drop mode (default) -- only complete sweeps

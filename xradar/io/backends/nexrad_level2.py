@@ -1173,7 +1173,11 @@ class NEXRADLevel2File(NEXRADRecordFile):
                     # azimuth_number counts the radials of a cut from 1 (ICD
                     # 2620002AA, Table XVII-A), fewer radials: some are lost
                     numbers = {ray["azimuth_number"] for ray in sweep_msg_31_header}
-                    if len(numbers) < msg_31_header["azimuth_number"]:
+                    # the rays before the first start radial (key -1) are no cut
+                    if (
+                        current_sweep >= 0
+                        and len(numbers) < msg_31_header["azimuth_number"]
+                    ):
                         sweep["complete"] = False
                     sweep["record_end"] = self.rh.recnum
                     sweep["intermediate_records"] = sweep_intermediate_records
