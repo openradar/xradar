@@ -296,6 +296,19 @@ def test_msg1_missing_start_radial(nexradlevel2_msg1_file):
             xarray.testing.assert_identical(tree[name].dataset, expected[name])
 
 
+@pytest.mark.parametrize(
+    ("numbers", "incomplete"),
+    [((1, 2), set()), ((1, 3), {0}), ((0, 0), set())],
+)
+def test_azimuth_number_tells_missing_radials(numbers, incomplete):
+    # The end radial has the number of radials of its cut (#711), 0 is not set.
+    volume = bytearray(_msg1_volume((125, 250), (125, 250)))
+    for record, number in zip((2, 1), numbers):
+        struct.pack_into(">H", volume, len(volume) - record * 2432 + 38, number)
+    with NEXRADLevel2File(bytes(volume)) as nex:
+        assert nex.incomplete_sweeps == incomplete
+
+
 def test_bad_data_flag_keeps_sweep_bounds():
     # 0x80 only flags bad data, the radial still starts or ends its cut.
     grid = (125, 250)
@@ -3739,6 +3752,28 @@ class TestRealChunkFiles:
                 xarray.testing.assert_identical(
                     tree[name].dataset, intact[name].dataset
                 )
+        # sweep 0 has its own 600 rays, the 120 lost ones are filled
+        found = padded["sweep_0"].dataset.DBZH.values
+        expected = intact["sweep_0"].dataset.DBZH.values
+        assert found.shape == expected.shape
+        assert (found == expected).all(axis=1).sum() == 600
+
+    def test_missing_middle_radials(self, nexrad_chunks_klot):
+        """A cut that lost radials in the middle is incomplete (#711)."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:13]]
+        kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+        intact = xd.open_datatree(chunk_bytes, **kwargs)
+        del chunk_bytes[3]  # 120 rays in the middle of sweep 0
+        with pytest.warns(UserWarning, match=r"Dropped 1 .* cut\(s\) \[0\]"):
+            dropped = xd.open_datatree(chunk_bytes, **kwargs)
+        assert list(dropped.children) == ["sweep_1"]
+        with pytest.warns(UserWarning, match="sweep_0 is incomplete and is padded"):
+            padded = xd.open_datatree(chunk_bytes, incomplete_sweep="pad", **kwargs)
+        assert list(padded.children) == ["sweep_0", "sweep_1"]
+        for tree in (dropped, padded):
+            xarray.testing.assert_identical(
+                tree["sweep_1"].dataset, intact["sweep_1"].dataset
+            )
         # sweep 0 has its own 600 rays, the 120 lost ones are filled
         found = padded["sweep_0"].dataset.DBZH.values
         expected = intact["sweep_0"].dataset.DBZH.values
