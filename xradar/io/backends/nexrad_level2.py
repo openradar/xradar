@@ -68,6 +68,7 @@ from xradar.io.backends.common import (
     SITE_COORDS_PARAM_DOC,
     _apply_reindex_coord,
     _apply_site_as_coords,
+    _as_bytes,
     _assign_root,
     _compose_docstring,
     _deprecate_first_dim,
@@ -256,23 +257,6 @@ SINT4 = {"fmt": "i", "dtype": "int32"}
 FLT4 = {"fmt": "f", "dtype": "float32"}
 CODE1 = {"fmt": "B"}
 CODE2 = {"fmt": "H"}
-
-
-def _as_bytes(source):
-    """Read a file-like object or a bytearray into bytes, paths are kept."""
-    if hasattr(source, "read"):
-        # rewind, the same file-like can be opened more than once
-        try:
-            source.seek(0)
-        except (AttributeError, OSError):
-            # no seek (e.g. sockets) or not seekable (e.g. pipes)
-            pass
-        data = source.read()
-        # memoryview raises a TypeError for str (text mode)
-        return data if isinstance(data, bytes) else bytes(memoryview(data))
-    if isinstance(source, bytearray):
-        return bytes(source)
-    return source
 
 
 class NEXRADFile:
