@@ -804,3 +804,18 @@ def test_furuno_store_radar_parameters():
         "half_power_beam_width_v": 2.76
     }
     assert params({}) == {}
+
+
+def test_open_furuno_scn_from_bytes(furuno_scn_file, closing):
+    # bytes have no file name to take the observation mode from
+    with gzip.open(furuno_scn_file) as f:
+        data = f.read()
+    with pytest.raises(
+        ValueError, match="Furuno `observation mode` can't be extracted"
+    ):
+        xd.open_datatree(data, engine="furuno")
+    dtree = closing(xd.open_datatree(data, engine="furuno", obsmode=1))
+    expected = closing(xd.open_datatree(furuno_scn_file, engine="furuno"))
+    np.testing.assert_array_equal(
+        dtree["sweep_0"]["DBZH"].values, expected["sweep_0"]["DBZH"].values
+    )

@@ -108,16 +108,17 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
 
         # p. 21 ff
         h5_what = h5_data.create_group("what")
-        # get maximum value for dtype for undetect and nodata if not available
+        # get maximum value for dtype for nodata if not available
         max_value = np.ma.minimum_fill_value(dtype)
         if float(max_value) > max_value:  # int64 maxima round up as doubles
             max_value = np.nextafter(float(max_value), 0)
-        undetect = float(enc.get("_Undetect", max_value))
 
         # set some defaults, if not available
         scale_factor = float(enc.get("scale_factor", 1.0))
         add_offset = float(enc.get("add_offset", 0.0))
         _fillvalue = float(enc.get("_FillValue", max_value))
+        # without an undetect code use nodata, no measured gate has it if _FillValue is set
+        undetect = float(enc.get("_Undetect", _fillvalue))
         what = {
             "quantity": FM301_TO_ODIM_NAMES.get(value.name, value.name),
             "gain": scale_factor,
@@ -202,10 +203,26 @@ def to_odim(
 
     Notes
     -----
+    ``what/undetect`` is ``_Undetect`` from the encoding (set by the ODIM and GAMIC
+    readers), otherwise it is equal to ``what/nodata``.
+
     A variable with ``scale_factor``, ``add_offset`` or ``_FillValue`` in its
     attributes (and none of them in its encoding) is taken as packed, as xarray
     does on writing. After decoding by hand, remove these attributes or decode
     with :func:`xarray.decode_cf` instead.
+
+    ODIM_H5 has one ``where/lon``, ``lat`` and ``height`` per file. Site positions
+    per ray are written as one value if all rays agree, a ``ValueError`` is raised
+    if they differ. For a radar that did not move (e.g. GPS jitter) set one position
+    first::
+
+        ds = dtree.to_dataset()
+        names = ["longitude", "latitude", "altitude"]
+        site = {name: ds[name].load().median() for name in names}
+        dtree.dataset = ds.assign_coords(site)
+
+    The check and this median use all rays of the file, also if only some sweeps
+    were opened.
     """
     root = dtree["/"]
 
@@ -252,6 +269,21 @@ def to_odim(
             "but no sweep has one; open a CfRadial2 file with ray_dim='auto'."
         )
 
+    # where group, lon, lat, height, mandatory, one value each
+    where = {}
+    for key, name in [
+        ("lon", "longitude"),
+        ("lat", "latitude"),
+        ("height", "altitude"),
+    ]:
+        where[key] = root[name].min().values
+        if where[key] < root[name].max():
+            raise ValueError(
+                f"to_odim needs one site position, but {name} differs between the "
+                "rays and ODIM_H5 cannot store a moving radar. If the radar did not "
+                "move, set one position first, see the notes in the to_odim docstring."
+            )
+
     h5 = h5py.File(filename, "w")
 
     # root group, only Conventions for ODIM_H5
@@ -284,12 +316,6 @@ def to_odim(
     h5_what = h5.create_group("what")
     _write_odim(what, h5_what)
 
-    # where group, lon, lat, height, mandatory
-    where = {
-        "lon": root["longitude"].values,
-        "lat": root["latitude"].values,
-        "height": root["altitude"].values,
-    }
     h5_where = h5.create_group("where")
     _write_odim(where, h5_where)
 
