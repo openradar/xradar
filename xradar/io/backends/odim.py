@@ -163,6 +163,9 @@ def _get_elevation_where(where):
 
 
 def _get_time_how(how, dim0="azimuth"):
+    # ODIM_H5 2.3 deprecates the names below in favour of startT and stopT
+    if "startT" in how and "stopT" in how:
+        return (how["startT"] + how["stopT"]) / 2.0
     # ODIM_H5 names the ray times of an RHI startelT and stopelT
     if dim0 == "elevation" and "startelT" in how and "stopelT" in how:
         return (how["startelT"] + how["stopelT"]) / 2.0
