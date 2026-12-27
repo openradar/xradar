@@ -3849,6 +3849,41 @@ class TestRealChunkFiles:
             dtree["sweep_2"].dataset, intact["sweep_2"].dataset
         )
 
+    @pytest.mark.parametrize(
+        ("start", "stop", "last"), [(1, 13, 6), (1, 13, 12), (-6, None, 6)]
+    )
+    def test_repeated_end_chunk(self, nexrad_chunks_klot, start, stop, last):
+        """The last chunk of a cut arrives twice, its rays count once (#661)."""
+        paths = nexrad_chunks_klot[:1] + nexrad_chunks_klot[start:stop]
+        chunk_bytes = [f.read_bytes() for f in paths]
+        kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+        with NEXRADLevel2File(b"".join(chunk_bytes), loaddata=False) as nex:
+            rays = [len(rays) for rays in nex.msg_31_header]
+        expected = xd.open_datatree(chunk_bytes, **kwargs)
+        chunk_bytes.insert(last, chunk_bytes[last])
+        with NEXRADLevel2File(b"".join(chunk_bytes), loaddata=False) as nex:
+            assert [len(rays) for rays in nex.msg_31_header] == rays
+            assert nex.incomplete_sweeps == set()
+        dtree = xd.open_datatree(chunk_bytes, **kwargs)
+        xarray.testing.assert_identical(dtree, expected)
+
+    def test_swapped_end_chunk(self, nexrad_chunks_klot):
+        """Rays after the end radial are lost, the cut is incomplete (#661)."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:13]]
+        kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+        intact = xd.open_datatree(chunk_bytes, **kwargs)
+        chunk_bytes[5:7] = chunk_bytes[6], chunk_bytes[5]
+        with pytest.warns(UserWarning, match=r"Dropped 1 .* cut\(s\) \[0\]"):
+            dropped = xd.open_datatree(chunk_bytes, **kwargs)
+        assert list(dropped.children) == ["sweep_1"]
+        with pytest.warns(UserWarning, match="sweep_0 is incomplete and is padded"):
+            padded = xd.open_datatree(chunk_bytes, incomplete_sweep="pad", **kwargs)
+        # sweep 0 has 600 rays, the 120 late ones are filled
+        found = padded["sweep_0"].dataset.DBZH.values
+        expected = intact["sweep_0"].dataset.DBZH.values
+        assert found.shape == expected.shape
+        assert (found == expected).all(axis=1).sum() == 600
+
     def test_partial_chunks_pad_mode(self, nexrad_chunks_klot):
         """Partial chunks with pad mode produce full azimuth grid with NaN."""
         chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:15]]
