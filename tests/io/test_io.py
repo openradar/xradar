@@ -1248,8 +1248,8 @@ def test_write_odim_repeated_first_time(tmp_path, dim0, a1gate, direction):
 @pytest.mark.parametrize("nat", [False, True], ids=["all", "nat"])
 @pytest.mark.parametrize("direction", [1, -1], ids=["up", "down"])
 @pytest.mark.parametrize("dim0", ["azimuth", "elevation"])
-def test_write_odim_time_gap(tmp_path, dim0, direction, nat):
-    # the wide interval belongs to the ray after the gap (#705)
+def test_write_odim_irregular_times(tmp_path, dim0, direction, nat):
+    # each ray gets its own time step (#705)
     if dim0 == "azimuth":
         kwargs = dict(elevation=1.0, direction=direction, a1gate=86)
     else:
@@ -1257,30 +1257,35 @@ def test_write_odim_time_gap(tmp_path, dim0, direction, nat):
     ds = xradar.model.create_sweep_dataset(shape=(360, 10), **kwargs)
     if dim0 == "elevation":
         ds["elevation"] = ("time", ds.elevation.values[::direction])
-    # rays in scan order: 10 rays are missing, or have no time
-    missing = (ds.time >= ds.time[100]) & (ds.time < ds.time[110])
-    after_gap = float(ds[dim0][110])
-    ds = ds.assign_coords(time=ds.time.where(~missing))
+    # in scan order: all steps differ, 10 rays are missing or have no time
+    seconds = np.linspace(0.1, 1, 360).cumsum()
+    time = ds.time.values[0] + (seconds * 1e9).astype("timedelta64[ns]")
+    keep = (np.arange(360) < 100) | (np.arange(360) >= 110)
+    time[~keep] = np.datetime64("NaT", "ns")
+    true = (time - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
+    half = np.full(360, np.nan)
+    half[keep] = np.diff(true[keep], prepend=np.nan) / 2
+    half[0] = half[1]
+    ds = ds.assign_coords(time=time)
+    ds = ds.assign(start=("time", true - half), stop=("time", true + half))
     ds = ds.swap_dims(time=dim0)
     if not nat:
-        ds = ds.isel({dim0: ~missing.values})
+        ds = ds.isel({dim0: keep})
     ds = ds.sortby(dim0)
     ds = ds.assign(DBZH=ds[dim0] * ds.range, sweep_number=0, sweep_fixed_angle=1.0)
     root = ds[["longitude", "latitude", "altitude"]].assign(
         time_coverage_start="2022-08-27T10:00:00Z"
     )
     dtree = xr.DataTree.from_dict({"/": root, "sweep_0": ds})
-    path = tmp_path / "gap.h5"
+    path = tmp_path / "irregular.h5"
     # the ray times of an RHI are always written
     optional_how = dim0 == "azimuth"
     xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=optional_how)
-    names = ["azT", "elT"] if dim0 == "elevation" else ["azT"]
     with h5py.File(path) as h5:
         how = dict(h5["dataset1/how"].attrs)
-    for name in names:
-        width = how[f"stop{name}"] - how[f"start{name}"]
-        wide = width > 3 * np.nanmedian(width)
-        np.testing.assert_array_equal(ds[dim0].values[wide], [after_gap])
+    for name in ["azT", "elT"] if dim0 == "elevation" else ["azT"]:
+        for key in ["start", "stop"]:
+            np.testing.assert_allclose(how[key + name], ds[key], rtol=0, atol=1e-5)
 
 
 def test_write_odim_one_ray_time(odim_file, tmp_path, closing):

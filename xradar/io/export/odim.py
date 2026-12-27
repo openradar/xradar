@@ -388,12 +388,11 @@ def to_odim(
             position = (np.arange(len(tout)) - a1gate) * (1 if clockwise else -1)
             tout = np.linspace(tout_sorted[0], tout_sorted[-1], len(tout))
             tout = tout[position % len(tout)]
-            tout_sorted = np.sort(tout)
 
-        halft = np.diff(tout_sorted) / 2.0
-        difft = np.zeros(len(tout))
         # the half steps are in time order, the rays in angle order (#705)
-        order = np.argsort(tout, kind="stable")[: len(tout_sorted)]  # NaN is last
+        order = np.argsort(tout, kind="stable")[: valid.sum()]  # NaN is last
+        halft = np.diff(tout[order]) / 2.0
+        difft = np.zeros(len(tout))
         difft[order] = np.insert(halft, 0, halft[0] if halft.size else 0.0)
         azout = _decode_packed(ds.sortby(dim0).azimuth)
         diffa = np.diff(azout) / 2.0
