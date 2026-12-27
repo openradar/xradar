@@ -304,6 +304,18 @@ def test_msg1_missing_start_radial(nexradlevel2_msg1_file):
             xarray.testing.assert_identical(tree[name].dataset, expected[name])
 
 
+@pytest.mark.parametrize("lost", [1, 356])
+def test_msg1_missing_first_radials(nexradlevel2_msg1_file, lost):
+    # The first cut has 367 radials from record 117 on, all others are kept (#608).
+    with open(nexradlevel2_msg1_file, "rb") as f:
+        volume = f.read(24 + 500 * 2432)
+    volume = volume[: 24 + 117 * 2432] + volume[24 + (117 + lost) * 2432 :]
+    with NEXRADLevel2File(volume, loaddata=False) as nex:
+        assert 0 in nex.incomplete_sweeps
+        assert min(nex.data) == 0
+        assert len(nex.msg_31_header[0]) == 367 - lost
+
+
 def test_bad_data_flag_keeps_sweep_bounds():
     # 0x80 only flags bad data, the radial still starts or ends its cut.
     grid = (125, 250)
@@ -3797,13 +3809,15 @@ class TestRealChunkFiles:
         assert found.shape == expected.DBZH.shape
         assert (found == expected.DBZH.values).all(axis=1).sum() == 120
 
+    # a junk start radial still counts for the sweep number
+    @pytest.mark.parametrize(("status", "name"), [(0, "sweep_1"), (1, "sweep_0")])
     @pytest.mark.parametrize("mode", ["drop", "pad"])
-    def test_junk_radial_is_no_cut(self, nexrad_chunks_klot, mode):
+    def test_junk_radial_is_no_cut(self, nexrad_chunks_klot, mode, status, name):
         """A radial without data blocks before the first cut is skipped (#643)."""
         chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:7]]
         # as in KDDC20170922_050218_V06: the header of a start radial, no data
         junk = bytearray(bz2.decompress(chunk_bytes[1][4:])[:2432])
-        junk[28 + 21 : 28 + 23] = bytes(2)  # radial status, elevation number
+        junk[28 + 21 : 28 + 23] = bytes([status, 0])  # and elevation number
         junk[28 + 30 : 28 + 32] = bytes(2)  # data block count
         struct.pack_into(">H", junk, 12, (2432 - 12) // 2)  # message size
         record = bz2.compress(junk)
@@ -3813,7 +3827,7 @@ class TestRealChunkFiles:
             dtree = xd.open_datatree(
                 chunk_bytes, engine="nexradlevel2", incomplete_sweep=mode
             )
-        assert list(dtree.children) == ["sweep_1"]
+        assert list(dtree.children) == [name]
         assert dtree.attrs["actual_elevation_cuts"] == 1
 
     def test_missing_start_radial(self, nexrad_chunks_klot):

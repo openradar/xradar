@@ -416,6 +416,9 @@ incomplete sweeps are handled:
   full azimuth grid (360 or 720 azimuths depending on the auto-detected
   angular resolution). Missing rays are filled with ``NaN``.
 
+``xr.open_dataset`` with ``group="sweep_N"`` has no ``incomplete_sweep``, it returns
+the recorded rays of an incomplete sweep without a warning.
+
 ```python
 # Drop mode (default) -- only complete sweeps
 dtree = xd.io.open_nexradlevel2_datatree(

@@ -243,6 +243,8 @@ CFP_FLAGS = {
 # Tables and page number refer to those in the second document unless
 # otherwise noted.
 RECORD_BYTES = 2432
+# records reserved for the volume metadata
+METADATA_RECORDS = 134
 COMPRESSION_RECORD_SIZE = 12
 CONTROL_WORD_SIZE = 4
 
@@ -504,7 +506,7 @@ class NEXRADRecordFile(NEXRADFile):
         not by a fixed message-count stride.
         """
         # Branch A: metadata records (always in LDM 0, fixed RECORD_BYTES stride)
-        if recnum < 134:
+        if recnum < METADATA_RECORDS:
             if self.is_compressed and not self._load_ldm(0):
                 return False
             start = recnum * RECORD_BYTES
@@ -1040,11 +1042,17 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 # 3 - start of new volume
                 # 5 - start of new elevation, last elevation in VCP
                 has_start = status in [0, 3, 5]
-                # the start radial can be missing, then the first radial after the
-                # metadata (134 records) or a new elevation number tells that a
-                # new cut has begun
+                # the start radial can be missing, then the first radial or a new
+                # elevation number tells that a new cut has begun. A first MSG_31
+                # inside the metadata is misread, without data blocks it is junk
                 if has_start or (
-                    self.record_number >= 134
+                    (
+                        msg_type == 1
+                        or (
+                            self.record_number >= METADATA_RECORDS
+                            and msg_31_header["block_count"] > 0
+                        )
+                    )
                     if current_sweep < 0
                     else msg_31_header["elevation_number"]
                     != sweep_msg_31_header[-1]["elevation_number"]
