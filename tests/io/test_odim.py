@@ -709,6 +709,51 @@ def test_open_odim_rhi_ray_times(tmp_path, closing, names):
     np.testing.assert_allclose(_seconds(ds), 2.25 + 0.5 * np.arange(6), atol=1e-6)
 
 
+@pytest.mark.parametrize("deprecated", [False, True])
+@pytest.mark.parametrize("mode", ["rhi", "azimuth_surveillance"])
+def test_open_odim_start_stop_times(tmp_path, closing, mode, deprecated):
+    # startT and stopT (ODIM_H5 2.3) were not read (#743)
+    path = tmp_path / "times.h5"
+    start = 1700000000.0 + 2 + 0.5 * np.arange(6)  # 2 s after the dataset start
+    how, where = dict(startT=start, stopT=start + 0.5), dict(a1gate=0)
+    if mode == "azimuth_surveillance":
+        where.update(az_angle=None, elangle=1.0)
+    if deprecated:
+        # startT and stopT win over the names they replace
+        how.update({f"start{ang}T": start + 1 for ang in ["az", "el"]})
+        how.update({f"stop{ang}T": start + 1.5 for ang in ["az", "el"]})
+    _write_odim_rhi(path, how=how, where=where)
+    ds = closing(xd.open_datatree(path, engine="odim"))["sweep_0"].to_dataset()
+    assert ds.sweep_mode == mode
+    np.testing.assert_allclose(_seconds(ds), 2.25 + 0.5 * np.arange(6), atol=1e-6)
+
+
+@pytest.mark.parametrize("old_names", [True, False])
+@pytest.mark.parametrize("new", ["only startT", "only stopT", "short"])
+def test_open_odim_unusable_start_stop_times(tmp_path, closing, new, old_names):
+    # without one startT and stopT per ray: the older names, else evenly spaced
+    path = tmp_path / "times.h5"
+    start = 1700000000.0 + 2 + 0.5 * np.arange(6)
+    how = dict(startT=start + 1, stopT=start + 1.5)
+    if new == "short":
+        how = {name: times[:5] for name, times in how.items()}
+    else:
+        how = {new.split()[1]: how[new.split()[1]]}
+    expected = np.arange(6) + 0.5
+    if old_names:
+        how.update(startazT=start, stopazT=start + 0.5)
+        expected = 2.25 + 0.5 * np.arange(6)
+    _write_odim_rhi(path, how=how, where=dict(a1gate=0))
+    ds = closing(xd.open_datatree(path, engine="odim"))["sweep_0"].to_dataset()
+    np.testing.assert_allclose(_seconds(ds), expected, atol=1e-6)
+
+
+def test_get_time_how_one_ray():
+    # h5netcdf returns an attribute of size 1 as a scalar
+    how = dict(startT=np.float64(10), stopT=np.float64(20))
+    assert odim._get_time_how(how, nrays=1).tolist() == [15.0]
+
+
 @pytest.mark.parametrize("mode", ["rhi", "azimuth_surveillance"])
 def test_open_odim_a1gate(tmp_path, closing, mode):
     # where/a1gate rotates the times made from the start and end of the dataset
