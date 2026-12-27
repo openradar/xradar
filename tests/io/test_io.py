@@ -1245,6 +1245,44 @@ def test_write_odim_repeated_first_time(tmp_path, dim0, a1gate, direction):
     assert (np.diff(mid[np.argsort(true)]) > 0).all()
 
 
+@pytest.mark.parametrize("nat", [False, True], ids=["all", "nat"])
+@pytest.mark.parametrize("direction", [1, -1], ids=["up", "down"])
+@pytest.mark.parametrize("dim0", ["azimuth", "elevation"])
+def test_write_odim_time_gap(tmp_path, dim0, direction, nat):
+    # the wide interval belongs to the ray after the gap (#705)
+    if dim0 == "azimuth":
+        kwargs = dict(elevation=1.0, direction=direction, a1gate=86)
+    else:
+        kwargs = dict(azimuth=1.0, sweep="RHI")
+    ds = xradar.model.create_sweep_dataset(shape=(360, 10), **kwargs)
+    if dim0 == "elevation":
+        ds["elevation"] = ("time", ds.elevation.values[::direction])
+    # rays in scan order: 10 rays are missing, or have no time
+    missing = (ds.time >= ds.time[100]) & (ds.time < ds.time[110])
+    after_gap = float(ds[dim0][110])
+    ds = ds.assign_coords(time=ds.time.where(~missing))
+    ds = ds.swap_dims(time=dim0)
+    if not nat:
+        ds = ds.isel({dim0: ~missing.values})
+    ds = ds.sortby(dim0)
+    ds = ds.assign(DBZH=ds[dim0] * ds.range, sweep_number=0, sweep_fixed_angle=1.0)
+    root = ds[["longitude", "latitude", "altitude"]].assign(
+        time_coverage_start="2022-08-27T10:00:00Z"
+    )
+    dtree = xr.DataTree.from_dict({"/": root, "sweep_0": ds})
+    path = tmp_path / "gap.h5"
+    # the ray times of an RHI are always written
+    optional_how = dim0 == "azimuth"
+    xradar.io.to_odim(dtree, path, source="NOD:xxxxx", optional_how=optional_how)
+    names = ["azT", "elT"] if dim0 == "elevation" else ["azT"]
+    with h5py.File(path) as h5:
+        how = dict(h5["dataset1/how"].attrs)
+    for name in names:
+        width = how[f"stop{name}"] - how[f"start{name}"]
+        wide = width > 3 * np.nanmedian(width)
+        np.testing.assert_array_equal(ds[dim0].values[wide], [after_gap])
+
+
 def test_write_odim_one_ray_time(odim_file, tmp_path, closing):
     dtree = closing(open_odim_datatree(odim_file, sweep=[0]))
     ds = dtree["sweep_0"].to_dataset()

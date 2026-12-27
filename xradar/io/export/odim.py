@@ -392,7 +392,9 @@ def to_odim(
 
         halft = np.diff(tout_sorted) / 2.0
         difft = np.zeros(len(tout))
-        difft[valid] = np.insert(halft, 0, halft[0] if halft.size else 0.0)
+        # the half steps are in time order, the rays in angle order (#705)
+        order = np.argsort(tout, kind="stable")[: len(tout_sorted)]  # NaN is last
+        difft[order] = np.insert(halft, 0, halft[0] if halft.size else 0.0)
         azout = _decode_packed(ds.sortby(dim0).azimuth)
         diffa = np.diff(azout) / 2.0
         diffa = np.insert(diffa, 0, diffa[0])
