@@ -795,8 +795,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
             sweep = self.data[cut]
             # get_sweep moves selected headers into sweep_data. Use the same
             # moment order regardless of which headers have already moved.
-            # A fragment before the first cut (chunk list with a hole) has no
-            # moment headers, hence no groups.
+            # A fragment inside the metadata records (first record missing) has
+            # no moment headers, hence no groups.
             headers = {
                 **sweep.get("msg_31_data_header", {}),
                 **sweep.get("sweep_data", {}),
@@ -1040,11 +1040,13 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 # 3 - start of new volume
                 # 5 - start of new elevation, last elevation in VCP
                 has_start = status in [0, 3, 5]
-                # the start radial can be missing, then the elevation number
-                # of the radials tells that a new cut has begun
+                # the start radial can be missing, then the first radial after the
+                # metadata (134 records) or a new elevation number tells that a
+                # new cut has begun
                 if has_start or (
-                    sweep_msg_31_header
-                    and msg_31_header["elevation_number"]
+                    self.record_number >= 134
+                    if current_sweep < 0
+                    else msg_31_header["elevation_number"]
                     != sweep_msg_31_header[-1]["elevation_number"]
                 ):
                     # the end radial is missing, or the radar restarted the cut
@@ -1395,7 +1397,7 @@ def _msg_5_cut(first_radial, elev_data):
     in that order (Table XI). The sweep key cannot be used instead: it counts
     the cuts found in the file, so it runs ahead of the cut once the RDA
     restarts one (#605). ``first_radial`` is None for a fragment before the
-    first cut (chunk list with a hole).
+    first cut (first record missing).
     """
     if not elev_data or first_radial is None:
         return None
@@ -2712,8 +2714,7 @@ def open_nexradlevel2_datatree(
         How to handle incomplete sweeps (sweeps that were force-closed because
         the data ended mid-sweep, e.g. chunk files). A sweep that lost its
         start-of-elevation or end-of-elevation radial is incomplete too, and
-        so is the first attempt of a cut that the radar restarted. The first
-        cut of the data is not found without its start-of-elevation radial.
+        so is the first attempt of a cut that the radar restarted.
         ``"drop"`` (default) excludes incomplete sweeps and emits a warning.
         ``"pad"`` includes them, reindexing to a full azimuth grid with
         NaN-filled rays for missing positions.

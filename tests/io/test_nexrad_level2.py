@@ -269,6 +269,14 @@ def test_msg1_cut_with_only_its_end_radial():
         assert numbers == [[1, 1], [2], [3, 3]]
 
 
+def test_first_cut_with_only_its_end_radial():
+    # The first radial of the data opens a cut, it was stored as cut -1 (#608).
+    volume = _msg1_volume((125, 250), (125, 250))
+    with NEXRADLevel2File(volume[:-4864] + volume[-2432:]) as nex:
+        assert nex.incomplete_sweeps == {0}
+        assert [len(rays) for rays in nex.msg_31_header] == [1]
+
+
 def test_msg1_missing_start_radial(nexradlevel2_msg1_file):
     # A Message 1 cut without its start radial does not stop the open (#607).
     with NEXRADLevel2File(nexradlevel2_msg1_file, loaddata=False) as nex:
@@ -3523,15 +3531,15 @@ class TestRestartedCut:
         assert _msg_5_cut(None, ["a", "b", "c"]) is None
 
     def test_chunks_starting_mid_sweep(self, nexrad_chunks_klot):
-        """A hole after the S chunk leaves a fragment without a start radial."""
+        """A hole after the S chunk leaves a first cut without a start radial."""
         chunks = [f.read_bytes() for f in nexrad_chunks_klot]
         with xarray.open_datatree(
             [chunks[0]] + chunks[4:], engine="nexradlevel2", sweep=[1]
         ) as dtree:
             sweep = dtree["sweep_1"]
-            # the rays of sweep_1 belong to the third cut of the VCP
-            assert sweep["elevation"].median().item() == pytest.approx(0.92, abs=0.05)
-            assert sweep["sweep_fixed_angle"].item() == pytest.approx(0.88, abs=0.01)
+            # the rays of sweep_1 belong to the second cut of the VCP
+            assert sweep["elevation"].median().item() == pytest.approx(0.48, abs=0.05)
+            assert sweep["sweep_fixed_angle"].item() == pytest.approx(0.48, abs=0.01)
 
     # sweep key -> one-based elevation number of its radials
     # KLOT 2025-04-25 09:35: cut 4 restarted, key 3 is missing and the keys
@@ -3827,6 +3835,43 @@ class TestRealChunkFiles:
         expected = intact["sweep_1"].dataset.DBZH.values
         assert found.shape == expected.shape
         assert (found == expected).all(axis=1).sum() == 600
+
+    # chunks 1 to 6 hold the first cut, 120 rays each
+    @pytest.mark.parametrize("lost", [[1], [1, 2, 3], [1, 6]])
+    def test_missing_start_radial_first_cut(self, nexrad_chunks_klot, lost):
+        """The first cut without its start radial is incomplete (#608)."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:13]]
+        kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+        intact = xd.open_datatree(chunk_bytes, **kwargs)
+        chunk_bytes = [c for i, c in enumerate(chunk_bytes) if i not in lost]
+        with pytest.warns(UserWarning, match=r"Dropped 1 .* cut\(s\) \[0\]"):
+            dropped = xd.open_datatree(chunk_bytes, **kwargs)
+        assert list(dropped.children) == ["sweep_1"]
+        with pytest.warns(UserWarning, match="sweep_0 is incomplete and is padded"):
+            padded = xd.open_datatree(chunk_bytes, incomplete_sweep="pad", **kwargs)
+        assert list(padded.children) == ["sweep_0", "sweep_1"]
+        for tree in (dropped, padded):
+            xarray.testing.assert_identical(
+                tree["sweep_1"].dataset, intact["sweep_1"].dataset
+            )
+        # sweep 0 has its own rays, the lost ones are filled
+        found = padded["sweep_0"].dataset.DBZH.values
+        expected = intact["sweep_0"].dataset.DBZH.values
+        assert found.shape == expected.shape
+        assert (found == expected).all(axis=1).sum() == 720 - 120 * len(lost)
+
+    def test_missing_metadata_record(self, nexrad_chunks_klot):
+        """The first radials, read as metadata records, are no cut (#608)."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:13]]
+        kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+        intact = xd.open_datatree(chunk_bytes, **kwargs)
+        chunk_bytes[0] = chunk_bytes[0][:24]  # the volume header only
+        with pytest.warns(UserWarning, match=r"Dropped 1 .* cut\(s\) \[0\]"):
+            dtree = xd.open_datatree(chunk_bytes, **kwargs)
+        assert list(dtree.children) == ["sweep_1"]
+        xarray.testing.assert_equal(
+            dtree["sweep_1"].dataset.DBZH, intact["sweep_1"].dataset.DBZH
+        )
 
     def test_hole_across_two_cuts(self, nexrad_chunks_klot):
         """A hole over the end of one cut and the start of the next (#607)."""
