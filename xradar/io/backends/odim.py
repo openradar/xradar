@@ -162,10 +162,11 @@ def _get_elevation_where(where):
     return np.ones(where["nrays"], dtype="float32") * where["elangle"]
 
 
-def _get_time_how(how, dim0="azimuth"):
+def _get_time_how(how, dim0="azimuth", nrays=None):
     # ODIM_H5 2.3 deprecates the names below in favour of startT and stopT
-    if "startT" in how and "stopT" in how:
-        return (how["startT"] + how["stopT"]) / 2.0
+    if np.size(how.get("startT", ())) == np.size(how.get("stopT", ())) == nrays:
+        # an array of one ray is read as a scalar
+        return np.atleast_1d(how["startT"] + how["stopT"]) / 2.0
     # ODIM_H5 names the ray times of an RHI startelT and stopelT
     if dim0 == "elevation" and "startelT" in how and "stopelT" in how:
         return (how["startelT"] + how["stopelT"]) / 2.0
@@ -553,7 +554,9 @@ class _OdimH5NetCDFMetadata(_H5NetCDFMetadata):
 
     def _get_ray_times(self, nrays=None):
         try:
-            time_data = self._from_how(lambda how: _get_time_how(how, self.dim0))
+            time_data = self._from_how(
+                lambda how: _get_time_how(how, self.dim0, self.where["nrays"])
+            )
             self._need_time_recalc = False
         except (AttributeError, KeyError, TypeError):
             time_data = _get_time_what(self.what, self.where, nrays, self.dim0)
