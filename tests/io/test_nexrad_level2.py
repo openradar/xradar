@@ -3815,7 +3815,9 @@ class TestRealChunkFiles:
         assert (found == expected.DBZH.values).all(axis=1).sum() == 120
 
     # a junk start radial still counts for the sweep number
-    @pytest.mark.parametrize(("status", "name"), [(0, "sweep_1"), (1, "sweep_0")])
+    @pytest.mark.parametrize(
+        ("status", "name"), [(0, "sweep_1"), (1, "sweep_0"), (2, "sweep_0")]
+    )
     @pytest.mark.parametrize("mode", ["drop", "pad"])
     def test_junk_radial_is_no_cut(self, nexrad_chunks_klot, mode, status, name):
         """A radial without data blocks before the first cut is skipped (#643)."""
@@ -3878,6 +3880,11 @@ class TestRealChunkFiles:
         expected = intact["sweep_0"].dataset.DBZH.values
         assert found.shape == expected.shape
         assert (found == expected).all(axis=1).sum() == 720 - 120 * len(lost)
+        # a single group has the recorded rays, without a warning
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            ds = xarray.open_dataset(b"".join(chunk_bytes), group="sweep_0", **kwargs)
+        assert ds.sizes["azimuth"] == 720 - 120 * len(lost)
 
     @pytest.mark.parametrize("misread_msg1", [False, True])
     def test_missing_metadata_record(self, nexrad_chunks_klot, misread_msg1):

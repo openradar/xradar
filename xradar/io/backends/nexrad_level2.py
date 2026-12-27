@@ -797,8 +797,6 @@ class NEXRADLevel2File(NEXRADRecordFile):
             sweep = self.data[cut]
             # get_sweep moves selected headers into sweep_data. Use the same
             # moment order regardless of which headers have already moved.
-            # A fragment inside the metadata records (first record missing) has
-            # no moment headers, hence no groups.
             headers = {
                 **sweep.get("msg_31_data_header", {}),
                 **sweep.get("sweep_data", {}),
@@ -1042,22 +1040,21 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 # 3 - start of new volume
                 # 5 - start of new elevation, last elevation in VCP
                 has_start = status in [0, 3, 5]
+                # inside the metadata only an uncompressed MSG_1 is read at its
+                # position, a MSG_31 without data blocks is junk
+                readable = (msg_type == 1 and not self.is_compressed) or (
+                    self.record_number >= METADATA_RECORDS
+                    and msg_31_header.get("block_count", 1) > 0
+                )
                 # the start radial can be missing, then the first radial or a new
-                # elevation number tells that a new cut has begun. Inside the
-                # metadata only an uncompressed MSG_1 is read at its position, a
-                # MSG_31 without data blocks is junk
-                if has_start or (
-                    (
-                        (msg_type == 1 and not self.is_compressed)
-                        or (
-                            self.record_number >= METADATA_RECORDS
-                            and msg_31_header.get("block_count", 1) > 0
-                        )
-                    )
+                # elevation number tells that a new cut has begun
+                new_cut = (
+                    readable
                     if current_sweep < 0
                     else msg_31_header["elevation_number"]
                     != sweep_msg_31_header[-1]["elevation_number"]
-                ):
+                )
+                if has_start or new_cut:
                     # the end radial is missing, or the radar restarted the cut
                     close_incomplete_sweep()
                     current_sweep += 1
@@ -1177,7 +1174,7 @@ class NEXRADLevel2File(NEXRADRecordFile):
                             msg_31_header["nyquist_vel"],
                         ) = RAD_PER_RAY.unpack(buf)
                 sweep_msg_31_header.append(msg_31_header)
-                if status in [2, 4]:
+                if status in [2, 4] and current_sweep >= 0:
                     # 2 - end of elevation
                     # 4 - end of volume
                     sweep["record_end"] = self.rh.recnum
@@ -1405,8 +1402,8 @@ def _msg_5_cut(first_radial, elev_data):
     (``elevation_number``, ICD 2620002 Table XVII-A) and MSG_5 lists the cuts
     in that order (Table XI). The sweep key cannot be used instead: it counts
     the cuts found in the file, so it runs ahead of the cut once the RDA
-    restarts one (#605). ``first_radial`` is None for a fragment before the
-    first cut (first record missing).
+    restarts one (#605). ``first_radial`` is None if the sweep has no
+    radial header.
     """
     if not elev_data or first_radial is None:
         return None
