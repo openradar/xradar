@@ -357,7 +357,9 @@ The reader normalizes these files to the xradar data model:
 - DBS/VAD sweeps with ``range(time, gate_index)`` are split into one sweep per
   gate geometry (e.g. vertical and inclined beams), in the order the beams were
   measured; masked gates do not make a ray a geometry of its own,
-- over-the-top RHIs are unfolded to elevations from 0 to 180 degrees,
+- over-the-top RHIs are unfolded to elevations from 0 to 180 degrees (the rays at
+  the opposite azimuth get ``180 - elevation`` and ``azimuth - 180``, so all rays
+  are in the plane of the fixed angle),
 - rays without valid angles are dropped, ``time`` is the end of each ray.
 
 References: [CfRadial 2.1 format](https://github.com/NCAR/CfRadial/blob/master/docs/CfRadialDoc-v2.1-20190901.pdf),

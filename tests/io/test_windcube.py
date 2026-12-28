@@ -142,9 +142,46 @@ def test_windcube_unfold_rhi_keeps_direction():
     np.testing.assert_allclose(out.elevation, [45.0, 135.0])
 
 
+def test_windcube_unfold_rhi_off_nominal_azimuth():
+    # the fixed angle of the real sample is 320, the opposite rays are off 140
+    ds = xr.Dataset(
+        {
+            "azimuth": ("time", np.array([320.0, 139.6, 320.0, 140.2])),
+            "elevation": ("time", np.array([30.0, 30.0, 120.0 - 90.0, 100.0])),
+        }
+    )
+    out = _unfold_rhi(ds, 320.0)
+    # same direction as measured, in the plane of the fixed angle (not 360 - az)
+    np.testing.assert_allclose(out.azimuth, [320.0, 319.6, 320.0, 320.2])
+    np.testing.assert_allclose(out.elevation, [30.0, 150.0, 30.0, 80.0])
+
+
 def test_open_windcube_instrument_type_is_lidar(windcube_file):
     with xd.open_datatree(windcube_file, engine="windcube") as dtree:
         assert str(dtree.to_dataset().instrument_type.values) == "lidar"
+
+
+def test_open_windcube_open_dataset_mask_and_scale(tmp_path):
+    path = write_default_file(tmp_path / "fill.nc")
+    with h5netcdf.File(path, "a") as f:
+        rws = f["Sweep_7-3"]["radial_wind_speed"]
+        rws.attrs["_FillValue"] = np.float64(-999.0)
+        rws[0, 0] = -999.0
+    kwargs = dict(engine="windcube", group="sweep_3")
+    with xr.open_dataset(path, **kwargs) as ds:
+        assert np.isnan(ds.radial_wind_speed.values).any()
+    with xr.open_dataset(path, mask_and_scale=False, **kwargs) as ds:
+        assert not np.isnan(ds.radial_wind_speed.values).any()
+        assert (ds.radial_wind_speed.values == -999.0).any()
+
+
+@pytest.mark.parametrize("drop", ["latitude", ["latitude", "longitude", "altitude"]])
+def test_open_windcube_drop_site_variables(windcube_file, drop):
+    names = {drop} if isinstance(drop, str) else set(drop)
+    kwargs = dict(engine="windcube", group="sweep_0", drop_variables=drop)
+    with xr.open_dataset(windcube_file, **kwargs) as ds:
+        assert not names & set(ds.variables)
+        assert {"latitude", "longitude", "altitude"} - names <= set(ds.variables)
 
 
 def test_open_windcube_mask_and_scale(tmp_path):
@@ -330,6 +367,24 @@ def test_windcube_unfold_rhi_one_sided():
         ("ppi", np.arange(0, 90, 10.0), 20.0, "sector"),
         # a VAD of 8 beams over three turns repeats its azimuths
         ("vad", np.tile(np.arange(0, 360, 45.0), 3), 60.0, "azimuth_surveillance"),
+        # with the jitter of the readout (89.999 / 90.0) and steps above 30 degrees
+        (
+            "vad",
+            np.concatenate(
+                [np.arange(0, 360, 45.0) + 0.001 * turn for turn in range(3)]
+            ),
+            60.0,
+            "azimuth_surveillance",
+        ),
+        # and across north (359.9996 is 0.0)
+        (
+            "vad",
+            np.concatenate(
+                [(np.arange(0, 360, 45.0) - 0.0004 * turn) % 360 for turn in range(3)]
+            ),
+            60.0,
+            "azimuth_surveillance",
+        ),
         # full circle with a few dropped rays is no sector
         (
             "volume",

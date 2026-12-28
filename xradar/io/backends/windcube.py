@@ -32,7 +32,8 @@ make a ray a geometry of its own. Vendor sweep modes are mapped to CfRadial 2.1
 sweep modes, the original mode and the name of the group in the file are kept
 in the attributes ``windcube_sweep_mode`` and ``windcube_group_name`` of
 ``sweep_mode``. Over-the-top RHIs are unfolded to elevations from 0 to 180
-degrees (rays at ``fixed_angle + 180`` get ``180 - elevation``), rays without
+degrees (rays at ``fixed_angle + 180`` get ``180 - elevation`` and the azimuth
+``azimuth - 180``, so all rays are in the plane of the fixed angle), rays without
 valid angles are dropped. The measurements stay lazy, the geometry (angles,
 range, time) is read when the file is opened.
 
@@ -158,8 +159,9 @@ def _cfradial_sweep_mode(mode, azimuth, elevation):
         )
     # full circle unless a gap exceeds both twice the typical azimuth spacing
     # and 30 degrees (a few dropped rays don't make a sector)
-    # (turns of a VAD repeat the azimuths: use each azimuth once)
-    az = np.unique(np.asarray(azimuth) % 360)
+    # (turns of a VAD repeat the azimuths, with some jitter of the readout: round
+    # to 0.1 degrees and use each azimuth once)
+    az = np.unique(np.round(np.asarray(azimuth) % 360, 1) % 360)
     gaps = np.diff(np.concatenate([az, az[:1] + 360]))
     if gaps.size > 1 and gaps.max() <= max(2 * np.median(gaps), 30.0) + 1e-6:
         return "azimuth_surveillance"
@@ -417,7 +419,13 @@ def _build_sweep(sweep, root, site, number, ray_dim, drop_variables):
 
     if drop_variables:
         ds = ds.drop_vars(drop_variables, errors="ignore")
-    ds = ds.assign(site)
+    # the site is assigned last: leave out what the user dropped
+    dropped = (
+        {drop_variables}
+        if isinstance(drop_variables, str)
+        else set(drop_variables or ())
+    )
+    ds = ds.assign({k: v for k, v in site.items() if k not in dropped})
     ds.attrs = {
         k: v.decode() if isinstance(v, bytes) else v for k, v in root.attrs.items()
     }
