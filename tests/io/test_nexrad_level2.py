@@ -1574,6 +1574,7 @@ def _set_count(ray, name, ngates):
         # corrupt number of gates, the data would end after the record
         (50, 0, "DBZH", _set_count(50, b"DREF", 65535)),
         (1, 0, "DBZH", _set_count(1, b"DREF", 65535)),
+        (720, 0, "DBZH", _set_count(720, b"DREF", 65535)),  # the last ray
         (50, 0, "PHIDP", _set_count(50, b"DPHI", 65535)),
         (50, 0, "PHIDP", _set_count(50, b"DPHI", None)),  # fits as 1-byte words
     ],
