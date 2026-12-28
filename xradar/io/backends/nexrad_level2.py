@@ -1247,6 +1247,13 @@ class NEXRADLevel2File(NEXRADRecordFile):
                         header = headers.get(name, {})
                         if "ngates" not in header:
                             continue
+                        # a corrupt count, the data would end after the record: no
+                        # block. In the first ray the next rays give the header
+                        nbytes = ngates * header["word_size"] // 8
+                        if data_offset + nbytes > len(record):
+                            if blocks is None:
+                                header["ngates"] = 0
+                            continue
                         ray_blocks[name] = (data_offset, ngates)
                         # the range axis is the one of the longest ray, a ray with
                         # 0 gates can have another first gate (TDWR)

@@ -1544,6 +1544,20 @@ def _set_pointer(ray, name, pointer):
     return edit
 
 
+def _set_count(ray, name, ngates):
+    """Edit for ``_patch_radials``: only another number of gates in one ray of the
+    first cut, None is the number of bytes up to the end of the message."""
+
+    def edit(msg, blocks):
+        if struct.unpack_from(">H10xB", msg, 10) == (ray, 1):
+            pos = blocks[name]
+            (length,) = struct.unpack_from(">H", msg, 18)
+            count = length - pos - 28 if ngates is None else ngates
+            struct.pack_into(">H", msg, pos + 8, count)
+
+    return edit
+
+
 @pytest.mark.parametrize("mask_and_scale", [True, False])
 @pytest.mark.parametrize(
     "ray, ngates, var, edit",
@@ -1557,6 +1571,11 @@ def _set_pointer(ray, name, pointer):
         (50, 0, "DBZH", _set_pointer(50, b"DREF", 0)),
         (50, 0, "DBZH", _set_pointer(50, b"DREF", 10**6)),
         (50, 0, "DBZH", _set_pointer(50, b"DREF", b"XREF")),
+        # corrupt number of gates, the data would end after the record
+        (50, 0, "DBZH", _set_count(50, b"DREF", 65535)),
+        (1, 0, "DBZH", _set_count(1, b"DREF", 65535)),
+        (50, 0, "PHIDP", _set_count(50, b"DPHI", 65535)),
+        (50, 0, "PHIDP", _set_count(50, b"DPHI", None)),  # fits as 1-byte words
     ],
 )
 def test_nexradlevel2_gates_change(
