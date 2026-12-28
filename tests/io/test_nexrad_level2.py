@@ -1532,7 +1532,7 @@ def test_nexradlevel2_gates_change(
     nexrad_chunks_klot, ray, ngates, var, edit, mask_and_scale
 ):
     """Each ray is read at its own block position with its own number of gates, and
-    padded as below threshold (#NNN)."""
+    padded as below threshold (#777)."""
     kwargs = dict(engine="nexradlevel2", group="sweep_0", mask_and_scale=mask_and_scale)
     unedited = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:7])
     expected = open_dataset(unedited, **kwargs).load()
