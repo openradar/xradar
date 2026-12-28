@@ -1212,9 +1212,9 @@ def _sweep_name(item):
 # also used for Furuno data types
 SINT2 = {"fmt": "h", "dtype": "int16"}
 SINT4 = {"fmt": "i", "dtype": "int32"}
-UINT1 = {"fmt": "B", "dtype": "unit8"}
+UINT1 = {"fmt": "B", "dtype": "uint8"}
 UINT2 = {"fmt": "H", "dtype": "uint16"}
-UINT4 = {"fmt": "I", "dtype": "unint32"}
+UINT4 = {"fmt": "I", "dtype": "uint32"}
 
 
 def _deprecate_first_dim(first_dim, ray_dim, kwargs=None):

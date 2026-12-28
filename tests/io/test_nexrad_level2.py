@@ -9,10 +9,12 @@ import contextlib
 import gc
 import io
 import os
+import re
 import struct
 import warnings
 from collections import OrderedDict
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import numpy as np
@@ -20,9 +22,12 @@ import pytest
 import xarray
 from open_radar_data import DATASETS
 from xarray import DataTree, open_dataset, open_mfdataset
+from xarray.core import indexing
 
 import xradar as xd
+from xradar.io.backends import common, nexrad_level2, uf
 from xradar.io.backends.nexrad_level2 import (
+    NexradLevel2ArrayWrapper,
     NexradLevel2BackendEntrypoint,
     NEXRADLevel2File,
     NexradSplitCutWarning,
@@ -4523,3 +4528,62 @@ def test_nexradlevel2_open_datatree_unknown_keyword(
     # max_angle selects sweeps of a list of files, not of a single file (#688)
     with pytest.raises(TypeError, match=f"unexpected keyword argument '{name}'"):
         open_datatree(nexradlevel2_file, engine="nexradlevel2", sweep=[0], **{name: 1})
+
+
+@pytest.mark.parametrize(
+    "name, word_size, codes, expected",
+    [
+        ("RHO", 16, [1000, 65535], [1000, 65535]),
+        ("PHI", 16, [0x0405, 65535], [5, 1023]),
+        ("ZDR", 16, [0x0805, 65535], [5, 2047]),
+        ("REF", 8, [2, 255], [2, 255]),
+    ],
+)
+def test_nexradlevel2_array_wrapper_word_size(name, word_size, codes, expected):
+    # only 2-byte PHI (10 bits) and ZDR (11 bits) are masked (#764)
+    rays = [np.array(codes, dtype=f">u{word_size // 8}") for _ in range(2)]
+    moment = {"ngates": 2, "word_size": word_size, "data": rays}
+    datastore = SimpleNamespace(
+        _group=0,
+        ds={
+            "intermediate_records": [],
+            "record_number": 0,
+            "record_end": 1,
+            "sweep_data": {name: moment},
+        },
+        mask_and_scale=True,
+        lock=contextlib.nullcontext(),
+    )
+    wrapper = NexradLevel2ArrayWrapper(datastore, name, moment)
+    data = wrapper[indexing.BasicIndexer((slice(None), slice(None)))]
+    assert data.dtype == np.dtype(f"uint{word_size}")
+    np.testing.assert_array_equal(data, [expected, expected])
+    np.testing.assert_array_equal(rays, [codes, codes])
+
+
+def test_nexradlevel2_two_byte_rhohv(nexrad_chunks_klot):
+    # RHOHV rewritten in 2-byte words keeps its upper byte (#764)
+    volume = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:10])
+    with NEXRADLevel2File(volume, loaddata=False) as nex:
+        assert nex.data_header  # decompresses all records
+        records = [bytearray(nex._ldm[i]) for i in sorted(nex._ldm)]
+    out = volume[:24]
+    for record in records:
+        for q in [match.start() for match in re.finditer(b"DRHO", record)]:
+            ngates = struct.unpack_from(">H", record, q + 8)[0] // 2  # same length
+            struct.pack_into(">H", record, q + 8, ngates)
+            record[q + 19] = 16  # word size
+            struct.pack_into(">ff", record, q + 20, 1000.0, 0.0)  # scale, offset
+            struct.pack_into(f">{ngates}H", record, q + 28, *[1000] * ngates)
+        compressed = bz2.compress(record)
+        out += struct.pack(">i", len(compressed)) + compressed
+    with open_dataset(out, engine="nexradlevel2", group="sweep_0") as ds:
+        rhohv = ds.RHOHV.values
+    np.testing.assert_array_equal(np.unique(rhohv[np.isfinite(rhohv)]), [1.0])
+
+
+@pytest.mark.parametrize("module", [common, nexrad_level2, uf])
+def test_uint_dtypes(module):
+    # they were misspelled "unit8" and "unint32" (#764)
+    assert np.dtype(module.UINT1["dtype"]) == np.uint8
+    assert np.dtype(module.UINT4["dtype"]) == np.uint32
