@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* DOC: the NEXRAD Level II reader cites the current interface control documents, 2620002AA (Build 24.0) and 2620010J (Build 23.0), with links ({issue}`630`, {pull}`770`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes the ray angles ``how/startazA``, ``stopazA``, ``startelA`` and ``stopelA`` in degrees for a tree opened with ``mask_and_scale=False`` from a format that stores the angles packed (Furuno), they were raw counts, 100 times too large ({issue}`726`, {pull}`754`) by [@aladinor](https://github.com/aladinor)
 * FIX: ``to_odim`` writes ``where/a1gate`` as the first ray in scan order when several rays share the first time (e.g. the 1 s ray times of IRIS), it was any of these rays. The ray times, written with ``optional_how=True`` and always for an RHI (``how/startazT``, ``how/stopazT``, for an RHI also ``how/startelT``, ``how/stopelT``), were shifted by it; for repeated times they now follow the scan direction found from the ray times, a counter-clockwise or descending sweep got them in reversed order ({issue}`710`, {pull}`753`) by [@aladinor](https://github.com/aladinor)
 * FIX: NEXRAD Level II: when the last chunk of a cut arrives twice, the repeated rays are skipped and the volume reads as without the repeated chunk; it did not open, or the cut had the rays twice. A cut with other rays after its end-of-elevation radial (chunks out of order) is an incomplete sweep ({issue}`661`, {pull}`752`) by [@aladinor](https://github.com/aladinor)

@@ -8,11 +8,13 @@ NEXRAD Level2 Data I/O
 
 Reads data from NEXRAD Level2 data format
 
-See https://www.roc.noaa.gov/WSR88D/BuildInfo/Files.aspx
+Interface control documents of the Radar Operations Center (ROC), listed at
+https://www.roc.noaa.gov/interface-control-documents.php
 
-Documents:
- - ICD 2620002 M ICD FOR RDA/RPG - Build RDA 11.5/RPG 13.0 (PDF)
- - ICD 2620010 E ICD FOR ARCHIVE II/USER - Build 12.0 (PDF)
+ - ICD for the RDA/RPG, 2620002AA, Build 24.0:
+   https://www.roc.noaa.gov/public-documents/icds/2620002AA.pdf
+ - ICD for the Archive II/User, 2620010J, Build 23.0:
+   https://www.roc.noaa.gov/public-documents/icds/2620010J.pdf
 
 To read from NEXRAD Level2 files :class:`numpy:numpy.memmap` is used for
 uncompressed files (pre 2016-06-01) and :class:`bz2:BZ2Decompressor` for BZ2
@@ -218,7 +220,7 @@ nexrad_mapping = {
     "CFP": "CCORH",
 }
 
-#: special moment codes, ICD 2620002, Table XVII-I (Data Moment
+#: special moment codes, ICD 2620002AA, Table XVII-I (Data Moment
 #: Characteristics and Conversion for Data Names), note 21; also for
 #: Message Type 1 data
 BELOW_THRESHOLD = 0
@@ -234,14 +236,13 @@ CFP_FLAGS = {
 }
 
 # NEXRAD Level II file structures and sizes
-# The deails on these structures are documented in:
-# "Interface Control Document for the Achive II/User" RPG Build 12.0
-# Document Number 2620010E
+# The details on these structures are documented in:
+# "Interface Control Document for the Archive II/User" Build 23.0
+# Document Number 2620010J
 # and
-# "Interface Control Document for the RDA/RPG" Open Build 13.0
-# Document Number 2620002M
-# Tables and page number refer to those in the second document unless
-# otherwise noted.
+# "Interface Control Document for the RDA/RPG" Build 24.0
+# Document Number 2620002AA
+# Tables and notes refer to those in 2620002AA unless otherwise noted.
 RECORD_BYTES = 2432
 COMPRESSION_RECORD_SIZE = 12
 CONTROL_WORD_SIZE = 4
@@ -286,7 +287,7 @@ class NEXRADFile:
 
     References
     ----------
-    .. [1] http://www.roc.noaa.gov/WSR88D/Level_II/Level2Info.aspx
+    .. [1] https://www.roc.noaa.gov/interface-control-documents.php
     .. [2] http://www.ncdc.noaa.gov/
     .. [3] http://thredds.ucar.edu/thredds/catalog.html
 
@@ -1203,8 +1204,7 @@ class NEXRADLevel2File(NEXRADRecordFile):
         return chk
 
 
-# Figure 1 in Interface Control Document for the Archive II/User
-# page 7-2
+# Figure 1 in ICD 2620010J, section 7.3.3 (Volume Header Record)
 VOLUME_HEADER = OrderedDict(
     [
         ("tape", {"fmt": "9s"}),
@@ -1216,7 +1216,6 @@ VOLUME_HEADER = OrderedDict(
 )
 
 # Table II Message Header Data
-# page 3-7
 MSG_HEADER = OrderedDict(
     [
         ("size", UINT2),  # size of data, no including header
@@ -1232,7 +1231,6 @@ MSG_HEADER = OrderedDict(
 LEN_MSG_HEADER = struct.calcsize(_get_fmt_string(MSG_HEADER, byte_order=">"))
 
 # Table XVII Digital Radar Generic Format Blocks (Message Type 31)
-# pages 3-87 to 3-89
 MSG_31 = OrderedDict(
     [
         ("id", {"fmt": "4s"}),  # 0-3
@@ -1267,7 +1265,6 @@ LEN_MSG_31 = struct.calcsize(_get_fmt_string(MSG_31, byte_order=">"))
 
 
 # Table III Digital Radar Data (Message Type 1)
-# pages 3-7 to
 MSG_1 = OrderedDict(
     [
         ("collect_ms", UINT4),  # 0-3
@@ -1306,7 +1303,6 @@ MSG_1 = OrderedDict(
 LEN_MSG_1 = struct.calcsize(_get_fmt_string(MSG_1, byte_order=">"))
 
 # Table XI Volume Coverage Pattern Data (Message Type 5 & 7)
-# pages 3-51 to 3-54
 MSG_5 = OrderedDict(
     [
         ("message_size", UINT2),
@@ -1391,7 +1387,7 @@ def _sweep_attrs_from_msg5_elev(elev):
     }
 
 
-# MSG_31 azimuth_resolution code -> degrees (ICD 2620002, Table XVII-A)
+# MSG_31 azimuth_resolution code -> degrees (ICD 2620002AA, Table XVII-A)
 _AZIMUTH_RESOLUTION = {1: 0.5, 2: 1.0}
 
 
@@ -1399,7 +1395,7 @@ def _msg_5_cut(first_radial, elev_data):
     """Return the MSG_5 elevation cut a sweep belongs to, or None.
 
     The radials carry the one-based number of their VCP cut
-    (``elevation_number``, ICD 2620002 Table XVII-A) and MSG_5 lists the cuts
+    (``elevation_number``, ICD 2620002AA Table XVII-A) and MSG_5 lists the cuts
     in that order (Table XI). The sweep key cannot be used instead: it counts
     the cuts found in the file, so it runs ahead of the cut once the RDA
     restarts one (#605). ``first_radial`` is None for a fragment before the
@@ -1479,7 +1475,6 @@ def decode_rda_scan_data_flags(value):
 
 
 # Table IV RDA Status Data (Message Type 2)
-# pages 3-12 to 3-16
 MSG_2 = OrderedDict(
     [
         ("rda_status", CODE2),  # HW 1
@@ -1754,7 +1749,6 @@ LEN_DATA_BLOCK_HEADER = struct.calcsize(
 
 
 # Table XVII-B Data Block (Descriptor of Generic Data Moment Type)
-# pages 3-90 and 3-91
 GENERIC_DATA_BLOCK = OrderedDict(
     [
         ("reserved", UINT4),
@@ -1775,7 +1769,6 @@ LEN_GENERIC_DATA_BLOCK = struct.calcsize(
 )
 
 # Table XVII-E Data Block (Volume Data Constant Type)
-# page 3-92
 VOLUME_DATA_BLOCK = OrderedDict(
     [
         ("lrtup", UINT2),
@@ -1799,7 +1792,6 @@ LEN_VOLUME_DATA_BLOCK = struct.calcsize(
 )
 
 # Table XVII-F Data Block (Elevation Data Constant Type)
-# page 3-93
 ELEVATION_DATA_BLOCK = OrderedDict(
     [
         ("lrtup", UINT2),
@@ -1812,7 +1804,6 @@ LEN_ELEVATION_DATA_BLOCK = struct.calcsize(
 )
 
 # Table XVII-H Data Block (Radial Data Constant Type)
-# pages 3-93
 RADIAL_DATA_BLOCK = OrderedDict(
     [
         ("lrtup", UINT2),
@@ -2185,7 +2176,7 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
     def get_calibration_parameters(self):
         """Radar calibration values of the sweep, with CfRadial 2.1 names (Section 7.3).
 
-        From the MSG_31 VOL (volume) and RAD (radial) data blocks, ICD 2620002
+        From the MSG_31 VOL (volume) and RAD (radial) data blocks, ICD 2620002AA
         Table XVII-E and XVII-H:
 
         - ``xmit_power_h/v``: SHV transmitter power in kW, as dBm, of the first
