@@ -1478,10 +1478,12 @@ def test_nexradlevel2_compressed_radial(nexrad_chunks_klot, indicator):
     """A compressed radial raises instead of reading wrong data (#766)."""
 
     def compress(msg, blocks):
-        msg[16] = indicator
+        # one ray in the middle of the cut, not only the first one is checked
+        if struct.unpack_from(">H", msg, 10) == (50,):
+            msg[16] = indicator
 
     volume = _patch_radials(nexrad_chunks_klot[:2], compress)
-    with pytest.raises(NotImplementedError, match=f"indicator {indicator}, record 134"):
+    with pytest.raises(NotImplementedError, match=f"indicator {indicator}, record 183"):
         open_dataset(volume, engine="nexradlevel2", group="sweep_0")
 
 
