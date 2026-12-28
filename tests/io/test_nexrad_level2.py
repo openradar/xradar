@@ -1485,14 +1485,19 @@ def test_nexradlevel2_compressed_radial(nexrad_chunks_klot, indicator):
         open_dataset(volume, engine="nexradlevel2", group="sweep_0")
 
 
-@pytest.mark.parametrize("record, block_count", [(133, 0), (133, 8), (134, 0)])
-def test_nexradlevel2_junk_is_not_compressed(nexrad_chunks_klot, record, block_count):
+@pytest.mark.parametrize(
+    "record, block_count, first_pointer, indicator",
+    [(133, 8, 72, 2), (134, 0, 72, 2), (134, 8, 0, 2), (134, 8, 72, 144)],
+)
+def test_nexradlevel2_junk_is_not_compressed(
+    nexrad_chunks_klot, record, block_count, first_pointer, indicator
+):
     """Junk with a compression indicator does not raise (#766)."""
     junk = bytearray(2432)
     struct.pack_into(">HBB", junk, 12, (2432 - 12) // 2, 0, 31)  # size, type
-    junk[28 + 16] = 144  # compression indicator, as in KDDC20170922_050218_V06
+    junk[28 + 16] = indicator  # 144 as in KDDC20170922_050218_V06
     junk[28 + 21] = 1  # radial status
-    struct.pack_into(">HI", junk, 28 + 30, block_count, 72)  # count, first pointer
+    struct.pack_into(">HI", junk, 28 + 30, block_count, first_pointer)
     chunks = [f.read_bytes() for f in nexrad_chunks_klot[:7]]
     kwargs = dict(engine="nexradlevel2", group="sweep_0")
     expected = open_dataset(b"".join(chunks), **kwargs)

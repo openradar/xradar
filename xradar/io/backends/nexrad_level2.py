@@ -1040,9 +1040,9 @@ class NEXRADLevel2File(NEXRADRecordFile):
                         if msg_31_header[name]
                     ]
                     # junk is no compressed radial: it has no data blocks, or lies
-                    # in the metadata records (0-133)
+                    # in the metadata records (0-133) or has an impossible indicator
                     if (
-                        msg_31_header["compress_flag"]
+                        msg_31_header["compress_flag"] in (1, 2, 3)
                         and block_pointers
                         and self.record_number >= 134
                     ):
