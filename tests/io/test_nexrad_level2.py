@@ -252,7 +252,9 @@ def test_msg5_elevation_angle_above_90_is_negative(raw, expected):
     with open_dataset(bytes(volume), engine="nexradlevel2", group="sweep_0") as ds:
         assert ds.sweep_fixed_angle == expected
     with NEXRADLevel2File(bytes(volume)) as nex:
-        assert nex.msg_5["elevation_data"][0]["edge_angle_1"] == 65504
+        cut = nex.msg_5["elevation_data"][0]
+        assert cut["elevation_angle"] == expected
+        assert cut["edge_angle_1"] == 65504
 
 
 def test_native_range_groups_after_selective_read():
