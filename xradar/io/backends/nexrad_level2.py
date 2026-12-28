@@ -249,7 +249,7 @@ CONTROL_WORD_SIZE = 4
 
 # format of structure elements
 # section 3.2.1, page 3-2
-UINT1 = {"fmt": "B", "dtype": "unit8"}
+UINT1 = {"fmt": "B", "dtype": "uint8"}
 UINT2 = {"fmt": "H", "dtype": "uint16"}
 UINT4 = {"fmt": "I", "dtype": "uint32"}
 SINT1 = {"fmt": "b", "dtype": "int8"}
@@ -1910,15 +1910,11 @@ class NexradLevel2ArrayWrapper(BackendArray):
                 data = self.datastore.ds["sweep_data"][self.name]["data"]
             # see 3.2.4.17.6 Table XVII-I Data Moment Characteristics and Conversion for Data Names
             word_size = self.datastore.ds["sweep_data"][self.name]["word_size"]
-            if self.name == "PHI" and word_size == 16:
-                # 10 bit mask, but only for 2 byte data
-                x = np.uint16(0x3FF)
-            elif self.name == "ZDR" and word_size == 16:
-                # 11 bit mask, but only for 2 byte data
-                x = np.uint16(0x7FF)
-            else:
-                x = np.uint8(0xFF)
-            data = np.vstack(data) & x
+            data = np.vstack(data)
+            # only 2-byte PHI (10 bits) and ZDR (11 bits) use part of the word
+            masks = {"PHI": 0x3FF, "ZDR": 0x7FF}
+            if word_size == 16 and self.name in masks:
+                data &= np.uint16(masks[self.name])
             if self.mask_range_folded:
                 first_data = CFP_FIRST_DATA if self.name == "CFP" else RANGE_FOLDED + 1
                 data[data < first_data] = BELOW_THRESHOLD
