@@ -333,34 +333,21 @@ class HplFile:
         diff_elevation = np.pad(
             np.diff(data_unsorted["elevation"], axis=0), pad_width=(1, 0)
         )
-        where_unique = np.argwhere(diff_elevation <= transition_threshold_el)
+        # a ray holds still when the elevation did not change, up or down (#595)
+        where_unique = np.argwhere(np.abs(diff_elevation) <= transition_threshold_el)
         unique_elevations = np.unique(data_unsorted["elevation"][where_unique])
         unique_elevations = unique_elevations[np.isfinite(unique_elevations)]
-        counts = np.zeros_like(unique_elevations)
-        for i in range(len(unique_elevations)):
-            counts[i] = np.sum(data_unsorted["elevation"] == unique_elevations[i])
-
-        for i in range(len(unique_elevations)):
-            counts[i] = np.sum(data_unsorted["elevation"] == unique_elevations[i])
 
         if np.sum(np.abs(diff_azimuth) > transition_threshold_azi) <= 2 and not np.all(
             data_unsorted["elevation"] == 90.0
         ):
             data_unsorted["sweep_mode"] = "rhi"
-            n_sweeps = 1
         elif np.all(data_unsorted["elevation"] == 90.0):
             data_unsorted["sweep_mode"] = "vertical_pointing"
-            n_sweeps = 1
         else:
             # We will filter out the transitions between sweeps
             data_unsorted["sweep_mode"] = "azimuth_surveillance"
-            n_sweeps = len(unique_elevations)
 
-        data_unsorted["azimuth"] = np.where(
-            data_unsorted["azimuth"] < 360.0,
-            data_unsorted["azimuth"],
-            data_unsorted["azimuth"] - 360.0,
-        )
         # the fixed angle of a sweep: the azimuth of an RHI, the elevation otherwise
         is_rhi = data_unsorted["sweep_mode"] == "rhi"
         angle = data_unsorted["azimuth" if is_rhi else "elevation"]
@@ -378,7 +365,8 @@ class HplFile:
             or data_unsorted["sweep_mode"] == "vertical_pointing"
         ):
             data_unsorted["fixed_angle"] = np.array(unique_elevations)
-        data_unsorted["sweep_number"] = np.arange(0, n_sweeps)
+        # the sweeps are found below
+        data_unsorted["sweep_number"] = None
 
         # These are not provided in the .hpl file, so user must specify
         data_unsorted["latitude"] = np.array(latitude)
@@ -388,15 +376,29 @@ class HplFile:
         # not in the .hpl file, "not_set" as for the other readers
         data_unsorted["follow_mode"] = np.array("not_set")
         data_unsorted["prt_mode"] = np.array("not_set")
-        start_indicies = []
-        end_indicies = []
-        for t in data_unsorted["fixed_angle"]:
-            where_in_sweep = np.argwhere(angle == t)
-            start_indicies.append(int(where_in_sweep.min()))
-            end_indicies.append(int(where_in_sweep.max()))
-        end_indicies = np.array(end_indicies)
-        data_unsorted["sweep_start_ray_index"] = np.array(start_indicies)
-        data_unsorted["sweep_end_ray_index"] = np.array(end_indicies)
+        # a sweep is the span of a fixed angle; it ends where the antenna leaves
+        # the angle for another fixed angle and starts again when it comes back
+        # (#596), in the order of the measurement
+        fixed_angles = data_unsorted["fixed_angle"]
+        segments = []
+        for t in fixed_angles:
+            where = np.flatnonzero(angle == t)
+            elsewhere = np.isin(angle, fixed_angles[fixed_angles != t])
+            start = where[0]
+            for last, following in zip(where[:-1], where[1:]):
+                if elsewhere[last + 1 : following].any():
+                    segments.append((t, start, last))
+                    start = following
+            segments.append((t, start, where[-1]))
+        segments.sort(key=lambda segment: segment[1])
+        data_unsorted["fixed_angle"] = np.array([t for t, _, _ in segments])
+        data_unsorted["sweep_number"] = np.arange(len(segments))
+        data_unsorted["sweep_start_ray_index"] = np.array(
+            [int(start) for _, start, _ in segments]
+        )
+        data_unsorted["sweep_end_ray_index"] = np.array(
+            [int(end) for _, _, end in segments]
+        )
         self._data = OrderedDict()
         for i in range(len(data_unsorted["fixed_angle"])):
             sweep_dict = OrderedDict()
