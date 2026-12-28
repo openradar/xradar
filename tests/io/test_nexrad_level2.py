@@ -1290,15 +1290,26 @@ def test_nexradlevel2_nyquist_unambiguous_range(
     )
 
 
-def _patch_rad_blocks(chunk_files, edit):
-    """Volume of ``chunk_files`` with ``edit(rad)`` applied to the RAD block of the
-    rays between 90 and 180 degrees azimuth (ICD 2620002, Table XVII-H)."""
+def _patch_records(chunk_files, edit_record):
+    """Volume of ``chunk_files`` with ``edit_record(record)`` applied to each
+    decompressed LDM record."""
     volume = b"".join(f.read_bytes() for f in chunk_files)
     with NEXRADLevel2File(volume, loaddata=False) as nex:
         assert nex.data_header  # decompresses all records
         records = [bytearray(nex._ldm[i]) for i in sorted(nex._ldm)]
     out = volume[:24]
     for record in records:
+        edit_record(record)
+        compressed = bz2.compress(record)
+        out += struct.pack(">i", len(compressed)) + compressed
+    return out
+
+
+def _patch_rad_blocks(chunk_files, edit):
+    """Volume of ``chunk_files`` with ``edit(rad)`` applied to the RAD block of the
+    rays between 90 and 180 degrees azimuth (ICD 2620002, Table XVII-H)."""
+
+    def edit_record(record):
         pos = 0
         while pos + 28 <= len(record):
             size, _, msg_type = struct.unpack_from(">HBB", record, pos + 12)
@@ -1314,9 +1325,8 @@ def _patch_rad_blocks(chunk_files, edit):
                 edit(rad)
             rad.release()
             pos += 12 + 2 * size
-        compressed = bz2.compress(record)
-        out += struct.pack(">i", len(compressed)) + compressed
-    return out
+
+    return _patch_records(chunk_files, edit_record)
 
 
 def _second_prf(rad):
@@ -4539,7 +4549,10 @@ def test_nexradlevel2_open_datatree_unknown_keyword(
         ("REF", 8, [2, 255], [2, 255]),
     ],
 )
-def test_nexradlevel2_array_wrapper_word_size(name, word_size, codes, expected):
+@pytest.mark.parametrize("mask_and_scale", [True, False])
+def test_nexradlevel2_array_wrapper_word_size(
+    name, word_size, codes, expected, mask_and_scale
+):
     # only 2-byte PHI (10 bits) and ZDR (11 bits) are masked (#764)
     rays = [np.array(codes, dtype=f">u{word_size // 8}") for _ in range(2)]
     moment = {"ngates": 2, "word_size": word_size, "data": rays}
@@ -4551,7 +4564,7 @@ def test_nexradlevel2_array_wrapper_word_size(name, word_size, codes, expected):
             "record_end": 1,
             "sweep_data": {name: moment},
         },
-        mask_and_scale=True,
+        mask_and_scale=mask_and_scale,
         lock=contextlib.nullcontext(),
     )
     wrapper = NexradLevel2ArrayWrapper(datastore, name, moment)
@@ -4563,20 +4576,15 @@ def test_nexradlevel2_array_wrapper_word_size(name, word_size, codes, expected):
 
 def test_nexradlevel2_two_byte_rhohv(nexrad_chunks_klot):
     # RHOHV rewritten in 2-byte words keeps its upper byte (#764)
-    volume = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:10])
-    with NEXRADLevel2File(volume, loaddata=False) as nex:
-        assert nex.data_header  # decompresses all records
-        records = [bytearray(nex._ldm[i]) for i in sorted(nex._ldm)]
-    out = volume[:24]
-    for record in records:
+    def two_byte_rho(record):
         for q in [match.start() for match in re.finditer(b"DRHO", record)]:
             ngates = struct.unpack_from(">H", record, q + 8)[0] // 2  # same length
             struct.pack_into(">H", record, q + 8, ngates)
             record[q + 19] = 16  # word size
             struct.pack_into(">ff", record, q + 20, 1000.0, 0.0)  # scale, offset
             struct.pack_into(f">{ngates}H", record, q + 28, *[1000] * ngates)
-        compressed = bz2.compress(record)
-        out += struct.pack(">i", len(compressed)) + compressed
+
+    out = _patch_records(nexrad_chunks_klot[:10], two_byte_rho)
     with open_dataset(out, engine="nexradlevel2", group="sweep_0") as ds:
         rhohv = ds.RHOHV.values
     np.testing.assert_array_equal(np.unique(rhohv[np.isfinite(rhohv)]), [1.0])
