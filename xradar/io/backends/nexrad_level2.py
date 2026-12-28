@@ -107,6 +107,7 @@ from .iris import (
     IrisRecord,
     _get_fmt_string,
     _unpack_dictionary,
+    decode_bin_angle,
     string_dict,
 )
 
@@ -257,6 +258,15 @@ SINT4 = {"fmt": "i", "dtype": "int32"}
 FLT4 = {"fmt": "f", "dtype": "float32"}
 CODE1 = {"fmt": "B"}
 CODE2 = {"fmt": "H"}
+
+
+def _decode_elevation_angle(angle):
+    """Message 5 elevation: above 90 degrees is negative (ICD 2620002AA Table III-A)."""
+    angle = decode_bin_angle(angle, mode=2)
+    return angle - 360 if angle > 90 else angle
+
+
+ELEVATION_BIN2 = {**BIN2, "func": _decode_elevation_angle, "fkw": {}}
 
 
 class NEXRADFile:
@@ -1326,7 +1336,8 @@ LEN_MSG_5 = struct.calcsize(_get_fmt_string(MSG_5, byte_order=">"))
 
 MSG_5_ELEV = OrderedDict(
     [
-        ("elevation_angle", BIN2),  # scaled by 360/65536 for value in degrees.
+        # scaled by 360/65536 for value in degrees.
+        ("elevation_angle", ELEVATION_BIN2),
         ("channel_config", CODE1),
         ("waveform_type", CODE1),
         ("super_resolution", CODE1),
