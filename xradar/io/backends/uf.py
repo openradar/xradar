@@ -125,7 +125,7 @@ uf_mapping = {
 
 # UF file structures and sizes
 # format of structure elements
-UINT1 = {"fmt": "B", "dtype": "unit8"}
+UINT1 = {"fmt": "B", "dtype": "uint8"}
 UINT2 = {"fmt": "H", "dtype": "uint16"}
 UINT4 = {"fmt": "I", "dtype": "uint32"}
 SINT1 = {"fmt": "b", "dtype": "int8"}

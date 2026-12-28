@@ -9,10 +9,12 @@ import contextlib
 import gc
 import io
 import os
+import re
 import struct
 import warnings
 from collections import OrderedDict
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import numpy as np
@@ -20,9 +22,12 @@ import pytest
 import xarray
 from open_radar_data import DATASETS
 from xarray import DataTree, open_dataset, open_mfdataset
+from xarray.core import indexing
 
 import xradar as xd
+from xradar.io.backends import common, nexrad_level2, uf
 from xradar.io.backends.nexrad_level2 import (
+    NexradLevel2ArrayWrapper,
     NexradLevel2BackendEntrypoint,
     NEXRADLevel2File,
     NexradSplitCutWarning,
@@ -229,6 +234,32 @@ def test_msg1_msg5_fixed_angle_not_scaled():
     struct.pack_into(">H", volume, pos + 96, 160)
     with open_dataset(bytes(volume), engine="nexradlevel2", group="sweep_0") as ds:
         assert ds.sweep_fixed_angle == 160 * 180 / 32768
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (65504, -0.17578125),  # the lowest KMAX cut
+        (88, 0.4833984375),
+        (16384, 90.0),
+        (16392, -269.9560546875),
+    ],
+)
+def test_msg5_elevation_angle_above_90_is_negative(raw, expected):
+    # ICD 2620002AA Table III-A: angles above 90 degrees are negative (#765).
+    volume = bytearray(_msg1_volume((125, 250), (125, 250)))
+    # A MSG_5 with one cut in metadata record 132 (ICD Table XI).
+    pos = 24 + 132 * 2432
+    struct.pack_into(">HBBHHIHH", volume, pos + 12, 45, 0, 5, 1, 18000, 0, 1, 1)
+    struct.pack_into(">HHHH", volume, pos + 28, 34, 2, 12, 1)
+    struct.pack_into(">H", volume, pos + 50, raw)  # elevation_angle
+    struct.pack_into(">H", volume, pos + 72, 65504)  # edge_angle_1, an azimuth
+    with open_dataset(bytes(volume), engine="nexradlevel2", group="sweep_0") as ds:
+        assert ds.sweep_fixed_angle == expected
+    with NEXRADLevel2File(bytes(volume)) as nex:
+        cut = nex.msg_5["elevation_data"][0]
+        assert cut["elevation_angle"] == expected
+        assert cut["edge_angle_1"] == 65504
 
 
 def test_native_range_groups_after_selective_read():
@@ -4715,3 +4746,60 @@ def test_nexradlevel2_open_datatree_unknown_keyword(
     # max_angle selects sweeps of a list of files, not of a single file (#688)
     with pytest.raises(TypeError, match=f"unexpected keyword argument '{name}'"):
         open_datatree(nexradlevel2_file, engine="nexradlevel2", sweep=[0], **{name: 1})
+
+
+@pytest.mark.parametrize(
+    "name, word_size, codes, expected",
+    [
+        ("RHO", 16, [1000, 65535], [1000, 65535]),
+        ("PHI", 16, [0x0405, 65535], [5, 1023]),
+        ("ZDR", 16, [0x0805, 65535], [5, 2047]),
+        ("REF", 8, [2, 255], [2, 255]),
+    ],
+)
+@pytest.mark.parametrize("mask_and_scale", [True, False])
+def test_nexradlevel2_array_wrapper_word_size(
+    name, word_size, codes, expected, mask_and_scale
+):
+    # only 2-byte PHI (10 bits) and ZDR (11 bits) are masked (#764)
+    rays = [np.array(codes, dtype=f">u{word_size // 8}") for _ in range(2)]
+    moment = {"ngates": 2, "word_size": word_size, "data": rays}
+    datastore = SimpleNamespace(
+        _group=0,
+        ds={
+            "intermediate_records": [],
+            "record_number": 0,
+            "record_end": 1,
+            "sweep_data": {name: moment},
+        },
+        mask_and_scale=mask_and_scale,
+        lock=contextlib.nullcontext(),
+    )
+    wrapper = NexradLevel2ArrayWrapper(datastore, name, moment)
+    data = wrapper[indexing.BasicIndexer((slice(None), slice(None)))]
+    assert data.dtype == np.dtype(f"uint{word_size}")
+    np.testing.assert_array_equal(data, [expected, expected])
+    np.testing.assert_array_equal(rays, [codes, codes])
+
+
+def test_nexradlevel2_two_byte_rhohv(nexrad_chunks_klot):
+    # RHOHV rewritten in 2-byte words keeps its upper byte (#764)
+    def two_byte_rho(record):
+        for q in [match.start() for match in re.finditer(b"DRHO", record)]:
+            ngates = struct.unpack_from(">H", record, q + 8)[0] // 2  # same length
+            struct.pack_into(">H", record, q + 8, ngates)
+            record[q + 19] = 16  # word size
+            struct.pack_into(">ff", record, q + 20, 1000.0, 0.0)  # scale, offset
+            struct.pack_into(f">{ngates}H", record, q + 28, *[1000] * ngates)
+
+    out = _patch_records(nexrad_chunks_klot[:10], two_byte_rho)
+    with open_dataset(out, engine="nexradlevel2", group="sweep_0") as ds:
+        rhohv = ds.RHOHV.values
+    np.testing.assert_array_equal(np.unique(rhohv[np.isfinite(rhohv)]), [1.0])
+
+
+@pytest.mark.parametrize("module", [common, nexrad_level2, uf])
+def test_uint_dtypes(module):
+    # they were misspelled "unit8" and "unint32" (#764)
+    assert np.dtype(module.UINT1["dtype"]) == np.uint8
+    assert np.dtype(module.UINT4["dtype"]) == np.uint32
