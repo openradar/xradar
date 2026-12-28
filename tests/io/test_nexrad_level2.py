@@ -1438,6 +1438,117 @@ def test_nexradlevel2_ray_without_rad_block(nexrad_chunks_klot):
     np.testing.assert_allclose(ds.unambiguous_range, np.where(sector, np.nan, 467000.0))
 
 
+def _patch_radials(chunk_files, edit):
+    """Volume of ``chunk_files`` with ``edit(msg, blocks)`` applied to each Message 31,
+    ``blocks`` has the position of each data block (ICD 2620002AA, Table XVII-A)."""
+
+    def edit_record(record):
+        pos = 0
+        while pos + 28 <= len(record):
+            size, _, msg_type = struct.unpack_from(">HBB", record, pos + 12)
+            if msg_type == 31:
+                with memoryview(record)[pos + 28 :] as msg:
+                    (count,) = struct.unpack_from(">H", msg, 30)
+                    pointers = struct.unpack_from(f">{count}I", msg, 32)
+                    edit(msg, {bytes(msg[p : p + 4]): p for p in pointers})
+            pos += 12 + 2 * size if msg_type == 31 else 2432
+
+    return _patch_records(chunk_files, edit_record)
+
+
+@pytest.mark.parametrize("name", [b"DXYZ", b"XPHI"])
+def test_nexradlevel2_unknown_block(nexrad_chunks_klot, name):
+    """Data blocks with an unknown type or name are ignored (#766)."""
+
+    def rename(msg, blocks):
+        msg[blocks[b"DPHI"] :][:4] = name
+
+    kwargs = dict(engine="nexradlevel2", group="sweep_0")
+    volume = _patch_radials(nexrad_chunks_klot[:7], rename)
+    ds = open_dataset(volume, **kwargs)
+    unedited = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:7])
+    expected = open_dataset(unedited, **kwargs)
+    xarray.testing.assert_identical(ds, expected.drop_vars("PHIDP"))
+
+
+def _swap_pointers(msg, blocks):
+    # RAD before ELV
+    msg[36:44] = bytes(msg[40:44]) + bytes(msg[36:40])
+
+
+def _rad_pointer_last(msg, blocks):
+    count = msg[31]
+    msg[40 : 32 + 4 * count] = bytes(msg[44 : 32 + 4 * count]) + bytes(msg[40:44])
+
+
+def _zero_pointer(msg, blocks):
+    # no PHI block, and other data after the pointers of the block count
+    pointers = struct.pack(">I", blocks[b"DPHI"])
+    i = bytes(msg[32:72]).index(pointers) + 32
+    msg[i : i + 4] = bytes(4)
+    end = 32 + 4 * msg[31]
+    msg[end : end + 4] = b"RVOL"
+
+
+@pytest.mark.parametrize(
+    "edit, dropped",
+    [(_swap_pointers, []), (_rad_pointer_last, []), (_zero_pointer, ["PHIDP"])],
+)
+def test_nexradlevel2_block_pointers(nexrad_chunks_klot, edit, dropped):
+    """The block pointers have no fixed order and can be 0 (#766)."""
+    kwargs = dict(engine="nexradlevel2", group="sweep_0")
+    ds = open_dataset(_patch_radials(nexrad_chunks_klot[:7], edit), **kwargs)
+    unedited = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:7])
+    expected = open_dataset(unedited, **kwargs)
+    np.testing.assert_allclose(expected.nyquist_velocity, 8.32)
+    xarray.testing.assert_identical(ds, expected.drop_vars(dropped))
+
+
+@pytest.mark.parametrize("indicator", [1, 2, 3])
+def test_nexradlevel2_compressed_radial(nexrad_chunks_klot, indicator):
+    """A compressed radial raises instead of reading wrong data (#766)."""
+
+    def compress(msg, blocks):
+        # one ray in the middle of the cut, not only the first one is checked
+        if struct.unpack_from(">H", msg, 10) == (50,):
+            msg[16] = indicator
+
+    volume = _patch_radials(nexrad_chunks_klot[:2], compress)
+    with pytest.raises(NotImplementedError, match=f"indicator {indicator}, record 183"):
+        open_dataset(volume, engine="nexradlevel2", group="sweep_0")
+
+
+@pytest.mark.parametrize(
+    "record, block_count, first_pointer, indicator",
+    [(133, 8, 72, 2), (134, 0, 72, 2), (134, 8, 0, 2), (134, 8, 72, 144)],
+)
+def test_nexradlevel2_junk_is_not_compressed(
+    nexrad_chunks_klot, record, block_count, first_pointer, indicator
+):
+    """Junk with a compression indicator does not raise (#766)."""
+    junk = bytearray(2432)
+    struct.pack_into(">HBB", junk, 12, (2432 - 12) // 2, 0, 31)  # size, type
+    junk[28 + 16] = indicator  # 144 as in KDDC20170922_050218_V06
+    junk[28 + 21] = 1  # radial status
+    struct.pack_into(">HI", junk, 28 + 30, block_count, first_pointer)
+    chunks = [f.read_bytes() for f in nexrad_chunks_klot[:7]]
+    kwargs = dict(engine="nexradlevel2", group="sweep_0")
+    expected = open_dataset(b"".join(chunks), **kwargs)
+    if record == 133:
+        # the last metadata records (Message 5 and 2) move up to make room
+        with NEXRADLevel2File(chunks[0], loaddata=False) as nex:
+            assert nex.meta_header["msg_2"][0]["record_number"] == 133
+            metadata = bytearray(nex._ldm[0])
+        metadata[131 * 2432 :] = metadata[132 * 2432 :] + junk
+        packed = bz2.compress(metadata)
+        chunks[0] = chunks[0][:24] + struct.pack(">i", len(packed)) + packed
+    else:
+        packed = bz2.compress(junk)
+        chunks.insert(1, struct.pack(">i", len(packed)) + packed)
+    ds = open_dataset(b"".join(chunks), **kwargs)
+    xarray.testing.assert_identical(ds, expected)
+
+
 def test_nexradlevel2_msg1_nyquist_unambiguous_range(nexradlevel2_msg1_file, closing):
     """Nyquist velocity and unambiguous range from the MSG_1 headers."""
     dtree = closing(

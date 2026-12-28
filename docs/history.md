@@ -2,6 +2,7 @@
 
 ## Development (unreleased)
 
+* FIX: NEXRAD Level II: Message 31 data blocks with an unknown name are ignored, they raised a ``KeyError`` and the volume did not open. ``nyquist_velocity`` and ``unambiguous_range`` are read from the radial data block wherever its pointer is in the list, they were NaN if it was not the third pointer. A pointer of 0 (no data block) no longer makes the reader use the bytes after the pointer list. A compressed radial raises a ``NotImplementedError``, its bytes were read as plain data ({issue}`766`, {pull}`771`) by [@aladinor](https://github.com/aladinor)
 * FIX: NEXRAD Level II: a moment other than PHI and ZDR stored in 2-byte words keeps its upper byte, it was lost and the values were wrong without a warning. No radar is known to send such data, current files read the same. The dtypes of ``UINT1`` and ``UINT4`` are ``"uint8"`` and ``"uint32"``, they were misspelled ({issue}`764`, {pull}`769`) by [@aladinor](https://github.com/aladinor)
 * FIX: NEXRAD Level II: ``sweep_fixed_angle`` of a cut below the horizon is negative (e.g. -0.176 degrees for KMAX and KMSX), as Message 5 defines it, it was close to 360 degrees (359.824) ({issue}`765`, {pull}`768`) by [@aladinor](https://github.com/aladinor)
 * CI: cache the sample files of open-radar-data between runs, so the test jobs no longer download them from GitHub, which failed when the server refused or timed out ({issue}`761`, {pull}`763`) by [@aladinor](https://github.com/aladinor)
