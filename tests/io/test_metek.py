@@ -403,6 +403,22 @@ def test_metek_percentage_valid_spectra(file_fixture, request):
         assert set(file.calibration_constant) == {1265000}
 
 
+def test_metek_time_encoding(metek_pro_gz_file, tmp_path):
+    # the units are the epoch, not derived from the first measurement (#464)
+    dtree = metek.open_metek_datatree(metek_pro_gz_file)
+    enc = dtree["sweep_0"]["time"].encoding
+    assert enc["units"] == "seconds since 1970-01-01T00:00:00Z"
+    assert enc["calendar"] == "proleptic_gregorian"
+    path = tmp_path / "metek.nc"
+    dtree.to_netcdf(path)
+    with xr.open_datatree(path, decode_times=False) as raw:
+        time = raw["sweep_0"]["time"]
+        # xarray writes the zone as +00:00
+        assert time.attrs["units"].startswith("seconds since 1970-01-01T00:00:00")
+        assert time.attrs["calendar"] == "proleptic_gregorian"
+        assert time.values[0] > 1e9
+
+
 def test_metek_to_netcdf_roundtrip(metek_pro_gz_file, tmp_path):
     # time must not carry a "units" attribute, which blocks encoding (#453)
     dtree = metek.open_metek_datatree(metek_pro_gz_file)
