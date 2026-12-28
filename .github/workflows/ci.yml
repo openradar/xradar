@@ -10,6 +10,10 @@ on:
 
   workflow_dispatch:
 
+env:
+  # where open-radar-data (pooch) keeps the sample files, cached between runs
+  OPEN_RADAR_DATA_DIR: ${{ github.workspace }}/open-radar-data
+
 jobs:
   lint:
     name: lint and style checks
@@ -78,12 +82,27 @@ jobs:
     - name: Version Info
       run: |
         python -c "import xradar, xarray; print(xradar.version.version, xarray.__version__)"
+    - name: Restore test data
+      id: data
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: open-radar-data
+        key: open-radar-data
+        # never an exact match: takes the newest cache with this prefix
+        restore-keys: open-radar-data-
     - name: Test with pytest file
       run: |
         pytest -n auto -m file --dist loadfile --verbose --durations=15 --cov-report xml:coverage_file.xml --cov=xradar --pyargs tests
     - name: Test with pytest unit
       run: |
         pytest -n auto -m "not file" --dist loadfile --verbose --durations=15 --cov-report xml:coverage_unit.xml --cov=xradar --pyargs tests
+    - name: Save test data
+      # only main saves, only if a test fetched a file which was not in the cache
+      if: github.ref == 'refs/heads/main' && steps.data.outputs.cache-matched-key != format('open-radar-data-{0}', hashFiles('open-radar-data/**'))
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: open-radar-data
+        key: open-radar-data-${{ hashFiles('open-radar-data/**') }}
     - name: Upload coverage to Codecov - unit
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
       with:
@@ -133,9 +152,24 @@ jobs:
     - name: Version Info
       run: |
         python -c "import xradar; print(xradar.version.version)"
+    - name: Restore test data
+      id: data
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: open-radar-data
+        key: open-radar-data
+        # never an exact match: takes the newest cache with this prefix
+        restore-keys: open-radar-data-
     - name: Test with pytest
       run: |
         pytest -n auto --dist loadscope --verbose --durations=15 --cov-report xml:coverage_notebook.xml --cov=xradar --pyargs docs/notebooks
+    - name: Save test data
+      # only main saves, only if a test fetched a file which was not in the cache
+      if: github.ref == 'refs/heads/main' && steps.data.outputs.cache-matched-key != format('open-radar-data-{0}', hashFiles('open-radar-data/**'))
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: open-radar-data
+        key: open-radar-data-${{ hashFiles('open-radar-data/**') }}
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
       with:
@@ -211,6 +245,14 @@ jobs:
       - name: Version Info
         run: |
           python -c "import xradar; print(xradar.version.version)"
+      - name: Restore test data
+        id: data
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: open-radar-data
+          key: open-radar-data
+          # never an exact match: takes the newest cache with this prefix
+          restore-keys: open-radar-data-
       - name: Test with pytest
         run: |
           pytest -n auto --dist loadscope --verbose --durations=15 --pyargs tests
@@ -244,6 +286,14 @@ jobs:
       - name: Version Info
         run: |
           python -c "import xradar, xarray; print(xradar.version.version, xarray.__version__)"
+      - name: Restore test data
+        id: data
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: open-radar-data
+          key: open-radar-data
+          # never an exact match: takes the newest cache with this prefix
+          restore-keys: open-radar-data-
       - name: Test with pytest file
         run: |
           pytest -n auto -m file --dist loadfile --verbose --durations=15 --cov-report xml:coverage_file.xml --cov=xradar --pyargs tests
