@@ -314,7 +314,7 @@ def test_open_imd_datatree_volume_optional_groups_differ(
         return tree
 
     monkeypatch.setattr(imd, "_open_single_imd_datatree", patched)
-    with pytest.warns(UserWarning, match=r"differ between the files \(radarConst\)"):
+    with pytest.warns(UserWarning, match=r"differ between the trees \(radarConst\)"):
         dtree = closing(open_imd_datatree(imd_volume_files, optional_groups=True))
     first = closing(open_single(imd_volume_files[0], optional_groups=True))
     calib = dtree["radar_calibration"].dataset
