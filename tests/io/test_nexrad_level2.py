@@ -231,6 +231,30 @@ def test_msg1_msg5_fixed_angle_not_scaled():
         assert ds.sweep_fixed_angle == 160 * 180 / 32768
 
 
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (65504, -0.17578125),  # the lowest KMAX cut
+        (88, 0.4833984375),
+        (16384, 90.0),
+        (16392, -269.9560546875),
+    ],
+)
+def test_msg5_elevation_angle_above_90_is_negative(raw, expected):
+    # ICD 2620002AA Table III-A: angles above 90 degrees are negative (#765).
+    volume = bytearray(_msg1_volume((125, 250), (125, 250)))
+    # A MSG_5 with one cut in metadata record 132 (ICD Table XI).
+    pos = 24 + 132 * 2432
+    struct.pack_into(">HBBHHIHH", volume, pos + 12, 45, 0, 5, 1, 18000, 0, 1, 1)
+    struct.pack_into(">HHHH", volume, pos + 28, 34, 2, 12, 1)
+    struct.pack_into(">H", volume, pos + 50, raw)  # elevation_angle
+    struct.pack_into(">H", volume, pos + 72, 65504)  # edge_angle_1, an azimuth
+    with open_dataset(bytes(volume), engine="nexradlevel2", group="sweep_0") as ds:
+        assert ds.sweep_fixed_angle == expected
+    with NEXRADLevel2File(bytes(volume)) as nex:
+        assert nex.msg_5["elevation_data"][0]["edge_angle_1"] == 65504
+
+
 def test_native_range_groups_after_selective_read():
     volume = _msg1_volume((125, 1000), (125, 250))
     with NEXRADLevel2File(volume) as nex:
