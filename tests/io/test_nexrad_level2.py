@@ -1173,7 +1173,7 @@ def test_open_nexradlevel2_datatree(nexradlevel2_file):
 
     # Verify a sample variable in one of the sweep groups (adjust as needed based on expected variables)
     sample_sweep = sweep_groups[0]
-    assert len(dtree[sample_sweep].data_vars) == 11
+    assert len(dtree[sample_sweep].data_vars) == 15
     assert (
         "DBZH" in dtree[sample_sweep].data_vars
     ), f"DBZH should be a data variable in {sample_sweep}"
@@ -1472,6 +1472,96 @@ def test_nexradlevel2_ray_without_rad_block(nexrad_chunks_klot):
     sector = ((ds.azimuth >= 90) & (ds.azimuth < 180)).values
     np.testing.assert_allclose(ds.nyquist_velocity, np.where(sector, np.nan, 8.32))
     np.testing.assert_allclose(ds.unambiguous_range, np.where(sector, np.nan, 467000.0))
+
+
+def _ray_noise_power(rad):
+    struct.pack_into(">ff", rad, 8, -80.5, -79.5)
+
+
+_NOISE_POWER = (
+    "noise_hc",
+    "noise_vc",
+    "measured_transmit_power_h",
+    "measured_transmit_power_v",
+)
+
+
+@pytest.mark.parametrize(
+    "sweep, expected",
+    [
+        (0, (-78.60606, -79.29733, 82.48184, 83.35138)),
+        (4, (-80.15787, -80.79182, 82.48184, 83.35138)),
+    ],
+)
+def test_nexradlevel2_ray_noise_power(nexradlevel2_file, sweep, expected, closing):
+    """Noise level and transmit power of the rays, one value per cut in 2013."""
+    dtree = closing(xd.open_datatree(nexradlevel2_file, engine="nexradlevel2"))
+    ds = dtree[f"sweep_{sweep}"].dataset
+    for name, value in zip(_NOISE_POWER, expected):
+        assert ds[name].dims == ("azimuth",)
+        assert ds[name].dtype == "float64"
+        assert ds[name].attrs["units"] == "dBm"
+        np.testing.assert_allclose(ds[name], value, rtol=1e-6)
+
+
+@pytest.mark.parametrize("ray_dim, dim", [("auto", "azimuth"), ("time", "time")])
+def test_nexradlevel2_ray_noise_changes(nexrad_chunks_klot, ray_dim, dim):
+    """Each ray has its own noise level, a value outside the ICD range is NaN."""
+    kwargs = dict(sweep=[0], ray_dim=ray_dim, engine="nexradlevel2")
+    unedited = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:10])
+    before = xd.open_datatree(unedited, **kwargs)["sweep_0"].dataset
+    volume = _patch_rad_blocks(nexrad_chunks_klot[:10], _ray_noise_power)
+    ds = xd.open_datatree(volume, **kwargs)["sweep_0"].dataset
+    sector = ((ds.azimuth >= 90) & (ds.azimuth < 180)).values
+    # the noise is measured again for every ray
+    assert np.unique(before.noise_hc).size > 100
+    for name, value in (("noise_hc", -80.5), ("noise_vc", -79.5)):
+        assert ds[name].dims == (dim,)
+        np.testing.assert_allclose(ds[name], np.where(sector, value, before[name]))
+
+    def no_noise(rad):
+        struct.pack_into(">ff", rad, 8, 0.0, np.nan)
+
+    volume = _patch_rad_blocks(nexrad_chunks_klot[:10], no_noise)
+    ds = xd.open_datatree(volume, **kwargs)["sweep_0"].dataset
+    for name in ("noise_hc", "noise_vc"):
+        np.testing.assert_allclose(ds[name], np.where(sector, np.nan, before[name]))
+
+
+def test_nexradlevel2_ray_noise_power_pad(nexrad_chunks_klot):
+    """The values stay on their rays in pad mode, padded rays get NaN."""
+    volume = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:10])
+    with pytest.warns(UserWarning, match="is padded to a full angle grid"):
+        dtree = xd.open_datatree(volume, incomplete_sweep="pad", engine="nexradlevel2")
+    ds = dtree["sweep_1"].dataset
+    for name in _NOISE_POWER:
+        assert ds[name].dims == ("azimuth",)
+        # 360 of the 720 rays are recorded
+        assert np.isfinite(ds[name]).sum() == 360
+
+
+def test_nexradlevel2_msg1_no_noise_power(nexradlevel2_msg1_file, closing):
+    """Message 1 has neither the noise level nor the transmit power."""
+    dtree = closing(
+        xd.open_datatree(nexradlevel2_msg1_file, sweep=[0], engine="nexradlevel2")
+    )
+    assert not set(_NOISE_POWER) & set(dtree["sweep_0"].dataset.variables)
+
+
+def test_nexradlevel2_ray_noise_power_to_cfradial1(
+    nexrad_chunks_klot, tmp_path, closing
+):
+    """to_cfradial1 keeps the values of every ray."""
+    volume = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:13])
+    dtree = xd.open_datatree(volume, sweep=[0, 1], engine="nexradlevel2")
+    path = tmp_path / "cfradial1.nc"
+    xd.io.to_cfradial1(dtree, path)
+    result = closing(xd.open_datatree(path, engine="cfradial1"))
+    for sweep in ("sweep_0", "sweep_1"):
+        for name in _NOISE_POWER:
+            np.testing.assert_allclose(
+                result[sweep][name].values, dtree[sweep][name].values
+            )
 
 
 def _patch_radials(chunk_files, edit):

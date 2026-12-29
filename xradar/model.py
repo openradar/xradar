@@ -34,6 +34,8 @@ __all__ = [
     "get_altitude_attrs",
     "get_elevation_attrs",
     "get_moment_attrs",
+    "get_measured_transmit_power_attrs",
+    "get_noise_attrs",
     "get_nyquist_velocity_attrs",
     "get_range_attrs",
     "get_time_attrs",
@@ -838,6 +840,16 @@ def _cf_moment_attrs(moment):
     the virtual parsers."""
     mapping = sweep_vars_mapping.get(moment) or {}
     return {key: mapping[key] for key in moment_attrs if key in mapping}
+
+
+def get_noise_attrs(channel):
+    """Attributes of the noise level of each ray, ``channel`` is e.g. horizontal."""
+    return {"long_name": f"measured noise level, {channel} channel", "units": "dBm"}
+
+
+def get_measured_transmit_power_attrs(channel):
+    """Attributes of the transmit power of each ray, ``channel`` is e.g. horizontal."""
+    return {"long_name": f"measured transmit power, {channel} channel", "units": "dBm"}
 
 
 def get_unambiguous_range_attrs(units="meters"):
