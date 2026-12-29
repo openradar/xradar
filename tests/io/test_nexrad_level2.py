@@ -1540,6 +1540,97 @@ def test_nexradlevel2_block_pointers(nexrad_chunks_klot, edit, dropped):
     xarray.testing.assert_identical(ds, expected.drop_vars(dropped))
 
 
+def _set_gates(ray, name, ngates):
+    """Edit for ``_patch_radials``: one ray of the first cut has only the first
+    ``ngates`` gates of a moment, the blocks after it move up. With 0 gates the range
+    values differ too, as in TDWR files."""
+
+    def edit(msg, blocks):
+        if struct.unpack_from(">H10xB", msg, 10) != (ray, 1):
+            return
+        pos = blocks[name]
+        (old,) = struct.unpack_from(">H", msg, pos + 8)
+        width = msg[pos + 19] // 8
+        struct.pack_into(">H", msg, pos + 8, ngates)
+        if ngates == 0:
+            struct.pack_into(">hh", msg, pos + 10, 150, 300)
+        start, end = (pos + 28 + n * width for n in (ngates, old))
+        (length,) = struct.unpack_from(">H", msg, 18)
+        msg[start : start + length - end] = bytes(msg[end:length])
+        for i in range(32, 32 + 4 * msg[31], 4):
+            (pointer,) = struct.unpack_from(">I", msg, i)
+            if pointer > pos:
+                struct.pack_into(">I", msg, i, pointer - (end - start))
+
+    return edit
+
+
+def _set_pointer(ray, name, pointer):
+    """Edit for ``_patch_radials``: another block pointer in one ray of the first cut,
+    a name instead of a number renames the block."""
+
+    def edit(msg, blocks):
+        if struct.unpack_from(">H10xB", msg, 10) == (ray, 1):
+            if isinstance(pointer, bytes):
+                msg[blocks[name] :][:4] = pointer
+            else:
+                i = bytes(msg[32:72]).index(struct.pack(">I", blocks[name])) + 32
+                struct.pack_into(">I", msg, i, pointer)
+
+    return edit
+
+
+def _set_count(ray, name, ngates):
+    """Edit for ``_patch_radials``: only another number of gates in one ray of the
+    first cut, None is the number of bytes up to the end of the message."""
+
+    def edit(msg, blocks):
+        if struct.unpack_from(">H10xB", msg, 10) == (ray, 1):
+            pos = blocks[name]
+            (length,) = struct.unpack_from(">H", msg, 18)
+            count = length - pos - 28 if ngates is None else ngates
+            struct.pack_into(">H", msg, pos + 8, count)
+
+    return edit
+
+
+@pytest.mark.parametrize("mask_and_scale", [True, False])
+@pytest.mark.parametrize(
+    "ray, ngates, var, edit",
+    [
+        (50, 100, "DBZH", _set_gates(50, b"DREF", 100)),
+        (50, 101, "PHIDP", _set_gates(50, b"DPHI", 101)),  # 2 bytes per gate
+        (50, 0, "DBZH", _set_gates(50, b"DREF", 0)),
+        (1, 100, "DBZH", _set_gates(1, b"DREF", 100)),
+        (1, 0, "DBZH", _set_gates(1, b"DREF", 0)),
+        # no block: no pointer, a pointer after the end, another block type
+        (50, 0, "DBZH", _set_pointer(50, b"DREF", 0)),
+        (50, 0, "DBZH", _set_pointer(50, b"DREF", 10**6)),
+        (50, 0, "DBZH", _set_pointer(50, b"DREF", b"XREF")),
+        # corrupt number of gates, the data would end after the record
+        (50, 0, "DBZH", _set_count(50, b"DREF", 65535)),
+        (1, 0, "DBZH", _set_count(1, b"DREF", 65535)),
+        (720, 0, "DBZH", _set_count(720, b"DREF", 65535)),  # the last ray
+        (50, 0, "PHIDP", _set_count(50, b"DPHI", 65535)),
+        (50, 0, "PHIDP", _set_count(50, b"DPHI", None)),  # fits as 1-byte words
+    ],
+)
+def test_nexradlevel2_gates_change(
+    nexrad_chunks_klot, ray, ngates, var, edit, mask_and_scale
+):
+    """Each ray is read at its own block position with its own number of gates, and
+    padded as below threshold (#777)."""
+    kwargs = dict(engine="nexradlevel2", group="sweep_0", mask_and_scale=mask_and_scale)
+    unedited = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:7])
+    expected = open_dataset(unedited, **kwargs).load()
+    # the rays are sorted by azimuth, the first one is not at 0 degrees
+    row = (expected.time.values.argmin() + ray - 1) % expected.sizes["azimuth"]
+    assert (expected[var][row, ngates:] > 0).any()
+    expected[var][row, ngates:] = np.nan if mask_and_scale else 0
+    ds = open_dataset(_patch_radials(nexrad_chunks_klot[:7], edit), **kwargs)
+    xarray.testing.assert_identical(ds, expected)
+
+
 @pytest.mark.parametrize("indicator", [1, 2, 3])
 def test_nexradlevel2_compressed_radial(nexrad_chunks_klot, indicator):
     """A compressed radial raises instead of reading wrong data (#766)."""
