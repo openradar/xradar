@@ -1315,6 +1315,66 @@ def _time_bound(bound):
     return ts.tz_convert(None) if ts.tzinfo else ts
 
 
+_METADATA_GROUPS = (
+    "radar_parameters",
+    "radar_calibration",
+    "georeferencing_correction",
+)
+
+
+def _volume_metadata_groups(trees):
+    """Metadata groups of ``trees`` for a volume of their sweeps (#549).
+
+    A group is kept if every tree has it. A value which differs between the trees
+    is left out of the group with a warning, like the readers do for the sweeps of
+    one file; a group which is missing in some trees is left out with a warning.
+    """
+    groups = {}
+    for name in _METADATA_GROUPS:
+        found = [dt[name].dataset for dt in trees if name in dt.children]
+        if not found:
+            continue
+        if len(found) < len(trees):
+            warnings.warn(
+                f"xradar: {name} is missing in {len(trees) - len(found)} of "
+                f"{len(trees)} trees and is left out of the volume.",
+                UserWarning,
+                stacklevel=3,
+            )
+            continue
+        names = list(dict.fromkeys(v for ds in found for v in ds.variables))
+        keep, differing = {}, []
+        for var in names:
+            values = [ds[var] for ds in found if var in ds.variables]
+            first = values[0]
+            same = len(values) == len(found) and all(
+                v.dims == first.dims
+                and v.shape == first.shape
+                and _same_values(v.values, first.values)
+                for v in values[1:]
+            )
+            if same:
+                keep[var] = first
+            else:
+                differing.append(var)
+        if differing:
+            warnings.warn(
+                f"xradar: {name} values differ between the trees "
+                f"({', '.join(differing)}) and are left out of the volume.",
+                UserWarning,
+                stacklevel=3,
+            )
+        groups[name] = xr.Dataset(keep, attrs=found[0].attrs)
+    return groups
+
+
+def _same_values(a, b):
+    try:
+        return bool(np.array_equal(a, b, equal_nan=True))
+    except TypeError:  # strings: isnan is not defined
+        return bool(np.array_equal(a, b))
+
+
 def create_volume(
     sweeps,
     time_coverage_start=None,
@@ -1347,7 +1407,10 @@ def create_volume(
     -------
     volume : xarray.DataTree
         Root and the kept sweeps as ``sweep_0``, ``sweep_1``, ... sorted by
-        start time.
+        start time. The metadata groups ``radar_parameters``,
+        ``radar_calibration`` and ``georeferencing_correction`` are kept if all
+        trees have them, with the values they agree about; the others are
+        left out with a warning.
     """
 
     # Step 1: Extract (ds, time, angle) tuples
@@ -1413,5 +1476,7 @@ def create_volume(
     volume = xr.DataTree(root_ds, name="root")
     for i, (ds, _, _, _) in enumerate(sweep_entries):
         volume[f"sweep_{i}"] = xr.DataTree(ds.copy())
+    for name, group in _volume_metadata_groups(sweeps).items():
+        volume[name] = xr.DataTree(group)
 
     return volume

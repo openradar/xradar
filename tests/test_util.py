@@ -1428,6 +1428,54 @@ def test_build_groups_dict_metadata_from_sweep_attributes(monkeypatch):
     assert not groups["/sweep_0"].attrs
 
 
+def _metadata_groups(tree):
+    return sorted(k for k in tree.children if not k.startswith("sweep_"))
+
+
+@pytest.mark.file
+@pytest.mark.parametrize(
+    "engine, name",
+    [("iris", "cor-main131125105503.RAW2049"), ("odim", "71_20181220_060628.pvol.h5")],
+)
+def test_create_volume_keeps_metadata_groups(file_store, closing, engine, name):
+    # a list of files lost the groups of optional_groups=True (#549)
+    filename = file_store.fetch(name)
+    single = closing(xd.open_datatree(filename, engine=engine, optional_groups=True))
+    volume = closing(
+        xd.open_datatree([filename, filename], engine=engine, optional_groups=True)
+    )
+    assert _metadata_groups(volume) == _metadata_groups(single) != []
+    for group in _metadata_groups(single):
+        xr.testing.assert_identical(volume[group].dataset, single[group].dataset)
+    # without the groups, there are none
+    plain = closing(xd.open_datatree([filename, filename], engine=engine))
+    assert _metadata_groups(plain) == []
+
+
+@pytest.mark.file
+def test_create_volume_metadata_groups_differ_or_missing(file_store, closing):
+    filename = file_store.fetch("cor-main131125105503.RAW2049")
+    kwargs = dict(engine="iris", optional_groups=True, sweep=[0, 1])
+    tree1 = closing(xd.open_datatree(filename, **kwargs))
+    tree2 = closing(xd.open_datatree(filename, **kwargs))
+    calib = tree2["radar_calibration"].dataset
+    changed = next(iter(calib.data_vars))
+    tree2["radar_calibration"] = xr.DataTree(
+        calib.assign({changed: calib[changed] + 1})
+    )
+    with pytest.warns(UserWarning, match=f"values differ.*{changed}"):
+        volume = util.create_volume([tree1, tree2])
+    assert changed not in volume["radar_calibration"].dataset
+    assert set(calib.data_vars) - {changed} <= set(volume["radar_calibration"].dataset)
+
+    # a group which one tree does not have is left out
+    tree2["radar_calibration"] = xr.DataTree(calib)
+    del tree2["radar_parameters"]
+    with pytest.warns(UserWarning, match="radar_parameters is missing in 1 of 2"):
+        volume = util.create_volume([tree1, tree2])
+    assert "radar_parameters" not in volume.children
+
+
 _PLUS2 = dt.timezone(dt.timedelta(hours=2))
 
 
@@ -1458,3 +1506,28 @@ def test_create_volume_time_bounds(file_store, closing, kind):
     assert volume["time_coverage_start"].item() == "2013-11-25T10:55:04Z"
     assert volume["time_coverage_end"].item() == "2013-11-25T10:56:19Z"
     assert len(volume.children) == 1
+
+
+def test_same_values():
+    assert util._same_values(np.array([1.0, np.nan]), np.array([1.0, np.nan]))
+    assert not util._same_values(np.array([1.0]), np.array([2.0]))
+    # strings: isnan is not defined
+    assert util._same_values(np.array("a"), np.array("a"))
+    assert not util._same_values(np.array("a"), np.array("b"))
+
+
+def test_volume_metadata_groups_variable_in_one_tree_only():
+    def tree(**variables):
+        sweep = xr.Dataset({"x": ("time", [1.0])})
+        return xr.DataTree.from_dict(
+            {
+                "/": xr.Dataset(),
+                "/sweep_0": sweep,
+                "/radar_parameters": xr.Dataset(variables),
+            }
+        )
+
+    trees = [tree(a=1.0, b="p"), tree(a=1.0, b="q", c=2.0)]
+    with pytest.warns(UserWarning, match=r"differ between the trees \(b, c\)"):
+        groups = util._volume_metadata_groups(trees)
+    assert list(groups["radar_parameters"].data_vars) == ["a"]
