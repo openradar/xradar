@@ -244,6 +244,8 @@ CFP_FLAGS = {
 # Tables and page number refer to those in the second document unless
 # otherwise noted.
 RECORD_BYTES = 2432
+# records reserved for the volume metadata
+METADATA_RECORDS = 134
 COMPRESSION_RECORD_SIZE = 12
 CONTROL_WORD_SIZE = 4
 
@@ -514,7 +516,7 @@ class NEXRADRecordFile(NEXRADFile):
         not by a fixed message-count stride.
         """
         # Branch A: metadata records (always in LDM 0, fixed RECORD_BYTES stride)
-        if recnum < 134:
+        if recnum < METADATA_RECORDS:
             if self.is_compressed and not self._load_ldm(0):
                 return False
             start = recnum * RECORD_BYTES
@@ -806,8 +808,6 @@ class NEXRADLevel2File(NEXRADRecordFile):
             sweep = self.data[cut]
             # get_sweep moves selected headers into sweep_data. Use the same
             # moment order regardless of which headers have already moved.
-            # A fragment before the first cut (chunk list with a hole) has no
-            # moment headers, hence no groups.
             headers = {
                 **sweep.get("msg_31_data_header", {}),
                 **sweep.get("sweep_data", {}),
@@ -1017,6 +1017,14 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 self._data[current_sweep] = sweep
                 _msg_31_header.append(sweep_msg_31_header)
 
+        def has_known_block(pointers):
+            for pointer in pointers:
+                self.rh.pos = pointer + 12 + LEN_MSG_HEADER
+                name = self._rh.read(4, width=1).tobytes().decode("latin-1")
+                if name[1:].strip() in DATA_BLOCK_TYPE_IDENTIFIER.get(name[:1], {}):
+                    return True
+            return False
+
         while self.init_next_record():
             current_header += 1
             # get message headers
@@ -1055,7 +1063,7 @@ class NEXRADLevel2File(NEXRADRecordFile):
                     if (
                         msg_31_header["compress_flag"] in (1, 2, 3)
                         and block_pointers
-                        and self.record_number >= 134
+                        and self.record_number >= METADATA_RECORDS
                     ):
                         raise NotImplementedError(
                             "Compressed Message 31 radials are not supported "
@@ -1071,13 +1079,21 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 # 3 - start of new volume
                 # 5 - start of new elevation, last elevation in VCP
                 has_start = status in [0, 3, 5]
-                # the start radial can be missing, then the elevation number
-                # of the radials tells that a new cut has begun
-                if has_start or (
-                    sweep_msg_31_header
-                    and msg_31_header["elevation_number"]
+                # inside the metadata only an uncompressed MSG_1 is read at its
+                # position, a MSG_31 without a known data block is junk
+                readable = (msg_type == 1 and not self.is_compressed) or (
+                    self.record_number >= METADATA_RECORDS
+                    and (msg_type == 1 or has_known_block(block_pointers))
+                )
+                # the start radial can be missing, then the first radial or a new
+                # elevation number tells that a new cut has begun
+                new_cut = (
+                    readable
+                    if current_sweep < 0
+                    else msg_31_header["elevation_number"]
                     != sweep_msg_31_header[-1]["elevation_number"]
-                ):
+                )
+                if has_start or new_cut:
                     # the end radial is missing, or the radar restarted the cut
                     close_incomplete_sweep()
                     current_sweep += 1
@@ -1211,17 +1227,13 @@ class NEXRADLevel2File(NEXRADRecordFile):
                             ) = RAD_PER_RAY.unpack(buf)
                             break
                 sweep_msg_31_header.append(msg_31_header)
-                if status in [2, 4]:
+                if status in [2, 4] and current_sweep >= 0:
                     # 2 - end of elevation
                     # 4 - end of volume
                     # azimuth_number counts the radials of a cut from 1 (ICD
                     # 2620002AA, Table XVII-A), fewer radials: some are lost
                     numbers = {ray["azimuth_number"] for ray in sweep_msg_31_header}
-                    # the rays before the first start radial (key -1) are no cut
-                    if (
-                        current_sweep >= 0
-                        and len(numbers) < msg_31_header["azimuth_number"]
-                    ):
+                    if len(numbers) < msg_31_header["azimuth_number"]:
                         sweep["complete"] = False
                     sweep["record_end"] = self.rh.recnum
                     sweep["intermediate_records"] = sweep_intermediate_records
@@ -1450,8 +1462,8 @@ def _msg_5_cut(first_radial, elev_data):
     (``elevation_number``, ICD 2620002 Table XVII-A) and MSG_5 lists the cuts
     in that order (Table XI). The sweep key cannot be used instead: it counts
     the cuts found in the file, so it runs ahead of the cut once the RDA
-    restarts one (#605). ``first_radial`` is None for a fragment before the
-    first cut (chunk list with a hole).
+    restarts one (#605). ``first_radial`` is None if the sweep has no
+    radial header.
     """
     if not elev_data or first_radial is None:
         return None
@@ -2765,8 +2777,7 @@ def open_nexradlevel2_datatree(
         the data ended mid-sweep, e.g. chunk files). A sweep that lost its
         start-of-elevation or end-of-elevation radial or radials in between is
         incomplete too, and so is the first attempt of a cut that the radar
-        restarted. The first cut of the data is not found without its
-        start-of-elevation radial.
+        restarted.
         ``"drop"`` (default) excludes incomplete sweeps and emits a warning.
         ``"pad"`` includes them, reindexing to a full azimuth grid with
         NaN-filled rays for missing positions.
