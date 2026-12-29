@@ -404,9 +404,9 @@ dtree = xd.io.open_nexradlevel2_datatree(all_bytes)
 
 When working with partial volumes (not all chunks have arrived yet), the last
 sweep is typically incomplete. A sweep that lost its start-of-elevation or
-end-of-elevation radial is incomplete too, and so is the first attempt of a cut
-that the radar restarted. The ``incomplete_sweep`` parameter controls how
-incomplete sweeps are handled:
+end-of-elevation radial or radials in between is incomplete too, and so is the
+first attempt of a cut that the radar restarted. The ``incomplete_sweep``
+parameter controls how incomplete sweeps are handled:
 
 - ``incomplete_sweep="drop"`` (default): Incomplete sweeps are excluded from
   the DataTree and a warning is emitted. This is the safest option for
@@ -414,10 +414,13 @@ incomplete sweeps are handled:
 
 - ``incomplete_sweep="pad"``: Incomplete sweeps are kept and reindexed to a
   full azimuth grid (360 or 720 azimuths depending on the auto-detected
-  angular resolution). Missing rays are filled with ``NaN``.
+  angular resolution). Missing rays are filled with ``NaN``. The rays are put on
+  the nominal grid, so a legacy Message 1 cut (more than 360 rays) can lose a few
+  recorded rays.
 
-``xr.open_dataset`` with ``group="sweep_N"`` has no ``incomplete_sweep``, it returns
-the recorded rays of an incomplete sweep without a warning.
+``xr.open_dataset(..., engine="nexradlevel2", group="sweep_N")`` has no
+``incomplete_sweep``, it returns the recorded rays of an incomplete sweep without a
+warning.
 
 ```python
 # Drop mode (default) -- only complete sweeps
