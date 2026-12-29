@@ -1301,12 +1301,32 @@ def round_datetime64_to_second(dt):
     return np.datetime64(0, "ns") + np.timedelta64(ns_rounded, "ns")
 
 
-def format_zulu(dt):
+def format_zulu(dt, rounding="nearest"):
     """
-    Round to nearest second and format as ISO 8601 with 'Z' (UTC).
+    Round to a whole second and format as ISO 8601 with 'Z' (UTC).
+
+    Parameters
+    ----------
+    dt : numpy.datetime64
+        Time to format.
+    rounding : {"nearest", "floor", "ceil"}
+        Round to the nearest second (ties go up, the default), down or up.
     """
-    rounded = round_datetime64_to_second(dt).astype("datetime64[s]")
-    return str(rounded) + "Z"
+    if rounding == "nearest":
+        rounded = round_datetime64_to_second(dt)
+    elif rounding in ("floor", "ceil"):
+        ns = dt.astype("datetime64[ns]").astype("int64")
+        one_sec = 1_000_000_000
+        if rounding == "ceil":
+            ns += one_sec - 1
+        rounded = np.datetime64(0, "ns") + np.timedelta64(
+            (ns // one_sec) * one_sec, "ns"
+        )
+    else:
+        raise ValueError(
+            f"rounding must be 'nearest', 'floor' or 'ceil', got {rounding!r}"
+        )
+    return str(rounded.astype("datetime64[s]")) + "Z"
 
 
 def _time_bound(bound):
@@ -1399,11 +1419,12 @@ def create_volume(
 
     # Step 6: Assign time coverage
     if time_coverage_start is None:
-        root_ds["time_coverage_start"] = format_zulu(sweep_entries[0][1])
+        # the labels cover the data: start rounded down, end rounded up
+        root_ds["time_coverage_start"] = format_zulu(sweep_entries[0][1], "floor")
     else:
         root_ds["time_coverage_start"] = t_start.strftime("%Y-%m-%dT%H:%M:%SZ")
     if time_coverage_end is None:
-        root_ds["time_coverage_end"] = format_zulu(sweep_entries[-1][2])
+        root_ds["time_coverage_end"] = format_zulu(sweep_entries[-1][2], "ceil")
     else:
         root_ds["time_coverage_end"] = t_end.strftime("%Y-%m-%dT%H:%M:%SZ")
 
