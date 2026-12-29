@@ -312,16 +312,6 @@ def _rhi(azimuth, off):
             [2.5],
             id="ppi-off-the-fixed-elevation",
         ),
-        # the 2 degree sweep also holds the rays at 4 degrees in between,
-        # which are sweep_1 as well (#596); only the flag is checked here
-        pytest.param(
-            [(az, el) for el in (2.0, 4.0, 2.0) for az in range(0, 50, 10)],
-            {},
-            2.0,
-            "elevation",
-            [4.0],
-            id="ppi-elevation-comes-back",
-        ),
         pytest.param(_rhi(90.0, 95.0), {}, 90.0, "azimuth", [95.0], id="rhi-off"),
         pytest.param(
             _rhi(90.0, 90.5),
@@ -359,3 +349,110 @@ def test_hpl_antenna_transition(tmp_path, rays, kwargs, fixed, coord, flagged):
         np.testing.assert_array_equal(
             ds.antenna_transition.values, np.isin(ds[coord].values, flagged)
         )
+
+
+def _sweeps(path, **kwargs):
+    with xd.open_datatree(path, engine="hpl", **kwargs) as dtree:
+        names = [k for k in dtree.children if k.startswith("sweep_")]
+        return [
+            (
+                float(dtree[k].sweep_fixed_angle),
+                dtree[k].to_dataset().elevation.values.tolist(),
+                dtree[k].to_dataset().azimuth.values.tolist(),
+            )
+            for k in names
+        ]
+
+
+def test_hpl_antenna_moves_down(tmp_path):
+    # the elevations passed on the way down are no sweeps (#595)
+    ppi = lambda el, az0: [(az, el) for az in range(az0, az0 + 50, 10)]  # noqa: E731
+    down = ppi(4.0, 0) + [(50.0, 3.4), (55.0, 2.7)] + ppi(2.0, 60)
+    up = ppi(2.0, 0) + [(50.0, 2.7), (55.0, 3.4)] + ppi(4.0, 60)
+    for name, rays, fixed in [("down", down, [4.0, 2.0]), ("up", up, [2.0, 4.0])]:
+        sweeps = _sweeps(_write_hpl(tmp_path / f"{name}.hpl", rays))
+        assert [s[0] for s in sweeps] == fixed
+        assert [len(s[1]) for s in sweeps] == [5, 5]
+
+
+def test_hpl_antenna_comes_back_to_an_elevation(tmp_path):
+    # 2, 4 and 2 degrees again are three sweeps, no ray is in two of them (#596)
+    rays = [(az, el) for el in (2.0, 4.0, 2.0) for az in range(0, 50, 10)]
+    sweeps = _sweeps(_write_hpl(tmp_path / "back.hpl", rays))
+    assert [s[0] for s in sweeps] == [2.0, 4.0, 2.0]
+    assert [s[1] for s in sweeps] == [[el] * 5 for el in (2.0, 4.0, 2.0)]
+    assert [s[2] for s in sweeps] == [[0.0, 10.0, 20.0, 30.0, 40.0]] * 3
+
+
+def test_hpl_wobble_does_not_split_a_sweep(tmp_path):
+    # a ray off the elevation which is no fixed angle stays in its sweep (#596)
+    rays = [(az, 2.5 if az == 40 else 2.0) for az in range(0, 100, 10)]
+    sweeps = _sweeps(_write_hpl(tmp_path / "wobble.hpl", rays + [(0.0, 4.0)] * 2))
+    assert [s[0] for s in sweeps] == [2.0, 4.0]
+    assert len(sweeps[0][1]) == 10
+
+
+def test_hpl_two_rhis_at_different_azimuths(tmp_path):
+    # both RHIs are opened (#597)
+    rays = [(90.0, el) for el in range(0, 50, 10)] + [
+        (180.0, el) for el in range(0, 50, 10)
+    ]
+    path = _write_hpl(tmp_path / "rhi2.hpl", rays)
+    with xd.open_datatree(path, engine="hpl") as dtree:
+        names = [k for k in dtree.children if k.startswith("sweep_")]
+        assert names == ["sweep_0", "sweep_1"]
+        for name, azimuth in zip(names, (90.0, 180.0)):
+            ds = dtree[name].to_dataset()
+            assert float(ds.sweep_fixed_angle) == azimuth
+            assert int(ds.sweep_number) == int(name[-1])
+            np.testing.assert_array_equal(ds.elevation.values, np.arange(0, 50, 10))
+    # one engine call per group reads them as well
+    with xr.open_dataset(path, engine="hpl", group="sweep_1") as ds:
+        assert float(ds.sweep_fixed_angle) == 180.0
+
+
+def test_hpl_comes_back_through_slew_rays(tmp_path):
+    # rays on the way between 2 and 4 degrees belong to no sweep (#596)
+    ppi = lambda el: [(az, el) for az in range(0, 50, 10)]  # noqa: E731
+    slew = lambda *els: [(0.0, el) for el in els]  # noqa: E731
+    rays = ppi(2.0) + slew(2.7, 3.4) + ppi(4.0) + slew(3.4, 2.7) + ppi(2.0)
+    sweeps = _sweeps(_write_hpl(tmp_path / "slew.hpl", rays))
+    assert [s[0] for s in sweeps] == [2.0, 4.0, 2.0]
+    assert [len(s[1]) for s in sweeps] == [5, 5, 5]
+    assert all(set(s[1]) == {s[0]} for s in sweeps)
+
+
+def test_hpl_jitter_does_not_split_a_ppi(tmp_path):
+    # a steady antenna near a rounding edge flips between two rounded values
+    el = [2.04, 2.06, 2.06, 2.04, 2.06, 2.06, 2.04, 2.04, 2.06, 2.06]
+    rays = [(10.0 * i, e) for i, e in enumerate(el)]
+    rays += [(10.0 * i, e + 2.0) for i, e in enumerate(el)]
+    sweeps = _sweeps(_write_hpl(tmp_path / "jitter.hpl", rays))
+    assert [len(s[1]) for s in sweeps] == [10, 10]
+
+
+def test_hpl_jitter_does_not_split_an_rhi(tmp_path):
+    rays = [(90.0, 0.0), (90.0, 10.0), (90.1, 20.0), (90.1, 30.0), (90.0, 40.0)]
+    sweeps = _sweeps(_write_hpl(tmp_path / "rhi_jitter.hpl", rays))
+    assert [s[0] for s in sweeps] == [90.0]
+    assert [len(s[1]) for s in sweeps] == [5]
+    # north: 0.0 and 359.9 are the same azimuth
+    rays = [(0.0, 0.0), (0.0, 10.0), (359.9, 20.0), (359.9, 30.0), (0.0, 40.0)]
+    sweeps = _sweeps(_write_hpl(tmp_path / "rhi_north.hpl", rays))
+    assert [len(s[1]) for s in sweeps] == [5]
+
+
+def test_hpl_larger_threshold_keeps_all_rays(tmp_path):
+    # the thresholds find the sweeps of the group names as well
+    el = [2.0, 2.3, 2.3, 2.0, 2.3, 2.3, 2.0, 2.0, 2.3, 2.3]
+    rays = [(10.0 * i, e) for i, e in enumerate(el)]
+    path = _write_hpl(tmp_path / "threshold.hpl", rays)
+    for kwargs in ({}, {"transition_threshold_el": 0.5}):
+        with xd.open_datatree(path, engine="hpl", **kwargs) as dtree:
+            names = [k for k in dtree.children if k.startswith("sweep_")]
+            total = sum(dtree[k].to_dataset().sizes["azimuth"] for k in names)
+            assert total == 10, kwargs
+    with xd.open_datatree(
+        path, engine="hpl", transition_threshold_el=0.5, sweep=[0]
+    ) as dtree:
+        assert dtree["sweep_0"].to_dataset().sizes["azimuth"] == 10
