@@ -91,6 +91,7 @@ from .common import (
     _read_head,
     _resolve_sweeps,
     _source_encoding,
+    _sweep_index,
     _validate_ray_dim,
 )
 
@@ -4260,7 +4261,7 @@ class IrisStore(_ManagedStoreMixin, AbstractDataStore):
 
     def __init__(self, manager, group=None, lock=IRIS_LOCK):
         self._manager = manager
-        self._group = int(group[6:]) + 1
+        self._group = _sweep_index(group) + 1
         self._filename = self.filename
         self._need_time_recalc = False
         self.lock = ensure_lock(lock)
@@ -4458,7 +4459,7 @@ class IrisBackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=None,
-        group=None,
+        group="sweep_0",
         lock=None,
         ray_dim=None,
         first_dim=None,

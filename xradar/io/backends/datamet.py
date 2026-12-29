@@ -69,6 +69,7 @@ from .common import (
     _open_legacy_datatree,
     _open_sweeps,
     _resolve_sweeps,
+    _sweep_index,
     _validate_ray_dim,
 )
 
@@ -246,7 +247,7 @@ class DataMetStore(_ManagedStoreMixin, AbstractDataStore):
 
     def __init__(self, manager, group=None):
         self._manager = manager
-        self._group = int(group[6:])
+        self._group = _sweep_index(group)
         self._filename = self.filename
         self._need_time_recalc = False
 
@@ -421,7 +422,7 @@ class DataMetBackendEntrypoint(BackendEntrypoint):
         drop_variables=None,
         use_cftime=None,
         decode_timedelta=None,
-        group=None,
+        group="sweep_0",
         reindex_coord=None,
         reindex_angle=False,
         ray_dim=None,

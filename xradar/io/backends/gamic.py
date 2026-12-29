@@ -84,6 +84,7 @@ from .common import (
     _prepare_backend_ds,
     _read_nc_header,
     _resolve_sweeps,
+    _sweep_index,
     _validate_ray_dim,
 )
 from .odim import H5NetCDFArrayWrapper, _get_h5netcdf_encoding, _H5NetCDFMetadata
@@ -320,7 +321,7 @@ class GamicStore(_ManagedStoreMixin, AbstractDataStore):
             manager = DummyFileManager(root)
 
         self._manager = manager
-        self._group = f"scan{int(group[6:])}"
+        self._group = f"scan{_sweep_index(group)}"
         self._filename = self.filename
         self.is_remote = is_remote_uri(self._filename)
         self.lock = ensure_lock(lock)
