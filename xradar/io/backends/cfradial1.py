@@ -119,8 +119,9 @@ def _get_required_root_dataset(ds, optional=True):
     root = root.rename_vars(
         {"sweep_number": "sweep_group_name", "fixed_angle": "sweep_fixed_angle"}
     )
+    # named like the sweep groups, by position (a float sweep_number gave "sweep_0.0")
     root["sweep_group_name"].values = np.array(
-        [f"sweep_{i}" for i in root["sweep_group_name"].values]
+        [f"sweep_{i}" for i in range(root.sizes["sweep"])]
     )
     # fix dtype in encoding
     root.sweep_group_name.encoding["dtype"] = root.sweep_group_name.dtype
