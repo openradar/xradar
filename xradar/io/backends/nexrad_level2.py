@@ -107,6 +107,7 @@ from .iris import (
     IrisRecord,
     _get_fmt_string,
     _unpack_dictionary,
+    decode_bin_angle,
     string_dict,
 )
 
@@ -243,12 +244,14 @@ CFP_FLAGS = {
 # Tables and page number refer to those in the second document unless
 # otherwise noted.
 RECORD_BYTES = 2432
+# records reserved for the volume metadata
+METADATA_RECORDS = 134
 COMPRESSION_RECORD_SIZE = 12
 CONTROL_WORD_SIZE = 4
 
 # format of structure elements
 # section 3.2.1, page 3-2
-UINT1 = {"fmt": "B", "dtype": "unit8"}
+UINT1 = {"fmt": "B", "dtype": "uint8"}
 UINT2 = {"fmt": "H", "dtype": "uint16"}
 UINT4 = {"fmt": "I", "dtype": "uint32"}
 SINT1 = {"fmt": "b", "dtype": "int8"}
@@ -257,6 +260,15 @@ SINT4 = {"fmt": "i", "dtype": "int32"}
 FLT4 = {"fmt": "f", "dtype": "float32"}
 CODE1 = {"fmt": "B"}
 CODE2 = {"fmt": "H"}
+
+
+def _decode_elevation_angle(angle):
+    """Message 5 elevation: above 90 degrees is negative (ICD 2620002AA Table III-A)."""
+    angle = decode_bin_angle(angle, mode=2)
+    return angle - 360 if angle > 90 else angle
+
+
+ELEVATION_BIN2 = {**BIN2, "func": _decode_elevation_angle, "fkw": {}}
 
 
 class NEXRADFile:
@@ -504,7 +516,7 @@ class NEXRADRecordFile(NEXRADFile):
         not by a fixed message-count stride.
         """
         # Branch A: metadata records (always in LDM 0, fixed RECORD_BYTES stride)
-        if recnum < 134:
+        if recnum < METADATA_RECORDS:
             if self.is_compressed and not self._load_ldm(0):
                 return False
             start = recnum * RECORD_BYTES
@@ -764,7 +776,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
 
         A sweep is incomplete when it was force-closed because the data
         ended mid-sweep (e.g. chunk files that don't cover a full VCP), or when
-        its start-of-elevation or end-of-elevation radial is missing.
+        its start-of-elevation or end-of-elevation radial or radials in between
+        are missing.
         """
         # Trigger data_header parsing so self._data is populated
         _ = self.data_header
@@ -795,8 +808,6 @@ class NEXRADLevel2File(NEXRADRecordFile):
             sweep = self.data[cut]
             # get_sweep moves selected headers into sweep_data. Use the same
             # moment order regardless of which headers have already moved.
-            # A fragment before the first cut (chunk list with a hole) has no
-            # moment headers, hence no groups.
             headers = {
                 **sweep.get("msg_31_data_header", {}),
                 **sweep.get("sweep_data", {}),
@@ -1006,6 +1017,14 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 self._data[current_sweep] = sweep
                 _msg_31_header.append(sweep_msg_31_header)
 
+        def has_known_block(pointers):
+            for pointer in pointers:
+                self.rh.pos = pointer + 12 + LEN_MSG_HEADER
+                name = self._rh.read(4, width=1).tobytes().decode("latin-1")
+                if name[1:].strip() in DATA_BLOCK_TYPE_IDENTIFIER.get(name[:1], {}):
+                    return True
+            return False
+
         while self.init_next_record():
             current_header += 1
             # get message headers
@@ -1031,6 +1050,26 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 # add record_number/filepos
                 msg_31_header["record_number"] = self.record_number
                 msg_31_header["filepos"] = self.filepos
+                if msg_type == 31:
+                    # only the first block_count fields are pointers, a pointer of 0
+                    # has no block (ICD 2620002AA, Table XVII-A, note 11)
+                    block_pointers = [
+                        msg_31_header[name]
+                        for name in BLOCK_POINTERS[: msg_31_header["block_count"]]
+                        if msg_31_header[name]
+                    ]
+                    # junk is no compressed radial: it has no data blocks, or lies
+                    # in the metadata records (0-133) or has an impossible indicator
+                    if (
+                        msg_31_header["compress_flag"] in (1, 2, 3)
+                        and block_pointers
+                        and self.record_number >= METADATA_RECORDS
+                    ):
+                        raise NotImplementedError(
+                            "Compressed Message 31 radials are not supported "
+                            f"(compression indicator {msg_31_header['compress_flag']}, "
+                            f"record {self.record_number})."
+                        )
                 # retrieve data/const headers from msg 31
                 # check if this is a new sweep
                 # the high bit only flags bad data (ICD 2620002AA, Table III-C)
@@ -1040,13 +1079,21 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 # 3 - start of new volume
                 # 5 - start of new elevation, last elevation in VCP
                 has_start = status in [0, 3, 5]
-                # the start radial can be missing, then the elevation number
-                # of the radials tells that a new cut has begun
-                if has_start or (
-                    sweep_msg_31_header
-                    and msg_31_header["elevation_number"]
+                # inside the metadata only an uncompressed MSG_1 is read at its
+                # position, a MSG_31 without a known data block is junk
+                readable = (msg_type == 1 and not self.is_compressed) or (
+                    self.record_number >= METADATA_RECORDS
+                    and (msg_type == 1 or has_known_block(block_pointers))
+                )
+                # the start radial can be missing, then the first radial or a new
+                # elevation number tells that a new cut has begun
+                new_cut = (
+                    readable
+                    if current_sweep < 0
+                    else msg_31_header["elevation_number"]
                     != sweep_msg_31_header[-1]["elevation_number"]
-                ):
+                )
+                if has_start or new_cut:
                     # the end radial is missing, or the radar restarted the cut
                     close_incomplete_sweep()
                     current_sweep += 1
@@ -1063,15 +1110,8 @@ class NEXRADLevel2File(NEXRADRecordFile):
                     sweep["msg_type"] = msg_type
                     # new message 31 data
                     if msg_type == 31:
-                        block_pointers = [
-                            v
-                            for k, v in msg_31_header.items()
-                            if k.startswith("block_pointer") and v > 0
-                        ]
                         block_header = {}
-                        for i, block_pointer in enumerate(
-                            block_pointers[: msg_31_header["block_count"]]
-                        ):
+                        for block_pointer in block_pointers:
                             self.rh.pos = block_pointer + 12 + LEN_MSG_HEADER
                             buf = self._rh.read(4, width=1)
                             dheader = _unpack_dictionary(
@@ -1080,9 +1120,13 @@ class NEXRADLevel2File(NEXRADRecordFile):
                                 self._rawdata,
                                 byte_order=">",
                             )
-                            block = DATA_BLOCK_TYPE_IDENTIFIER[dheader["block_type"]][
-                                dheader["data_name"]
-                            ]
+                            block = DATA_BLOCK_TYPE_IDENTIFIER.get(
+                                dheader["block_type"], {}
+                            ).get(dheader["data_name"])
+                            # ignore unknown blocks (ICD 2620002AA, Table XVII-A,
+                            # note 9)
+                            if block is None:
+                                continue
                             LEN_BLOCK = struct.calcsize(
                                 _get_fmt_string(block, byte_order=">")
                             )
@@ -1154,21 +1198,43 @@ class NEXRADLevel2File(NEXRADRecordFile):
                                 block_header[k] = v
                         sweep["msg_31_data_header"] = block_header
                         _msg_31_data_header.append(sweep)
+                elif current_sweep in self._data:
+                    # the cut has ended already: skip repeated rays, any other ray
+                    # came too late and is lost
+                    if msg_31_header["azimuth_number"] not in (
+                        ray["azimuth_number"] for ray in sweep_msg_31_header
+                    ):
+                        sweep["complete"] = False
+                    continue
                 # unambiguous range and nyquist velocity can change within a sweep
                 # (sector PRFs): MSG_1 has them in its header, MSG_31 in the RAD
                 # block of each ray
                 if msg_type == 31:
-                    self.rh.pos = msg_31_header["block_pointer_3"] + 12 + LEN_MSG_HEADER
-                    buf = self._rh.read(RAD_PER_RAY.size, width=1)
-                    if buf[:4].tobytes() == b"RRAD" and len(buf) == RAD_PER_RAY.size:
-                        (
-                            msg_31_header["unambig_range"],
-                            msg_31_header["nyquist_vel"],
-                        ) = RAD_PER_RAY.unpack(buf)
+                    # normally the third block, but the pointers have no fixed order
+                    # (ICD 2620002AA, Table XVII-A, note 10)
+                    for block_pointer in (
+                        block_pointers[2:3] + block_pointers[:2] + block_pointers[3:]
+                    ):
+                        self.rh.pos = block_pointer + 12 + LEN_MSG_HEADER
+                        buf = self._rh.read(RAD_PER_RAY.size, width=1)
+                        if (
+                            buf[:4].tobytes() == b"RRAD"
+                            and len(buf) == RAD_PER_RAY.size
+                        ):
+                            (
+                                msg_31_header["unambig_range"],
+                                msg_31_header["nyquist_vel"],
+                            ) = RAD_PER_RAY.unpack(buf)
+                            break
                 sweep_msg_31_header.append(msg_31_header)
-                if status in [2, 4]:
+                if status in [2, 4] and current_sweep >= 0:
                     # 2 - end of elevation
                     # 4 - end of volume
+                    # azimuth_number counts the radials of a cut from 1 (ICD
+                    # 2620002AA, Table XVII-A), fewer radials: some are lost
+                    numbers = {ray["azimuth_number"] for ray in sweep_msg_31_header}
+                    if len(numbers) < msg_31_header["azimuth_number"]:
+                        sweep["complete"] = False
                     sweep["record_end"] = self.rh.recnum
                     sweep["intermediate_records"] = sweep_intermediate_records
                     self._data[current_sweep] = sweep
@@ -1256,6 +1322,7 @@ MSG_31 = OrderedDict(
     ]
 )
 LEN_MSG_31 = struct.calcsize(_get_fmt_string(MSG_31, byte_order=">"))
+BLOCK_POINTERS = tuple(name for name in MSG_31 if name.startswith("block_pointer"))
 
 
 # Table III Digital Radar Data (Message Type 1)
@@ -1318,7 +1385,8 @@ LEN_MSG_5 = struct.calcsize(_get_fmt_string(MSG_5, byte_order=">"))
 
 MSG_5_ELEV = OrderedDict(
     [
-        ("elevation_angle", BIN2),  # scaled by 360/65536 for value in degrees.
+        # scaled by 360/65536 for value in degrees.
+        ("elevation_angle", ELEVATION_BIN2),
         ("channel_config", CODE1),
         ("waveform_type", CODE1),
         ("super_resolution", CODE1),
@@ -1394,8 +1462,8 @@ def _msg_5_cut(first_radial, elev_data):
     (``elevation_number``, ICD 2620002 Table XVII-A) and MSG_5 lists the cuts
     in that order (Table XI). The sweep key cannot be used instead: it counts
     the cuts found in the file, so it runs ahead of the cut once the RDA
-    restarts one (#605). ``first_radial`` is None for a fragment before the
-    first cut (chunk list with a hole).
+    restarts one (#605). ``first_radial`` is None if the sweep has no
+    radial header.
     """
     if not elev_data or first_radial is None:
         return None
@@ -1891,15 +1959,11 @@ class NexradLevel2ArrayWrapper(BackendArray):
                 data = self.datastore.ds["sweep_data"][self.name]["data"]
             # see 3.2.4.17.6 Table XVII-I Data Moment Characteristics and Conversion for Data Names
             word_size = self.datastore.ds["sweep_data"][self.name]["word_size"]
-            if self.name == "PHI" and word_size == 16:
-                # 10 bit mask, but only for 2 byte data
-                x = np.uint16(0x3FF)
-            elif self.name == "ZDR" and word_size == 16:
-                # 11 bit mask, but only for 2 byte data
-                x = np.uint16(0x7FF)
-            else:
-                x = np.uint8(0xFF)
-            data = np.vstack(data) & x
+            data = np.vstack(data)
+            # only 2-byte PHI (10 bits) and ZDR (11 bits) use part of the word
+            masks = {"PHI": 0x3FF, "ZDR": 0x7FF}
+            if word_size == 16 and self.name in masks:
+                data &= np.uint16(masks[self.name])
             if self.mask_range_folded:
                 first_data = CFP_FIRST_DATA if self.name == "CFP" else RANGE_FOLDED + 1
                 data[data < first_data] = BELOW_THRESHOLD
@@ -2563,8 +2627,8 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
 _NEXRAD_PARAMS_DOC = """
 incomplete_sweep : {"drop", "pad"}, optional
     How to handle incomplete sweeps: the data ended mid-sweep, the
-    start-of-elevation or end-of-elevation radial is missing, or the radar
-    restarted the cut (its first attempt is incomplete).
+    start-of-elevation or end-of-elevation radial or radials in between are
+    missing, or the radar restarted the cut (its first attempt is incomplete).
     ``"drop"`` (default) excludes them with a UserWarning; ``"pad"``
     keeps them with NaN-filled rays so the reindexed azimuth grid is
     complete.
@@ -2711,9 +2775,9 @@ def open_nexradlevel2_datatree(
     incomplete_sweep : {"drop", "pad"}, optional
         How to handle incomplete sweeps (sweeps that were force-closed because
         the data ended mid-sweep, e.g. chunk files). A sweep that lost its
-        start-of-elevation or end-of-elevation radial is incomplete too, and
-        so is the first attempt of a cut that the radar restarted. The first
-        cut of the data is not found without its start-of-elevation radial.
+        start-of-elevation or end-of-elevation radial or radials in between is
+        incomplete too, and so is the first attempt of a cut that the radar
+        restarted.
         ``"drop"`` (default) excludes incomplete sweeps and emits a warning.
         ``"pad"`` includes them, reindexing to a full azimuth grid with
         NaN-filled rays for missing positions.
