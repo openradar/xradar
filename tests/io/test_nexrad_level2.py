@@ -35,7 +35,7 @@ from xradar.io.backends.nexrad_level2 import (
 )
 
 
-def _msg1_volume(ref_grid, doppler_grid, elevation_number=1):
+def _msg1_volume(ref_grid, doppler_grid, elevation_number=1, numbers=(1, 2)):
     """Two uncompressed Message 1 rays (ICD 2620002, Table III)."""
     volume = bytearray(b"ARCHIVE2.001" + struct.pack(">II4s", 18000, 0, b"TEST"))
     # The first 134 records are reserved for the volume metadata.
@@ -52,7 +52,7 @@ def _msg1_volume(ref_grid, doppler_grid, elevation_number=1):
             18000,
             100,
             ray * 4096,
-            ray + 1,
+            numbers[ray],
             status,
             100,
             elevation_number,
@@ -325,6 +325,17 @@ def test_msg1_missing_start_radial(nexradlevel2_msg1_file):
     for tree in (dropped, padded, selected):
         for name in set(tree.children) - {"sweep_1"}:
             xarray.testing.assert_identical(tree[name].dataset, expected[name])
+
+
+@pytest.mark.parametrize(
+    ("numbers", "incomplete"),
+    [((1, 2), set()), ((1, 3), {0}), ((0, 0), set())],
+)
+def test_azimuth_number_tells_missing_radials(numbers, incomplete):
+    # The end radial has the number of radials of its cut (#711), 0 is not set.
+    volume = _msg1_volume((125, 250), (125, 250), numbers=numbers)
+    with NEXRADLevel2File(volume) as nex:
+        assert nex.incomplete_sweeps == incomplete
 
 
 def test_bad_data_flag_keeps_sweep_bounds():
@@ -3677,9 +3688,11 @@ class TestRestartedCut:
     def test_chunks_starting_mid_sweep(self, nexrad_chunks_klot):
         """A hole after the S chunk leaves a fragment without a start radial."""
         chunks = [f.read_bytes() for f in nexrad_chunks_klot]
-        with xarray.open_datatree(
-            [chunks[0]] + chunks[4:], engine="nexradlevel2", sweep=[1]
-        ) as dtree:
+        del chunks[1:4]
+        with NEXRADLevel2File(b"".join(chunks), loaddata=False) as nex:
+            assert nex.incomplete_sweeps == set()  # the fragment is no cut (#608)
+            assert -1 in nex.data
+        with xarray.open_datatree(chunks, engine="nexradlevel2", sweep=[1]) as dtree:
             sweep = dtree["sweep_1"]
             # the rays of sweep_1 belong to the third cut of the VCP
             assert sweep["elevation"].median().item() == pytest.approx(0.92, abs=0.05)
@@ -3891,6 +3904,30 @@ class TestRealChunkFiles:
                 xarray.testing.assert_identical(
                     tree[name].dataset, intact[name].dataset
                 )
+        # sweep 0 has its own 600 rays, the 120 lost ones are filled
+        found = padded["sweep_0"].dataset.DBZH.values
+        expected = intact["sweep_0"].dataset.DBZH.values
+        assert found.shape == expected.shape
+        assert (found == expected).all(axis=1).sum() == 600
+
+    @pytest.mark.parametrize("repeated", [[], [2]])
+    def test_missing_middle_radials(self, nexrad_chunks_klot, repeated):
+        """A cut that lost radials in the middle is incomplete (#711)."""
+        chunk_bytes = [f.read_bytes() for f in nexrad_chunks_klot[:13]]
+        kwargs = dict(engine="nexradlevel2", mask_and_scale=False)
+        intact = xd.open_datatree(chunk_bytes, **kwargs)
+        # 120 rays in the middle of sweep 0, a repeated chunk does not replace them
+        chunk_bytes[3:4] = [chunk_bytes[i] for i in repeated]
+        with pytest.warns(UserWarning, match=r"Dropped 1 .* cut\(s\) \[0\]"):
+            dropped = xd.open_datatree(chunk_bytes, **kwargs)
+        assert list(dropped.children) == ["sweep_1"]
+        with pytest.warns(UserWarning, match="sweep_0 is incomplete and is padded"):
+            padded = xd.open_datatree(chunk_bytes, incomplete_sweep="pad", **kwargs)
+        assert list(padded.children) == ["sweep_0", "sweep_1"]
+        for tree in (dropped, padded):
+            xarray.testing.assert_identical(
+                tree["sweep_1"].dataset, intact["sweep_1"].dataset
+            )
         # sweep 0 has its own 600 rays, the 120 lost ones are filled
         found = padded["sweep_0"].dataset.DBZH.values
         expected = intact["sweep_0"].dataset.DBZH.values
