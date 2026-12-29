@@ -1506,3 +1506,28 @@ def test_create_volume_time_bounds(file_store, closing, kind):
     assert volume["time_coverage_start"].item() == "2013-11-25T10:55:04Z"
     assert volume["time_coverage_end"].item() == "2013-11-25T10:56:19Z"
     assert len(volume.children) == 1
+
+
+def test_same_values():
+    assert util._same_values(np.array([1.0, np.nan]), np.array([1.0, np.nan]))
+    assert not util._same_values(np.array([1.0]), np.array([2.0]))
+    # strings: isnan is not defined
+    assert util._same_values(np.array("a"), np.array("a"))
+    assert not util._same_values(np.array("a"), np.array("b"))
+
+
+def test_volume_metadata_groups_variable_in_one_tree_only():
+    def tree(**variables):
+        sweep = xr.Dataset({"x": ("time", [1.0])})
+        return xr.DataTree.from_dict(
+            {
+                "/": xr.Dataset(),
+                "/sweep_0": sweep,
+                "/radar_parameters": xr.Dataset(variables),
+            }
+        )
+
+    trees = [tree(a=1.0, b="p"), tree(a=1.0, b="q", c=2.0)]
+    with pytest.warns(UserWarning, match=r"differ between the trees \(b, c\)"):
+        groups = util._volume_metadata_groups(trees)
+    assert list(groups["radar_parameters"].data_vars) == ["a"]
