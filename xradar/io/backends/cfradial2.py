@@ -398,6 +398,10 @@ def _normalize_sweep_coord_attrs(ds):
             if ds["azimuth"].size > 2
             else get_azimuth_attrs()
         )
+        # angle_res is computed from the angles: a stored value, also NaN, does
+        # not stay when there is none (irregular angles, #728)
+        if ds["azimuth"].size > 2 and "angle_res" not in attrs:
+            ds["azimuth"].attrs.pop("angle_res", None)
         ds = _update_var_attrs(ds, "azimuth", attrs)
     if "elevation" in ds:
         attrs = (
