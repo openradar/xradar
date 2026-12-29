@@ -1458,3 +1458,38 @@ def test_create_volume_time_bounds(file_store, closing, kind):
     assert volume["time_coverage_start"].item() == "2013-11-25T10:55:04Z"
     assert volume["time_coverage_end"].item() == "2013-11-25T10:56:19Z"
     assert len(volume.children) == 1
+
+
+def test_create_volume_volume_number_variable(file_store, closing):
+    # the root variable and the root attribute hold the same volume number (#702)
+    filename = file_store.fetch(
+        "cfrad.20211011_223602.712_to_20211011_223612.091_DOW8_RHI.nc"
+    )
+    tree = closing(xd.open_datatree(filename, engine="cfradial1"))
+    number = int(tree["volume_number"])
+    assert number != 7
+    volume = util.create_volume([tree], volume_number=7)
+    assert volume.attrs["volume_number"] == 7
+    assert int(volume["volume_number"]) == 7
+    # dtype, attributes and encoding (_FillValue) of the file's variable are kept
+    assert volume["volume_number"].dtype == tree["volume_number"].dtype
+    assert volume["volume_number"].attrs == tree["volume_number"].attrs
+    assert volume["volume_number"].encoding == tree["volume_number"].encoding
+    # without an argument the number of the file is kept, not replaced by 0
+    volume = util.create_volume([tree])
+    assert int(volume["volume_number"]) == number
+    assert volume.attrs["volume_number"] == number
+    # the input tree is not modified
+    assert int(tree["volume_number"]) == number
+
+
+def test_create_volume_volume_number_without_variable(imd_file, closing):
+    tree = closing(xd.io.open_imd_datatree(imd_file))
+    tree.dataset = tree.to_dataset(inherit=False).drop_vars("volume_number")
+    assert "volume_number" not in tree.to_dataset(inherit=False)
+    volume = util.create_volume([tree])
+    assert volume.attrs["volume_number"] == 0
+    assert "volume_number" not in volume.to_dataset(inherit=False)
+    volume = util.create_volume([tree], volume_number=3)
+    assert int(volume["volume_number"]) == 3
+    assert volume.attrs["volume_number"] == 3
