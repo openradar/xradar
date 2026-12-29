@@ -274,6 +274,26 @@ def _hpl2dict(file_buf):
     return data_temp
 
 
+def _cluster_angles(fixed_angles, angle, tolerance, circular=False):
+    """Group the sorted fixed angles which are at most ``tolerance`` apart.
+
+    ``circular`` takes 0 and 360 degrees as the same angle (the azimuth of an RHI).
+    """
+    values = np.sort(np.asarray(fixed_angles))
+    if values.size == 0:
+        return []
+    clusters = [[values[0]]]
+    for value in values[1:]:
+        if value - clusters[-1][-1] <= tolerance:
+            clusters[-1].append(value)
+        else:
+            clusters.append([value])
+    if circular and len(clusters) > 1:
+        if clusters[0][0] + 360.0 - clusters[-1][-1] <= tolerance:
+            clusters[0] = clusters.pop() + clusters[0]
+    return [np.array(c) for c in clusters]
+
+
 class HplFile:
     def __init__(self, filename, **kwargs):
         """
@@ -379,11 +399,21 @@ class HplFile:
         # a sweep is the span of a fixed angle; it ends where the antenna leaves
         # the angle for another fixed angle and starts again when it comes back
         # (#596), in the order of the measurement
-        fixed_angles = data_unsorted["fixed_angle"]
+        # fixed angles within a rounding step (or the threshold) of each other are
+        # the same angle: the antenna jitters between two rounded values
+        digits = round_azi if is_rhi else round_el
+        clusters = _cluster_angles(
+            data_unsorted["fixed_angle"],
+            angle,
+            max(1.5 * 10.0**-digits, threshold),
+            circular=is_rhi,
+        )
         segments = []
-        for t in fixed_angles:
-            where = np.flatnonzero(angle == t)
-            elsewhere = np.isin(angle, fixed_angles[fixed_angles != t])
+        for i, members in enumerate(clusters):
+            t = members[np.argmax([np.sum(angle == m) for m in members])]
+            where = np.flatnonzero(np.isin(angle, members))
+            others = [m for j, c in enumerate(clusters) if j != i for m in c]
+            elsewhere = np.isin(angle, others)
             start = where[0]
             for last, following in zip(where[:-1], where[1:]):
                 if elsewhere[last + 1 : following].any():
@@ -690,7 +720,15 @@ class HPLBackendEntrypoint(BackendEntrypoint):
         ray_dim = _deprecate_first_dim(first_dim, ray_dim)
         ray_dim = _validate_ray_dim(ray_dim)
 
-        sweeps = _resolve_sweeps(sweep, lambda: _get_hpl_group_names(filename_or_obj))
+        # the sweeps depend on the thresholds
+        sweeps = _resolve_sweeps(
+            sweep,
+            lambda: _get_hpl_group_names(
+                filename_or_obj,
+                transition_threshold_azi=transition_threshold_azi,
+                transition_threshold_el=transition_threshold_el,
+            ),
+        )
 
         ds_kwargs = dict(
             mask_and_scale=mask_and_scale,
@@ -765,8 +803,8 @@ HPLBackendEntrypoint.open_datatree.__doc__ = (
 )
 
 
-def _get_hpl_group_names(filename_or_obj):
-    store = HplStore.open(filename_or_obj)
+def _get_hpl_group_names(filename_or_obj, **kwargs):
+    store = HplStore.open(filename_or_obj, **kwargs)
     return [f"sweep_{i}" for i in store.root.data["sweep_number"]]
 
 
