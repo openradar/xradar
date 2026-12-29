@@ -34,6 +34,7 @@ import numpy as np
 import xarray as xr
 
 from ...model import (
+    ELEVATION_SWEEP_MODES,
     georeferencing_correction_subgroup,
     radar_calibration_subgroup,
     radar_parameters_subgroup,
@@ -360,20 +361,23 @@ def _combine_sweeps(dtree, dim0=None, range_geometry="common"):
             dtree[group_name].to_dataset(inherit="all_coords")
         )
 
-        # handling first dimension
-        if dim0 is None:
-            dim0 = (
+        # handling first dimension, per sweep: PPI and RHI sweeps can be mixed
+        ray_dim = dim0
+        if ray_dim is None:
+            ray_dim = (
                 "elevation"
-                if str(sweep_ds.sweep_mode.load().values) == "rhi"
+                if str(sweep_ds.sweep_mode.load().values) in ELEVATION_SWEEP_MODES
                 else "azimuth"
             )
-            if dim0 not in sweep_ds.dims:
-                dim0 = "time"
-                assert dim0 in sweep_ds.dims
+            if ray_dim not in sweep_ds.dims:
+                # e.g. a tree saved before manual_rhi had elevation as ray dimension
+                other = "azimuth" if ray_dim == "elevation" else "elevation"
+                ray_dim = other if other in sweep_ds.dims else "time"
+                assert ray_dim in sweep_ds.dims
 
         # swap dims, if needed
-        if dim0 != "time" and dim0 in sweep_ds.dims:
-            sweep_ds = sweep_ds.swap_dims({dim0: "time"})
+        if ray_dim != "time" and ray_dim in sweep_ds.dims:
+            sweep_ds = sweep_ds.swap_dims({ray_dim: "time"})
 
         # sort in any case
         sweep_ds = sweep_ds.sortby("time")

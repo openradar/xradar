@@ -42,6 +42,7 @@ from xarray.backends import BackendEntrypoint
 from xarray.backends.common import datatree_from_dict_with_io_cleanup
 
 from ...model import (
+    ELEVATION_SWEEP_MODES,
     georeferencing_correction_subgroup,
     get_altitude_attrs,
     get_azimuth_attrs,
@@ -462,8 +463,9 @@ def _normalize_sweep_dataset(ds, sweep_name: str, ray_dim: str, optional: bool):
             ds = ds.set_coords(coord)
 
     mode = _infer_sweep_mode(ds)
-    dim0 = "elevation" if mode == "rhi" else "azimuth"
-    fixed_coord = "azimuth" if mode == "rhi" else "elevation"
+    is_rhi = mode in ELEVATION_SWEEP_MODES
+    dim0 = "elevation" if is_rhi else "azimuth"
+    fixed_coord = "azimuth" if is_rhi else "elevation"
 
     if "sweep_number" not in ds:
         ds["sweep_number"] = Variable((), int(sweep_name.split("_", 1)[1]))

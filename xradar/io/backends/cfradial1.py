@@ -41,6 +41,7 @@ from xarray.backends.common import BackendEntrypoint, datatree_from_dict_with_io
 from xarray.backends.store import StoreBackendEntrypoint
 
 from ...model import (
+    ELEVATION_SWEEP_MODES,
     conform_cfradial2_sweep_group,
     georeferencing_correction_subgroup,
     optional_root_attrs,
@@ -212,7 +213,8 @@ def _get_sweep_groups(
                     ds["range"].attrs[name] = value[i].item()
 
         ds["sweep_mode"] = _maybe_decode(ds.sweep_mode.compute())
-        dim0 = "elevation" if str(ds["sweep_mode"].values) == "rhi" else "azimuth"
+        mode = str(ds["sweep_mode"].values)
+        dim0 = "elevation" if mode in ELEVATION_SWEEP_MODES else "azimuth"
 
         # check and extract for variable number of gates
         if ray_n_gates is not False:
