@@ -68,6 +68,16 @@ def _write_odim(source, destination):
             destination.attrs[key] = value
 
 
+def _decode_packed(da):
+    """Decode a variable of a tree opened with ``mask_and_scale=False``."""
+    # undecoded: the scaling is still in the attributes
+    cf_keys = {"scale_factor", "add_offset", "_FillValue"}
+    if cf_keys & da.attrs.keys() and not cf_keys & da.encoding.keys():
+        # a coordinate needs another name in the dataset
+        da = xr.decode_cf(da.to_dataset(name="packed"))["packed"].rename(da.name)
+    return da
+
+
 def _write_odim_dataspace(source, destination, compression, compression_opts):
     """Write ODIM_H5 Dataspaces.
 
@@ -91,12 +101,8 @@ def _write_odim_dataspace(source, destination, compression, compression_opts):
     data_list = [f"data{i + 1}" for i in range(len(keys))]
     data_idx = np.argsort(data_list)
     for idx in data_idx:
-        value = source[keys[idx]]
+        value = _decode_packed(source[keys[idx]])
         h5_data = destination.create_group(data_list[idx])
-        # undecoded (mask_and_scale=False): the scaling is still in the attributes
-        cf_keys = {"scale_factor", "add_offset", "_FillValue"}
-        if cf_keys & value.attrs.keys() and not cf_keys & value.encoding.keys():
-            value = xr.decode_cf(value.to_dataset())[value.name]
         enc = value.encoding
         dtype = np.dtype(enc.get("dtype", value.dtype))
 
@@ -347,7 +353,14 @@ def to_odim(
         h5_ds_where = h5_dataset.create_group("where")
         rscale = ds.range.values[1] / 1.0 - ds.range.values[0]
         rstart = (ds.range.values[0] - rscale / 2.0) / 1000.0
-        a1gate = np.argsort(ds.sortby(dim0).time.values)[0]
+        # first ray in scan order: several rays can share the first time, take the
+        # one after the largest gap between them, seen in scan direction (#710);
+        # the direction is that of most time steps along the angle
+        time = ds.sortby(dim0).time.values
+        clockwise = np.sum(time[1:] > time[:-1]) >= np.sum(time[1:] < time[:-1])
+        first = np.flatnonzero(time == t[0])
+        gap = np.argmax(np.diff(first, prepend=first[-1] - len(time)))
+        a1gate = first[gap] if clockwise else first[gap - 1]
         fixed_angle = "az_angle" if dim0 == "elevation" else "elangle"
         ds_where = {
             fixed_angle: ds["sweep_fixed_angle"].values,
@@ -372,20 +385,20 @@ def to_odim(
         if valid.all() and np.count_nonzero(np.diff(tout_sorted)) < (
             len(tout_sorted) - 1
         ):
-            tout = np.roll(
-                np.linspace(tout_sorted[0], tout_sorted[-1], len(tout)), a1gate
-            )
+            position = (np.arange(len(tout)) - a1gate) * (1 if clockwise else -1)
+            tout = np.linspace(tout_sorted[0], tout_sorted[-1], len(tout))
+            tout = tout[position % len(tout)]
             tout_sorted = np.sort(tout)
 
         halft = np.diff(tout_sorted) / 2.0
         difft = np.zeros(len(tout))
         difft[valid] = np.insert(halft, 0, halft[0] if halft.size else 0.0)
-        azout = ds.sortby(dim0).azimuth
+        azout = _decode_packed(ds.sortby(dim0).azimuth)
         diffa = np.diff(azout) / 2.0
         diffa = np.insert(diffa, 0, diffa[0])
         if dim0 == "elevation":
             diffa = 0.0  # the azimuth is fixed: no ray width from its jitter
-        elout = ds.sortby(dim0).elevation
+        elout = _decode_packed(ds.sortby(dim0).elevation)
         diffe = np.diff(elout) / 2.0
         diffe = np.insert(diffe, 0, diffe[0])
 
