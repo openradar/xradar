@@ -57,6 +57,7 @@ __all__ = [
 
 __doc__ = __doc__.format("\n   ".join(__all__))
 
+import numpy as np
 from xarray import DataTree
 
 from ..io.backends.cfradial1 import (
@@ -136,8 +137,21 @@ def to_cfradial2(ds, **kwargs):
                 "the full volume."
             )
 
+    # the root lists the sweeps that are returned, as the groups are renumbered
+    root_source = ds
+    if sweep is not None:
+        wanted = [sweep] if isinstance(sweep, (str, int)) else list(sweep)
+        indices = [
+            i for i in range(ds.sizes["sweep"]) if f"sweep_{i}" in wanted or i in wanted
+        ]
+        if len(indices) < ds.sizes["sweep"]:
+            root_source = ds.isel(sweep=indices)
+            root_source["sweep_number"] = root_source.sweep_number.copy(
+                data=np.arange(len(indices))
+            )
+
     # Create DataTree root node with required data
-    root_data = _get_required_root_dataset(ds, optional=optional)
+    root_data = _get_required_root_dataset(root_source, optional=optional)
     dtree = DataTree(dataset=root_data, name="root")
 
     # Attach additional root metadata groups as child nodes
