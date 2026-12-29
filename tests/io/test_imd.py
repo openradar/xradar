@@ -420,6 +420,19 @@ def test_open_dataset_imd_moment_attrs(imd_file, closing):
     ds.close()
 
 
+def test_open_dataset_imd_keeps_fill_value_when_raw(imd_file, closing):
+    """With ``mask_and_scale=False`` the moments keep ``_FillValue`` (#755)."""
+    raw = closing(open_dataset(imd_file, engine="imd", mask_and_scale=False))
+    decoded = closing(open_dataset(imd_file, engine="imd"))
+    for mname in ("DBTH", "DBZH", "VRADH", "WRADH"):
+        if mname not in raw.data_vars:
+            continue
+        assert "_FillValue" in raw[mname].attrs
+        # decoded: the code is in the encoding, not in the attributes
+        assert "_FillValue" not in decoded[mname].attrs
+        assert decoded[mname].encoding["_FillValue"] == raw[mname].attrs["_FillValue"]
+
+
 def _write_tiny_imd(path, elevation, times):
     """One local IMD-shaped NetCDF file. No download."""
     xr.Dataset(

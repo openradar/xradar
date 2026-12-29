@@ -205,10 +205,11 @@ def _conform_imd_sweep(ds, ray_dim="auto", site_as_coords=True):
     # Normalize moment attributes. The file carries `units` / `long_name`
     # but no `standard_name`, and `valid_range` / `below_threshold` describe
     # the packed int8 -- stale after mask_and_scale. Drop the stale bits,
-    # keep the rest, then overlay canonical CfRadial2 attrs where xradar
+    # keep the rest (also `_FillValue`: it is only in the attributes of a file
+    # opened with ``mask_and_scale=False``, where it marks the missing gates), then overlay canonical CfRadial2 attrs where xradar
     # defines them (e.g. ZDR has a canonical; HCLASS does not). Also set
     # the FM 301 Table 9.iv `coordinates` attribute on each moment.
-    _stale_attrs = {"valid_range", "below_threshold", "_FillValue"}
+    _stale_attrs = {"valid_range", "below_threshold"}
     for mname in set(imd_mapping.values()) & set(ds.variables):
         kept = {k: v for k, v in ds[mname].attrs.items() if k not in _stale_attrs}
         canonical = sweep_vars_mapping.get(mname, {})
