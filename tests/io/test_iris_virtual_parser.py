@@ -668,7 +668,7 @@ def test_missing_ray_census_must_be_group_consistent(
         census = list(real_walk(words, ndt, *args, **kwargs))
         last = census[-1]
         if doctor == "inconsistent":  # the last type misses another ray
-            missing = np.append(last.missing, 5).astype(last.missing.dtype)
+            missing = np.append(last.missing, last.missing.dtype.type(5))
             census[-1] = dataclasses.replace(last, missing=missing)
         else:  # the stream ends before the last type's final ray
             census[-1] = dataclasses.replace(last, headers=last.headers[:-1])
