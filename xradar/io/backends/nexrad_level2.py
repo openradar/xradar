@@ -2252,7 +2252,9 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
             if noise is not None:
                 attrs = get_noise_attrs(name)
                 coords[f"noise_{pol}c"] = Variable((dim,), noise, attrs)
-            power = self._ray_values(msg_31_header, f"power_{pol}", 1e-6, 999.9)
+            power = self._ray_values(
+                msg_31_header, f"power_{pol}", 1e-6, np.float32(999.9)
+            )
             if power is not None:
                 attrs = get_measured_transmit_power_attrs(name)
                 power = 10 * np.log10(power * 1e6)

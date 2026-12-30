@@ -1474,10 +1474,6 @@ def test_nexradlevel2_ray_without_rad_block(nexrad_chunks_klot):
     np.testing.assert_allclose(ds.unambiguous_range, np.where(sector, np.nan, 467000.0))
 
 
-def _ray_noise_power(rad):
-    struct.pack_into(">ff", rad, 8, -80.5, -79.5)
-
-
 _NOISE_POWER = (
     "noise_hc",
     "noise_vc",
@@ -1505,27 +1501,39 @@ def test_nexradlevel2_ray_noise_power(nexradlevel2_file, sweep, expected, closin
 
 
 @pytest.mark.parametrize("ray_dim, dim", [("auto", "azimuth"), ("time", "time")])
-def test_nexradlevel2_ray_noise_changes(nexrad_chunks_klot, ray_dim, dim):
-    """Each ray has its own noise level, a value outside the ICD range is NaN."""
+def test_nexradlevel2_ray_noise_power_changes(nexrad_chunks_klot, ray_dim, dim):
+    """Each ray has its own values, a value outside the ICD range is NaN."""
+
+    def edited(noise, power):
+        def edit(msg, blocks):
+            (azimuth,) = struct.unpack_from(">f", msg, 12)
+            if 90 <= azimuth < 180:
+                struct.pack_into(">ff", msg, blocks[b"RRAD"] + 8, *noise)
+                struct.pack_into(">ff", msg, blocks[b"RVOL"] + 24, *power)
+
+        volume = _patch_radials(nexrad_chunks_klot[:10], edit)
+        return xd.open_datatree(volume, **kwargs)["sweep_0"].dataset
+
     kwargs = dict(sweep=[0], ray_dim=ray_dim, engine="nexradlevel2")
     unedited = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:10])
     before = xd.open_datatree(unedited, **kwargs)["sweep_0"].dataset
-    volume = _patch_rad_blocks(nexrad_chunks_klot[:10], _ray_noise_power)
-    ds = xd.open_datatree(volume, **kwargs)["sweep_0"].dataset
-    sector = ((ds.azimuth >= 90) & (ds.azimuth < 180)).values
-    # the noise is measured again for every ray
+    sector = ((before.azimuth >= 90) & (before.azimuth < 180)).values
+    # the noise is measured again for every ray, the power changes once
     assert np.unique(before.noise_hc).size > 100
-    for name, value in (("noise_hc", -80.5), ("noise_vc", -79.5)):
-        assert ds[name].dims == (dim,)
-        np.testing.assert_allclose(ds[name], np.where(sector, value, before[name]))
-
-    def no_noise(rad):
-        struct.pack_into(">ff", rad, 8, 0.0, np.nan)
-
-    volume = _patch_rad_blocks(nexrad_chunks_klot[:10], no_noise)
-    ds = xd.open_datatree(volume, **kwargs)["sweep_0"].dataset
-    for name in ("noise_hc", "noise_vc"):
-        np.testing.assert_allclose(ds[name], np.where(sector, np.nan, before[name]))
+    assert np.unique(before.measured_transmit_power_h).size == 2
+    for noise, power, expected in (
+        ((-80.5, -79.5), (100.0, 200.0), (-80.5, -79.5, 80.0, 83.0103)),
+        # the limits of the ICD are values
+        ((-100.0, -50.0), (999.9, 0.1), (-100.0, -50.0, 89.99957, 50.0)),
+        ((-999.0, 0.0), (0.0, 1000.0), [np.nan] * 4),
+        ((np.nan, np.inf), (np.nan, -1.0), [np.nan] * 4),
+    ):
+        ds = edited(noise, power)
+        for name, value in zip(_NOISE_POWER, expected):
+            assert ds[name].dims == (dim,)
+            np.testing.assert_allclose(
+                ds[name], np.where(sector, value, before[name]), rtol=1e-6
+            )
 
 
 def test_nexradlevel2_ray_noise_power_pad(nexrad_chunks_klot):
@@ -1534,10 +1542,14 @@ def test_nexradlevel2_ray_noise_power_pad(nexrad_chunks_klot):
     with pytest.warns(UserWarning, match="is padded to a full angle grid"):
         dtree = xd.open_datatree(volume, incomplete_sweep="pad", engine="nexradlevel2")
     ds = dtree["sweep_1"].dataset
+    recorded = open_dataset(volume, engine="nexradlevel2", group="sweep_1")
+    # 360 of the 720 rays are recorded
+    assert recorded.sizes["azimuth"] == 360
+    nearest = ds.sel(azimuth=recorded.azimuth, method="nearest")
     for name in _NOISE_POWER:
         assert ds[name].dims == ("azimuth",)
-        # 360 of the 720 rays are recorded
         assert np.isfinite(ds[name]).sum() == 360
+        np.testing.assert_allclose(nearest[name], recorded[name])
 
 
 def test_nexradlevel2_msg1_no_noise_power(nexradlevel2_msg1_file, closing):
@@ -1562,6 +1574,8 @@ def test_nexradlevel2_ray_noise_power_to_cfradial1(
             np.testing.assert_allclose(
                 result[sweep][name].values, dtree[sweep][name].values
             )
+            group = "radar_parameters" if "power" in name else None
+            assert result[sweep][name].attrs.get("meta_group") == group
 
 
 def _patch_radials(chunk_files, edit):
