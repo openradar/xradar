@@ -1621,6 +1621,11 @@ def _rad_pointer_last(msg, blocks):
     msg[40 : 32 + 4 * count] = bytes(msg[44 : 32 + 4 * count]) + bytes(msg[40:44])
 
 
+def _vol_pointer_second(msg, blocks):
+    # ELV before VOL
+    msg[32:40] = bytes(msg[36:40]) + bytes(msg[32:36])
+
+
 def _zero_pointer(msg, blocks):
     # no PHI block, and other data after the pointers of the block count
     pointers = struct.pack(">I", blocks[b"DPHI"])
@@ -1632,7 +1637,12 @@ def _zero_pointer(msg, blocks):
 
 @pytest.mark.parametrize(
     "edit, dropped",
-    [(_swap_pointers, []), (_rad_pointer_last, []), (_zero_pointer, ["PHIDP"])],
+    [
+        (_swap_pointers, []),
+        (_rad_pointer_last, []),
+        (_vol_pointer_second, []),
+        (_zero_pointer, ["PHIDP"]),
+    ],
 )
 def test_nexradlevel2_block_pointers(nexrad_chunks_klot, edit, dropped):
     """The block pointers have no fixed order and can be 0 (#766)."""
