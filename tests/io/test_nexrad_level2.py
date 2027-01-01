@@ -1913,6 +1913,120 @@ def test_nexradlevel2_radar_calibration_legacy_msg1(nexradlevel2_msg1_file, clos
     )
 
 
+def _patch_message(chunk_files, mtype, edit):
+    """Volume of ``chunk_files`` with ``edit(slot)`` applied to each segment of the
+    messages of type ``mtype`` in the metadata record."""
+
+    def edit_record(record):
+        if len(record) >= 134 * 2432:
+            for pos in range(0, 134 * 2432, 2432):
+                if record[pos + 15] == mtype:
+                    with memoryview(record)[pos : pos + 2432] as slot:
+                        edit(slot)
+
+    return _patch_records(chunk_files, edit_record)
+
+
+def test_nexradlevel2_get_message(nexradlevel2_file):
+    """Messages longer than a record are joined from their segments (#163)."""
+    with NEXRADLevel2File(nexradlevel2_file, loaddata=False) as nex:
+        sizes = {m: len(nex.get_message(m)) for m in (2, 3, 5, 13, 15, 18)}
+        assert nex.get_message(32) is None
+        number, cuts = struct.unpack_from(">HH", nex.get_message(5), 4)
+        assert number == nex.msg_5["pattern_number"]
+        assert cuts == nex.msg_5["number_elevation_cuts"]
+    # 5 segments of 360 azimuths with 512 bits (ICD Table IX)
+    assert sizes[13] == 6 + 5 * (2 + 360 * 64)
+    # Table XV
+    assert sizes[18] == 9468
+    assert sizes[2] == 80
+
+
+def test_nexradlevel2_msg_18(nexradlevel2_file, nexradlevel2_msg1_file):
+    with NEXRADLevel2File(nexradlevel2_file, loaddata=False) as nex:
+        assert nex.msg_18["site_name"] == b"KATX"
+        assert nex.msg_18["tfreq_mhz"] == 2740
+        # from the last of the four segments
+        assert nex.msg_18["ame_max_temp"] > 0
+    with NEXRADLevel2File(nexradlevel2_msg1_file, loaddata=False) as nex:
+        assert nex.msg_18 is False
+
+
+@pytest.mark.parametrize("lost", [1, 2, 4])
+def test_nexradlevel2_msg_18_lost_segment(nexrad_chunks_klot, lost, closing):
+    """An incomplete message is not read, the volume opens without its values."""
+
+    def drop(slot):
+        if struct.unpack_from(">H", slot, 26)[0] == lost:
+            slot[15] = 0
+
+    volume = _patch_message(nexrad_chunks_klot[:7], 18, drop)
+    with NEXRADLevel2File(volume, loaddata=False) as nex:
+        assert nex.msg_18 is False
+    dtree = closing(
+        xd.open_datatree(volume, engine="nexradlevel2", sweep=0, optional_groups=True)
+    )
+    assert not dtree["radar_parameters"].dataset.data_vars
+    assert "frequency" not in dtree["sweep_0"].coords
+
+
+def test_nexradlevel2_radar_parameters(nexradlevel2_file, closing):
+    dtree = closing(
+        xd.open_datatree(
+            nexradlevel2_file, engine="nexradlevel2", sweep=[0, 1], optional_groups=True
+        )
+    )
+    params = dtree["radar_parameters"].dataset
+    assert set(params.data_vars) == {"radar_antenna_gain_h", "radar_beam_width_h"}
+    np.testing.assert_allclose(params.radar_antenna_gain_h, 44.7, rtol=1e-6)
+    np.testing.assert_allclose(params.radar_beam_width_h, 0.95, rtol=1e-6)
+    assert params.radar_beam_width_h.units == "degrees"
+
+
+def test_nexradlevel2_no_beam_width(nexradlevel2_ldm_stride_file, closing):
+    # recent files have 0 in the field
+    dtree = closing(
+        xd.open_datatree(
+            nexradlevel2_ldm_stride_file,
+            engine="nexradlevel2",
+            sweep=0,
+            optional_groups=True,
+        )
+    )
+    params = dtree["radar_parameters"].dataset
+    assert set(params.data_vars) == {"radar_antenna_gain_h"}
+
+
+def test_nexradlevel2_frequency(nexradlevel2_file, tmp_path, closing):
+    """The transmitter frequency is a coordinate of each sweep and is exported."""
+    dtree = closing(
+        xd.open_datatree(nexradlevel2_file, engine="nexradlevel2", sweep=[0, 1])
+    )
+    for name in ("sweep_0", "sweep_1"):
+        frequency = dtree[name].coords["frequency"]
+        assert frequency.dims == ("frequency",)
+        np.testing.assert_allclose(frequency, [2.74e9])
+        assert frequency.attrs["units"] == "s-1"
+        # the moments do not get the dimension
+        assert dtree[name]["DBZH"].dims == ("azimuth", "range")
+    for fmt in ("cfradial1", "cfradial2"):
+        path = tmp_path / f"{fmt}.nc"
+        getattr(xd.io, f"to_{fmt}")(dtree.load(), path)
+        result = closing(xd.open_datatree(path, engine=fmt))
+        np.testing.assert_allclose(result["sweep_1"]["frequency"], [2.74e9])
+
+
+@pytest.mark.parametrize("mhz", [0, 2699, 3001])
+def test_nexradlevel2_frequency_out_of_range(nexrad_chunks_klot, mhz):
+    def edit(slot):
+        if struct.unpack_from(">H", slot, 26)[0] == 1:
+            struct.pack_into(">I", slot, 28 + 1092, mhz)
+
+    volume = _patch_message(nexrad_chunks_klot[:7], 18, edit)
+    ds = open_dataset(volume, engine="nexradlevel2", group="sweep_0")
+    assert "frequency" not in ds.coords
+
+
 def test_nexradlevel2_calibration_in_dataset_attrs(nexradlevel2_file):
     with xarray.open_dataset(
         nexradlevel2_file, engine="nexradlevel2", group="sweep_4"
@@ -3654,6 +3768,7 @@ class TestInteriorGapCoordinates:
             msg_31_header=msg_31_header,
             msg_31_data_header=[{"msg_type": 31} for _ in range(declared)],
             msg_5={"elevation_data": elev_data} if msg_5_has_elev_data else {},
+            msg_18=False,
         )
 
         # Subclass to avoid mutating NexradLevel2Store class-level descriptors.

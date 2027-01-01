@@ -63,6 +63,9 @@ dtree = xd.io.open_nexradlevel2_datatree(filename)
 dtree = xd.io.open_nexradlevel2_datatree(filename, optional_groups=True)
 ```
 
+For NEXRAD Level II, ``/radar_parameters`` has the antenna gain and the beam width of
+the adaptation data (Message 18). Files since about 2019 have no beam width.
+
 The groups hold one set of values. If the sweeps of a file disagree about a value
 (e.g. the calibration or the noise level of each cut), that value is left out of
 the group and a warning lists it, so the group only has values which are the same
@@ -72,6 +75,11 @@ for all sweeps. To get the values of one sweep, select that sweep:
 # radar_calibration with the values of sweep_4
 dtree = xd.open_datatree(filename, sweep=4, optional_groups=True)
 ```
+
+### Transmitter frequency
+
+NEXRAD Level II sweeps have the transmitter frequency in Hz as ``frequency`` coordinate
+if the file has the adaptation data (Message 18).
 
 ### Nyquist velocity and unambiguous range
 

@@ -90,6 +90,7 @@ from xradar.model import (
     get_altitude_attrs,
     get_azimuth_attrs,
     get_elevation_attrs,
+    get_frequency_attrs,
     get_latitude_attrs,
     get_longitude_attrs,
     get_nyquist_velocity_attrs,
@@ -703,6 +704,7 @@ class NEXRADLevel2File(NEXRADRecordFile):
         # message 2
         # RDA Status Data
         self._msg_2_data = None
+        self._msg_18_data = None
 
         # message 31 headers
         # Digital Radar Data Generic Format
@@ -764,6 +766,13 @@ class NEXRADLevel2File(NEXRADRecordFile):
         if self._msg_2_data is None:
             self._msg_2_data = self.get_msg_2_data()
         return self._msg_2_data
+
+    @property
+    def msg_18(self):
+        """Retrieve MSG18 (RDA Adaptation Data)."""
+        if self._msg_18_data is None:
+            self._msg_18_data = self.get_msg_18_data()
+        return self._msg_18_data
 
     @property
     def data(self):
@@ -938,6 +947,54 @@ class NEXRADLevel2File(NEXRADRecordFile):
             msg_2.get("rda_scan_data_flags", 0)
         )
         return msg_2
+
+    def get_message(self, mtype):
+        """Bytes of the first complete message of a type in the metadata record.
+
+        A message longer than a record is sent in segments (ICD 2620002AA, Table II),
+        which are joined.
+
+        Parameters
+        ----------
+        mtype : int
+            message type, one of 2, 3, 5, 13, 15, 18 and 32
+
+        Returns
+        -------
+        message : bytes or None
+            the message without its header, None if the file has no complete one
+        """
+        parts = []
+        for header in self.meta_header.get(f"msg_{mtype}", []):
+            # archives of 2005 have empty messages, without a date
+            if header["date"] == 0:
+                continue
+            if header["seg_num"] == 1:
+                parts = []
+            if header["seg_num"] != len(parts) + 1:
+                # a segment is missing, wait for the next message
+                parts = []
+                continue
+            # the size is in halfwords and includes the message header
+            size = 2 * header["size"] - LEN_MSG_HEADER
+            if not 0 <= size <= RECORD_BYTES - LEN_MSG_HEADER - 12:
+                parts = []
+                continue
+            self.init_record(header["record_number"])
+            self.rh.pos += LEN_MSG_HEADER + 12
+            parts.append(bytes(self._rh.read(size, width=1)))
+            if len(parts) == max(header["segments"], 1):
+                return b"".join(parts)
+        return None
+
+    def get_msg_18_data(self):
+        """Get MSG18 (RDA Adaptation Data), False if the file has none."""
+        message = self.get_message(18)
+        if message is None or len(message) < LEN_MSG_18:
+            return False
+        return _unpack_dictionary(
+            message[:LEN_MSG_18], MSG_18, self._rawdata, byte_order=">"
+        )
 
     def get_message_header(self):
         """Read and unpack message header."""
@@ -1917,6 +1974,29 @@ DATA_BLOCK_TYPE_IDENTIFIER = OrderedDict(
 )
 
 
+def _msg_18_value(msg_18, name, low, high):
+    """Value of the adaptation data, None outside the range from low to high.
+
+    The ICD changed the message several times, and some files have zeros in it.
+    """
+    value = msg_18[name] if msg_18 else None
+    return value if value is not None and low <= value <= high else None
+
+
+def _radar_parameters_from_msg_18(msg_18):
+    """Antenna gain and beam width for ``/radar_parameters`` (ICD Table XV)."""
+    # one value for the antenna, given for the horizontal channel
+    variables = {}
+    for name, field, low, high, units in (
+        ("radar_antenna_gain_h", "antenna_gain", 30.0, 60.0, "dB"),
+        ("radar_beam_width_h", "beamwidth", 0.1, 10.0, "degrees"),
+    ):
+        value = _msg_18_value(msg_18, field, low, high)
+        if value is not None:
+            variables[name] = xr.Variable((), float(value), {"units": units})
+    return variables
+
+
 class NexradLevel2ArrayWrapper(BackendArray):
     """Wraps array of NexradLevel2 data."""
 
@@ -2224,6 +2304,15 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
             ),
         }
 
+        # transmitter frequency of the volume, 2.7 to 3.0 GHz (ICD Table XV)
+        frequency = _msg_18_value(self.root.msg_18, "tfreq_mhz", 2700, 3000)
+        if frequency is not None:
+            coords["frequency"] = Variable(
+                ("frequency",),
+                np.array([frequency * 1e6], dtype="float32"),
+                get_frequency_attrs(),
+            )
+
         return coords
 
     def get_variables(self):
@@ -2496,6 +2585,9 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
                 {rays[0]["elevation_number"] for rays in nex.msg_31_header}
             )
             elev_data = nex.msg_5.get("elevation_data", []) if nex.msg_5 else []
+            radar_parameters = (
+                _radar_parameters_from_msg_18(nex.msg_18) if optional_groups else {}
+            )
             # nominal azimuth spacing of the incomplete sweeps, used for
             # padding; msg_31_header is compacted past interior gaps:
             # label -> position
@@ -2594,7 +2686,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         if optional_groups:
             groups_dict["/radar_parameters"] = _get_subgroup(
                 ls_ds_with_root, radar_parameters_subgroup
-            )
+            ).assign(radar_parameters)
             groups_dict["/georeferencing_correction"] = _get_subgroup(
                 ls_ds_with_root, georeferencing_correction_subgroup
             )
