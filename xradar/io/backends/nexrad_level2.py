@@ -2037,7 +2037,8 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
             if root.is_compressed and root.has_short_ldm:
                 warnings.warn(
                     "The file is truncated: a compressed record is shorter than its "
-                    "size field says. Radials of this record and after it can be missing.",
+                    "size field says. Radials of this record and after it can be missing. "
+                    "If the volume should be complete, get the file again.",
                     UserWarning,
                     stacklevel=_external_stacklevel(),
                 )

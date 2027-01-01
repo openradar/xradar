@@ -334,11 +334,11 @@ with warnings.catch_warnings():
 ```
 
 The root's ``end_of_volume`` tells whether the file has the radial that ends the
-volume. With AVSET a volume can have fewer cuts than its VCP, a truncated file or a
-volume that is still being recorded too: in these two ``end_of_volume`` is
-``False``. It can also be ``False`` if the radar stopped in the middle of a cut. A
-file that was cut inside a compressed record also gives a warning, unless only the
-first few bytes of that record are left.
+volume. With AVSET a volume can have fewer cuts than its VCP. A file that lost its
+last radials, or a volume that is still being recorded, can have fewer too: in these
+two ``end_of_volume`` is ``False``. It can also be ``False`` if the radar stopped in
+the middle of a cut. A file that was cut inside a compressed record also gives a
+warning, unless only the first few bytes of that record are left.
 
 The special moment codes below threshold (``0``) and range folded (``1``) are
 decoded to ``NaN`` with ``mask_and_scale=True`` (default). To tell them apart,
