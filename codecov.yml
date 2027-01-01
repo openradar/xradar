@@ -1,4 +1,4 @@
 comment:
   # No "flags" table: one notebook reads live data, so the coverage of the
   # notebooktests flag changes from run to run without a change in the code.
-  layout: "diff, files"
+  layout: "diff, files, footer"
