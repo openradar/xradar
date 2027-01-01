@@ -973,13 +973,26 @@ class NEXRADLevel2File(NEXRADRecordFile):
             data_offset = moments[name]["data_offset"]
             width = {8: 1, 16: 2}[word_size]
             data = []
-            self.rh.pos += data_offset
-            data.append(self._rh.read(ngates, width=width).view(f">u{width}"))
+
+            def read_ray():
+                offset = data_offset
+                if name == "SW " and sweep["msg_type"] == 1:
+                    # follows the velocity, moves with the number of gates of the ray
+                    record = self._rh.record
+                    (pointer,) = WIDTH_POINTER.unpack_from(record, LEN_MSG_HEADER + 12)
+                    offset = pointer + LEN_MSG_HEADER + 12
+                    # 0: no data (ICD 2620002AA, Table III, note 8)
+                    if not pointer or offset + ngates > len(record):
+                        data.append(np.full(ngates, BELOW_THRESHOLD, ">u1"))
+                        return
+                self.rh.pos += offset
+                data.append(self._rh.read(ngates, width=width).view(f">u{width}"))
+
+            read_ray()
             while self.init_next_record() and self.record_number <= stop:
                 if self.record_number in intermediate_records:
                     continue
-                self.rh.pos += data_offset
-                data.append(self._rh.read(ngates, width=width).view(f">u{width}"))
+                read_ray()
             moments[name].update(data=data)
 
     def get_data_header(self):
@@ -1173,13 +1186,13 @@ class NEXRADLevel2File(NEXRADRecordFile):
                                     msg_31_header["vel_pointer"] + LEN_MSG_HEADER + 12
                                 ),
                             ),
-                            "SW": dict(
+                            "SW ": dict(
                                 ngates=msg_31_header["doppler_nbins"],
                                 gate_spacing=msg_31_header["doppler_range_step"],
                                 first_gate=msg_31_header["doppler_range_first"],
                                 word_size=8,
                                 scale=2.0,
-                                offset=192.0,
+                                offset=129.0,
                                 data_offset=(
                                     msg_31_header["width_pointer"] + LEN_MSG_HEADER + 12
                                 ),
@@ -1363,6 +1376,8 @@ MSG_1 = OrderedDict(
     ]
 )
 LEN_MSG_1 = struct.calcsize(_get_fmt_string(MSG_1, byte_order=">"))
+# only width_pointer (40-41), read for every ray
+WIDTH_POINTER = struct.Struct(">40xH")
 
 # Table XI Volume Coverage Pattern Data (Message Type 5 & 7)
 # pages 3-51 to 3-54
