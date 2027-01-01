@@ -41,4 +41,4 @@ dependencies:
   - diff-cover
   - myst-nb
   - sphinx-copybutton
-  - linkify-it-py
+  - linkify-it-py<3
