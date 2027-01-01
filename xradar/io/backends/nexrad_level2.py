@@ -399,6 +399,14 @@ class NEXRADFile:
         return self._bz2_indices
 
     @property
+    def has_short_ldm(self):
+        """An LDM record is shorter than its control word says (truncated file)."""
+        starts = self.bz2_record_indices
+        # the size can be negative (ICD 2620010J, 7.3.4)
+        sizes = [abs(int(self._fh[i : i + 4].view(">i4")[0])) for i in starts]
+        return bool(np.any(starts + 4 + sizes > np.append(starts[1:], len(self._fh))))
+
+    @property
     def is_compressed(self):
         """File contains bz2 compressed data."""
         if self.volume_header is None:
@@ -2026,6 +2034,14 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
         )
         with manager.acquire_context() as root:
             by_cut = root.range_groups()
+            if root.is_compressed and root.has_short_ldm:
+                warnings.warn(
+                    "The file is truncated: a compressed record is shorter than its "
+                    "size field says. Radials of this record and after it can be missing. "
+                    "If the volume should be complete, get the file again.",
+                    UserWarning,
+                    stacklevel=_external_stacklevel(),
+                )
             lookup = {
                 group: (cut, moments if len(parts) > 1 else None)
                 for cut, parts in by_cut.items()
@@ -2495,6 +2511,10 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
             act_sweeps = len(
                 {rays[0]["elevation_number"] for rays in nex.msg_31_header}
             )
+            # radial status 4 (ICD 2620002AA, Table III-C)
+            end_of_volume = any(
+                rays[-1]["radial_status"] & 0x7F == 4 for rays in nex.msg_31_header
+            )
             elev_data = nex.msg_5.get("elevation_data", []) if nex.msg_5 else []
             # nominal azimuth spacing of the incomplete sweeps, used for
             # padding; msg_31_header is compacted past interior gaps:
@@ -2567,7 +2587,11 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         )
 
         if not sweep_dict:
-            return {"/": xr.Dataset(attrs={"actual_elevation_cuts": act_sweeps})}
+            attrs = {
+                "actual_elevation_cuts": act_sweeps,
+                "end_of_volume": end_of_volume,
+            }
+            return {"/": xr.Dataset(attrs=attrs)}
 
         ls_ds = list(sweep_dict.values())
         # the calibration values come as attributes of the sweeps; the root
@@ -2587,6 +2611,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         # not user selection. Used downstream to detect AVSET truncation.
         root.attrs.pop("nexrad_elevation_number", None)
         root.attrs["actual_elevation_cuts"] = act_sweeps
+        root.attrs["end_of_volume"] = end_of_volume
         root["volume_number"] = volume_number
         groups_dict = {
             "/": root,
