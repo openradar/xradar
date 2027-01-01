@@ -1990,6 +1990,39 @@ def test_nexradlevel2_radar_parameters(nexradlevel2_file, closing):
         np.testing.assert_allclose(ds.attrs["radar_beam_width_h"], 0.95, rtol=1e-6)
 
 
+@pytest.mark.filterwarnings("ignore:xradar. radar_calibration values differ")
+@pytest.mark.parametrize("optional_groups", [False, True])
+def test_nexradlevel2_station_differs(nexrad_chunks_klot, optional_groups, closing):
+    """A volume opens if a cut has another station, the root has the first one."""
+
+    def edit(record):
+        pos = 0
+        while pos + 28 <= len(record):
+            size, _, mtype = struct.unpack_from(">HBB", record, pos + 12)
+            if mtype != 31:
+                pos += 2432
+                continue
+            msg = pos + 28
+            if record[msg + 22] == 2:  # elevation number
+                vol = msg + struct.unpack_from(">I", record, msg + 32)[0]
+                assert record[vol : vol + 4] == b"RVOL"
+                record[vol + 8 : vol + 44] = bytes(36)
+            pos += 12 + 2 * size
+
+    dtree = closing(
+        xd.open_datatree(
+            _patch_records(nexrad_chunks_klot[:16], edit),
+            engine="nexradlevel2",
+            optional_groups=optional_groups,
+        )
+    )
+    assert {"sweep_0", "sweep_1"} <= set(dtree.children)
+    assert dtree["altitude"] == 231
+    if optional_groups:
+        params = dtree["radar_parameters"].dataset
+        assert set(params.variables) == {"radar_antenna_gain_h"}
+
+
 def test_nexradlevel2_no_beam_width(nexradlevel2_ldm_stride_file, closing):
     # recent files have 0 in the field
     dtree = closing(
@@ -2017,6 +2050,8 @@ def test_nexradlevel2_frequency(nexradlevel2_file, tmp_path, closing):
         assert frequency.attrs["standard_name"] == "radiation_frequency"
         # the moments do not get the dimension
         assert dtree[name]["DBZH"].dims == ("azimuth", "range")
+    # the radar parameters are only in their group, with optional_groups=True
+    assert not {"radar_antenna_gain_h", "radar_beam_width_h"} & set(dtree.attrs)
     for fmt in ("cfradial1", "cfradial2"):
         path = tmp_path / f"{fmt}.nc"
         getattr(xd.io, f"to_{fmt}")(dtree.load(), path)
@@ -2090,9 +2125,9 @@ def test_nexradlevel2_get_message_selection():
                 pos=0, read=lambda size, width: bytes([number]) * size
             )
 
-    def header(number, segment, date=1):
+    def header(number, segment, segments=2, size=9):
         return dict(
-            record_number=number, seg_num=segment, segments=2, date=date, size=9
+            record_number=number, seg_num=segment, segments=segments, date=1, size=size
         )
 
     file = File()
@@ -2101,6 +2136,14 @@ def test_nexradlevel2_get_message_selection():
     assert NEXRADLevel2File.get_message(file, 18) == b"\x02\x02\x03\x03"
     file.meta_header = {"msg_18": [header(133, 1), header(134, 2)]}
     assert NEXRADLevel2File.get_message(file, 18) is None
+    # the size is smaller than the message header
+    file.meta_header = {"msg_18": [header(1, 1, size=4), header(2, 2)]}
+    assert NEXRADLevel2File.get_message(file, 18) is None
+    # segments of two messages are not joined: after a lost segment, after a bad size
+    for second in (header(2, 3, 3), header(2, 2, 3, size=1300)):
+        rest = [header(3, 2, 3), header(4, 3, 3)]
+        file.meta_header = {"msg_18": [header(1, 1, 3), second, *rest]}
+        assert NEXRADLevel2File.get_message(file, 18) is None
     assert NEXRADLevel2File.get_message(file, 2) is None
 
 

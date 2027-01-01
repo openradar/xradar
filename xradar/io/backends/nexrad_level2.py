@@ -2674,16 +2674,17 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
         ls_ds = list(sweep_dict.values())
         # the radar parameters and calibration values come as attributes of the
         # sweeps; the root takes all attributes of the first sweep, so they are
-        # taken out first (the calibration group is only built, with its warning,
-        # for optional_groups)
-        radar_parameters = _get_subgroup(
-            ls_ds, radar_parameters_subgroup, attrs=True, units=_RADAR_PARAMETERS_UNITS
-        ).drop_vars(_STATION_VARS, errors="ignore")
-        calibration = (
-            _get_radar_calibration(ls_ds, radar_calibration_subgroup)
-            if optional_groups
-            else None
-        )
+        # taken out first (the groups are only built, with their warnings, for
+        # optional_groups)
+        if optional_groups:
+            # without the station, which can differ between the sweeps
+            radar_parameters = _get_subgroup(
+                [ds.drop_vars(_STATION_VARS, errors="ignore") for ds in ls_ds],
+                radar_parameters_subgroup,
+                attrs=True,
+                units=_RADAR_PARAMETERS_UNITS,
+            )
+            calibration = _get_radar_calibration(ls_ds, radar_calibration_subgroup)
         for ds in ls_ds:
             for name in [*radar_parameters_subgroup, *radar_calibration_subgroup]:
                 ds.attrs.pop(name, None)
