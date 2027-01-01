@@ -573,7 +573,19 @@ class MRR2DataStore(_ManagedStoreMixin, AbstractDataStore):
             attrs = variable_attr_dict[k].copy()
             dims = attrs["dims"]
             del attrs["dims"]
-            coords[k] = xr.Variable(dims, self.ds.data[k], attrs=attrs)
+            # the times are datetimes: the units go to the encoding, otherwise
+            # xarray derives them from the first measurement (#464)
+            encoding = (
+                {
+                    "units": "seconds since 1970-01-01T00:00:00Z",
+                    "calendar": "proleptic_gregorian",
+                }
+                if k == "time"
+                else {}
+            )
+            coords[k] = xr.Variable(
+                dims, self.ds.data[k], attrs=attrs, encoding=encoding
+            )
 
         return coords
 
