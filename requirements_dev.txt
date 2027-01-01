@@ -26,4 +26,4 @@ myst-nb
 sphinx-copybutton
 sphinx-favicon
 pydata-sphinx-theme
-linkify-it-py
+linkify-it-py<3
