@@ -299,6 +299,13 @@ because the PRF can change between azimuth sectors of one sweep. Use e.g.
 ``select_sweep_dataset_vars(..., optional_metadata=True)`` and
 ``resample_coord`` no longer carry them; select them by name.
 
+Files with Message 31 radials (since 2008) also give the noise level
+(``noise_hc``, ``noise_vc``) and the transmit power (``measured_transmit_power_h``,
+``measured_transmit_power_v``) of every ray, in dBm. Newer files measure the noise
+for every ray, older ones once per cut. A value outside the range of the ICD is NaN,
+and a variable without any value is left out. ``to_cfradial1`` writes them,
+``to_cfradial2`` does not yet: CfRadial2 has a ``radar_monitoring`` group for them.
+
 One NEXRAD elevation cut can record reflectivity, radial velocity and spectrum
 width on different range grids. The reader puts moments with the same first
 gate center and spacing in one sweep group without interpolating the data.

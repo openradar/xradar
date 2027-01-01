@@ -178,6 +178,8 @@ INSTRUMENT_PARAMETERS = {
 RADAR_PARAMETERS = set(radar_parameters_subgroup) | {
     "radar_measured_transmit_power_h",
     "radar_measured_transmit_power_v",
+    "measured_transmit_power_h",
+    "measured_transmit_power_v",
 }
 
 #: geometry_correction sub-convention variables (CfRadial 1.4, Section 5.7),

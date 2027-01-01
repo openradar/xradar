@@ -1173,7 +1173,7 @@ def test_open_nexradlevel2_datatree(nexradlevel2_file):
 
     # Verify a sample variable in one of the sweep groups (adjust as needed based on expected variables)
     sample_sweep = sweep_groups[0]
-    assert len(dtree[sample_sweep].data_vars) == 11
+    assert len(dtree[sample_sweep].data_vars) == 15
     assert (
         "DBZH" in dtree[sample_sweep].data_vars
     ), f"DBZH should be a data variable in {sample_sweep}"
@@ -1474,6 +1474,110 @@ def test_nexradlevel2_ray_without_rad_block(nexrad_chunks_klot):
     np.testing.assert_allclose(ds.unambiguous_range, np.where(sector, np.nan, 467000.0))
 
 
+_NOISE_POWER = (
+    "noise_hc",
+    "noise_vc",
+    "measured_transmit_power_h",
+    "measured_transmit_power_v",
+)
+
+
+@pytest.mark.parametrize(
+    "sweep, expected",
+    [
+        (0, (-78.60606, -79.29733, 82.48184, 83.35138)),
+        (4, (-80.15787, -80.79182, 82.48184, 83.35138)),
+    ],
+)
+def test_nexradlevel2_ray_noise_power(nexradlevel2_file, sweep, expected, closing):
+    """Noise level and transmit power of the rays, one value per cut in 2013."""
+    dtree = closing(xd.open_datatree(nexradlevel2_file, engine="nexradlevel2"))
+    ds = dtree[f"sweep_{sweep}"].dataset
+    for name, value in zip(_NOISE_POWER, expected):
+        assert ds[name].dims == ("azimuth",)
+        assert ds[name].dtype == "float64"
+        assert ds[name].attrs["units"] == "dBm"
+        np.testing.assert_allclose(ds[name], value, rtol=1e-6)
+
+
+@pytest.mark.parametrize("ray_dim, dim", [("auto", "azimuth"), ("time", "time")])
+def test_nexradlevel2_ray_noise_power_changes(nexrad_chunks_klot, ray_dim, dim):
+    """Each ray has its own values, a value outside the ICD range is NaN."""
+
+    def edited(noise, power):
+        def edit(msg, blocks):
+            (azimuth,) = struct.unpack_from(">f", msg, 12)
+            if 90 <= azimuth < 180:
+                struct.pack_into(">ff", msg, blocks[b"RRAD"] + 8, *noise)
+                struct.pack_into(">ff", msg, blocks[b"RVOL"] + 24, *power)
+
+        volume = _patch_radials(nexrad_chunks_klot[:10], edit)
+        return xd.open_datatree(volume, **kwargs)["sweep_0"].dataset
+
+    kwargs = dict(sweep=[0], ray_dim=ray_dim, engine="nexradlevel2")
+    unedited = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:10])
+    before = xd.open_datatree(unedited, **kwargs)["sweep_0"].dataset
+    sector = ((before.azimuth >= 90) & (before.azimuth < 180)).values
+    # the noise is measured again for every ray, the power changes once
+    assert np.unique(before.noise_hc).size > 100
+    assert np.unique(before.measured_transmit_power_h).size == 2
+    for noise, power, expected in (
+        ((-80.5, -79.5), (100.0, 200.0), (-80.5, -79.5, 80.0, 83.0103)),
+        # the limits of the ICD are values
+        ((-100.0, -50.0), (999.9, 0.1), (-100.0, -50.0, 89.99957, 50.0)),
+        ((-999.0, 0.0), (0.0, 1000.0), [np.nan] * 4),
+        ((np.nan, np.inf), (np.nan, -1.0), [np.nan] * 4),
+    ):
+        ds = edited(noise, power)
+        for name, value in zip(_NOISE_POWER, expected):
+            assert ds[name].dims == (dim,)
+            np.testing.assert_allclose(
+                ds[name], np.where(sector, value, before[name]), rtol=1e-6
+            )
+
+
+def test_nexradlevel2_ray_noise_power_pad(nexrad_chunks_klot):
+    """The values stay on their rays in pad mode, padded rays get NaN."""
+    volume = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:10])
+    with pytest.warns(UserWarning, match="is padded to a full angle grid"):
+        dtree = xd.open_datatree(volume, incomplete_sweep="pad", engine="nexradlevel2")
+    ds = dtree["sweep_1"].dataset
+    recorded = open_dataset(volume, engine="nexradlevel2", group="sweep_1")
+    # 360 of the 720 rays are recorded
+    assert recorded.sizes["azimuth"] == 360
+    nearest = ds.sel(azimuth=recorded.azimuth, method="nearest")
+    for name in _NOISE_POWER:
+        assert ds[name].dims == ("azimuth",)
+        assert np.isfinite(ds[name]).sum() == 360
+        np.testing.assert_allclose(nearest[name], recorded[name])
+
+
+def test_nexradlevel2_msg1_no_noise_power(nexradlevel2_msg1_file, closing):
+    """Message 1 has neither the noise level nor the transmit power."""
+    dtree = closing(
+        xd.open_datatree(nexradlevel2_msg1_file, sweep=[0], engine="nexradlevel2")
+    )
+    assert not set(_NOISE_POWER) & set(dtree["sweep_0"].dataset.variables)
+
+
+def test_nexradlevel2_ray_noise_power_to_cfradial1(
+    nexrad_chunks_klot, tmp_path, closing
+):
+    """to_cfradial1 keeps the values of every ray."""
+    volume = b"".join(f.read_bytes() for f in nexrad_chunks_klot[:13])
+    dtree = xd.open_datatree(volume, sweep=[0, 1], engine="nexradlevel2")
+    path = tmp_path / "cfradial1.nc"
+    xd.io.to_cfradial1(dtree, path)
+    result = closing(xd.open_datatree(path, engine="cfradial1"))
+    for sweep in ("sweep_0", "sweep_1"):
+        for name in _NOISE_POWER:
+            np.testing.assert_allclose(
+                result[sweep][name].values, dtree[sweep][name].values
+            )
+            group = "radar_parameters" if "power" in name else None
+            assert result[sweep][name].attrs.get("meta_group") == group
+
+
 def _patch_radials(chunk_files, edit):
     """Volume of ``chunk_files`` with ``edit(msg, blocks)`` applied to each Message 31,
     ``blocks`` has the position of each data block (ICD 2620002AA, Table XVII-A)."""
@@ -1517,6 +1621,11 @@ def _rad_pointer_last(msg, blocks):
     msg[40 : 32 + 4 * count] = bytes(msg[44 : 32 + 4 * count]) + bytes(msg[40:44])
 
 
+def _vol_pointer_second(msg, blocks):
+    # ELV before VOL
+    msg[32:40] = bytes(msg[36:40]) + bytes(msg[32:36])
+
+
 def _zero_pointer(msg, blocks):
     # no PHI block, and other data after the pointers of the block count
     pointers = struct.pack(">I", blocks[b"DPHI"])
@@ -1528,7 +1637,12 @@ def _zero_pointer(msg, blocks):
 
 @pytest.mark.parametrize(
     "edit, dropped",
-    [(_swap_pointers, []), (_rad_pointer_last, []), (_zero_pointer, ["PHIDP"])],
+    [
+        (_swap_pointers, []),
+        (_rad_pointer_last, []),
+        (_vol_pointer_second, []),
+        (_zero_pointer, ["PHIDP"]),
+    ],
 )
 def test_nexradlevel2_block_pointers(nexrad_chunks_klot, edit, dropped):
     """The block pointers have no fixed order and can be 0 (#766)."""

@@ -92,6 +92,8 @@ from xradar.model import (
     get_elevation_attrs,
     get_latitude_attrs,
     get_longitude_attrs,
+    get_measured_transmit_power_attrs,
+    get_noise_attrs,
     get_nyquist_velocity_attrs,
     get_range_attrs,
     get_time_attrs,
@@ -1206,9 +1208,10 @@ class NEXRADLevel2File(NEXRADRecordFile):
                     ):
                         sweep["complete"] = False
                     continue
-                # unambiguous range and nyquist velocity can change within a sweep
-                # (sector PRFs): MSG_1 has them in its header, MSG_31 in the RAD
-                # block of each ray
+                # unambiguous range and nyquist velocity (sector PRFs), noise level
+                # and transmitter power can change within a sweep: MSG_1 has the
+                # first two in its header, MSG_31 all in the RAD and VOL blocks of
+                # each ray
                 if msg_type == 31:
                     # normally the third block, but the pointers have no fixed order
                     # (ICD 2620002AA, Table XVII-A, note 10)
@@ -1223,8 +1226,23 @@ class NEXRADLevel2File(NEXRADRecordFile):
                         ):
                             (
                                 msg_31_header["unambig_range"],
+                                msg_31_header["noise_h"],
+                                msg_31_header["noise_v"],
                                 msg_31_header["nyquist_vel"],
                             ) = RAD_PER_RAY.unpack(buf)
+                            break
+                    # normally the first block
+                    for block_pointer in block_pointers:
+                        self.rh.pos = block_pointer + 12 + LEN_MSG_HEADER
+                        buf = self._rh.read(VOL_PER_RAY.size, width=1)
+                        if (
+                            buf[:4].tobytes() == b"RVOL"
+                            and len(buf) == VOL_PER_RAY.size
+                        ):
+                            (
+                                msg_31_header["power_h"],
+                                msg_31_header["power_v"],
+                            ) = VOL_PER_RAY.unpack(buf)
                             break
                 sweep_msg_31_header.append(msg_31_header)
                 if status in [2, 4] and current_sweep >= 0:
@@ -1886,8 +1904,11 @@ RADIAL_DATA_BLOCK = OrderedDict(
 LEN_RADIAL_DATA_BLOCK = struct.calcsize(
     _get_fmt_string(RADIAL_DATA_BLOCK, byte_order=">")
 )
-# only unambig_range (6-7) and nyquist_vel (16-17), read for every ray
-RAD_PER_RAY = struct.Struct(">6xh8xh")
+# unambig_range (6-7), noise_h and noise_v (8-15) and nyquist_vel (16-17), read for
+# every ray
+RAD_PER_RAY = struct.Struct(">6xhffh")
+# only power_h and power_v (24-31) of the volume block, read for every ray
+VOL_PER_RAY = struct.Struct(">24xff")
 
 DATA_BLOCK_CONSTANT_IDENTIFIERS = OrderedDict(
     [
@@ -2224,7 +2245,31 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
             ),
         }
 
+        # noise level (dBm) and transmitter power (kW, given in dBm) of each ray, by
+        # the ranges of the ICD (Table XVII-E and XVII-H). MSG_1 has none of them
+        for pol, name in (("h", "horizontal"), ("v", "vertical")):
+            noise = self._ray_values(msg_31_header, f"noise_{pol}", -100.0, -50.0)
+            if noise is not None:
+                attrs = get_noise_attrs(name)
+                coords[f"noise_{pol}c"] = Variable((dim,), noise, attrs)
+            power = self._ray_values(
+                msg_31_header, f"power_{pol}", 1e-6, np.float32(999.9)
+            )
+            if power is not None:
+                attrs = get_measured_transmit_power_attrs(name)
+                power = 10 * np.log10(power * 1e6)
+                coords[f"measured_transmit_power_{pol}"] = Variable(
+                    (dim,), power, attrs
+                )
+
         return coords
+
+    @staticmethod
+    def _ray_values(rays, name, low, high):
+        """Values of each ray, NaN outside ``low`` to ``high``, None if all are."""
+        values = np.array([ray.get(name, np.nan) for ray in rays], dtype="float64")
+        values[~((values >= low) & (values <= high))] = np.nan
+        return None if np.isnan(values).all() else values
 
     def get_variables(self):
         return FrozenDict(
