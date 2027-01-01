@@ -100,6 +100,7 @@ def test_cfradial1_export_helper_metadata_and_indices():
                     dtype=object,
                 ),
             ),
+            "target_scan_rate": ("azimuth", np.array([np.nan, 18.0])),
             "DBZ": (("azimuth", "range"), np.ones((2, 2), dtype="float32")),
         },
         coords={
@@ -118,6 +119,8 @@ def test_cfradial1_export_helper_metadata_and_indices():
     assert normalized["sweep_number"].item() == 0.0
     assert normalized["sweep_mode"].dims == ()
     assert normalized["sweep_mode"].item() == "azimuth_surveillance"
+    assert normalized["target_scan_rate"].dims == ()
+    assert normalized["target_scan_rate"].item() == 18.0
 
     valid = xr.DataTree.from_dict(
         {
@@ -666,6 +669,46 @@ def test_cfradial1_export_split_cuts(nexradlevel2_file, tmp_path):
         ],
         dtree["sweep_1"].dataset.sortby("time").VRADH.values,
     )
+
+
+@pytest.mark.parametrize("sweeps", [[0, 4, 9], [4]])
+def test_cfradial1_export_target_scan_rate(
+    nexradlevel2_file, tmp_path, closing, sweeps
+):
+    # one value per sweep (#646): target_scan_rate(sweep), also for one sweep
+    dtree = closing(xd.io.open_nexradlevel2_datatree(nexradlevel2_file, sweep=sweeps))
+    path = tmp_path / "out.nc"
+    xd.io.to_cfradial1(dtree, path)
+    with xr.open_dataset(path) as nc:
+        assert nc["target_scan_rate"].dims == ("sweep",)
+        assert nc["target_scan_rate"].attrs == {"units": "degrees/s"}
+    back = closing(xd.io.open_cfradial1_datatree(path))
+    assert len(back.match("sweep_*").children) == len(sweeps)
+    for i, sweep in enumerate(sweeps):
+        expected, actual = dtree[f"sweep_{sweep}"], back[f"sweep_{i}"]
+        for name in ("prt_mode", "target_scan_rate"):
+            assert actual[name].dims == ()
+            assert actual[name].item() == expected[name].item()
+    # not a mandatory variable
+    lean = closing(xd.io.open_cfradial1_datatree(path, optional=False))
+    assert "target_scan_rate" not in lean["sweep_0"].dataset
+
+
+def test_cfradial1_export_target_scan_rate_missing(nexradlevel2_file, closing):
+    dtree = closing(xd.io.open_nexradlevel2_datatree(nexradlevel2_file, sweep=[0, 4]))
+
+    def without_rate(name):
+        sweep = dtree[name].to_dataset(inherit=False)
+        dtree[name].dataset = sweep.drop_vars("target_scan_rate")
+
+    # NaN for the sweep without the variable
+    without_rate("sweep_0")
+    ds = xd.transform.to_cfradial1(dtree)
+    assert ds["target_scan_rate"].dims == ("sweep",)
+    np.testing.assert_array_equal(ds["target_scan_rate"], [np.nan, 16.116943359375])
+    # no variable if no sweep has it
+    without_rate("sweep_4")
+    assert "target_scan_rate" not in xd.transform.to_cfradial1(dtree)
 
 
 def test_cfradial1_export_range_geometry(gamic_file, tmp_path):

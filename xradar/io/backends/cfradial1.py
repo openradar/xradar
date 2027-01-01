@@ -178,7 +178,9 @@ def _get_sweep_groups(
 
     # conform to cfradial2 standard, the rays stay in file order, the sweep
     # indices refer to it (each sweep is sorted below)
-    data = conform_cfradial2_sweep_group(root, optional, "time", sort=False)
+    # target_scan_rate(sweep) is no ray variable, so it has to be named
+    keep = ("target_scan_rate",) if optional else ()
+    data = conform_cfradial2_sweep_group(root, optional, "time", sort=False, keep=keep)
     data_vars = {
         k
         for k, v in data.data_vars.items()

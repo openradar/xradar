@@ -299,6 +299,16 @@ because the PRF can change between azimuth sectors of one sweep. Use e.g.
 ``select_sweep_dataset_vars(..., optional_metadata=True)`` and
 ``resample_coord`` no longer carry them; select them by name.
 
+With Message 5 in the file, each sweep also has the settings of its cut:
+``target_scan_rate``, the commanded antenna rate in degrees/s, and ``prt_mode``,
+``"fixed"`` for the contiguous waveforms and ``"staggered"`` for staggered pulse
+pair. Batch cuts keep ``"not_set"``, CfRadial has no word for them. In the
+datatree the sweep attributes next to ``waveform_type`` give the PRF numbers and
+pulse counts (``surveillance_prf_number``, ``surveillance_prf_pulse_count``,
+``doppler_prf_number``, ``doppler_prf_pulse_count``). The Doppler ones are lists
+with one value per azimuth sector, which starts at ``doppler_prf_edge_angle``
+(degrees). The PRF numbers are index numbers, not Hz.
+
 One NEXRAD elevation cut can record reflectivity, radial velocity and spectrum
 width on different range grids. The reader puts moments with the same first
 gate center and spacing in one sweep group without interpolating the data.

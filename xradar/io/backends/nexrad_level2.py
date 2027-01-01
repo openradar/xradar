@@ -1392,7 +1392,7 @@ MSG_5_ELEV = OrderedDict(
         ("super_resolution", CODE1),
         ("prf_number", UINT1),
         ("prf_pulse_count", UINT2),
-        ("azimuth_rate", CODE2),
+        ("azimuth_rate", SINT2),  # deg/s: 22.5 / 2**14 (ICD Table XI-D)
         ("ref_thresh", SINT2),
         ("vel_thresh", SINT2),
         ("sw_thresh", SINT2),
@@ -1426,6 +1426,12 @@ _WAVEFORM_TYPES = {
     5: "staggered_pulse_pair",
 }
 
+# prt_mode of the waveform types, all others are "not_set". CfRadial and FM301 do
+# not define the words; in LROSE (Radx.hh) "staggered" alternates the PRT between
+# pulses and "dual" between rays. Batch sends a block of pulses at a low PRF and
+# then one at a high PRF in every radial, so it is neither.
+_PRT_MODES = {1: "fixed", 2: "fixed", 3: "fixed", 5: "staggered"}
+
 _CHANNEL_CONFIGS = {
     0: "constant_phase",
     1: "random_phase",
@@ -1442,6 +1448,17 @@ def _sweep_attrs_from_msg5_elev(elev):
         "waveform_type": _WAVEFORM_TYPES.get(wf, str(wf)),
         "channel_config": _CHANNEL_CONFIGS.get(ch, str(ch)),
         "super_resolution": elev.get("super_resolution", 0),
+        # index numbers of the PRF, not Hz; Doppler values per azimuth sector
+        "surveillance_prf_number": elev.get("prf_number", 0),
+        "surveillance_prf_pulse_count": elev.get("prf_pulse_count", 0),
+        "doppler_prf_number": [elev.get(f"dop_prf_num_{i}", 0) for i in (1, 2, 3)],
+        "doppler_prf_pulse_count": [
+            elev.get(f"dop_prf_pulse_count_{i}", 0) for i in (1, 2, 3)
+        ],
+        # start of each sector in degrees (ICD Table III-A)
+        "doppler_prf_edge_angle": [
+            elev.get(f"edge_angle_{i}", 0) * 360 / 2**16 for i in (1, 2, 3)
+        ],
         "sails_cut": sup.get("sails_cut", False),
         "sails_sequence_number": sup.get("sails_sequence_number", 0),
         "mrle_cut": sup.get("mrle_cut", False),
@@ -2192,8 +2209,12 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
         cut = _msg_5_cut(self.ds.get("msg_31_header"), elev_data)
         if cut is not None:
             fixed_angle = cut["elevation_angle"]
+            prt_mode = _PRT_MODES.get(cut.get("waveform_type"), prt_mode)
+            # degrees/s, negative if counter-clockwise (ICD Table XI-D)
+            scan_rate = cut.get("azimuth_rate", 0) * 22.5 / 2**14
         else:
             fixed_angle = elevation[0]
+            scan_rate = 0
 
         # nyquist velocity and unambiguous range of each ray (see get_data_header),
         # scaled by 0.01 m s-1 and 0.1 km
@@ -2223,6 +2244,8 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
                 (dim,), unambiguous_range, get_unambiguous_range_attrs()
             ),
         }
+        if scan_rate:
+            coords["target_scan_rate"] = Variable((), scan_rate, {"units": "degrees/s"})
 
         return coords
 

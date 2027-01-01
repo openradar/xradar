@@ -262,6 +262,105 @@ def test_msg5_elevation_angle_above_90_is_negative(raw, expected):
         assert cut["edge_angle_1"] == 65504
 
 
+def _msg5_volume(elevation_number=1, **fields):
+    """A Message 1 volume with a MSG_5 of one cut in metadata record 132."""
+    volume = bytearray(
+        _msg1_volume((125, 250), (125, 250), elevation_number=elevation_number)
+    )
+    pos = 24 + 132 * 2432
+    struct.pack_into(">HBBHHIHH", volume, pos + 12, 45, 0, 5, 1, 18000, 0, 1, 1)
+    struct.pack_into(">HHHH", volume, pos + 28, 34, 2, 12, 1)
+    # byte offsets and formats of the cut (ICD 2620002AA Table XI, E2 to E22)
+    layout = {
+        "waveform": (53, ">B"),
+        "surveillance": (55, ">BH"),
+        "rate": (58, ">h"),
+        "sector_1": (72, ">HHH"),
+        "sector_2": (80, ">HHH"),
+        "sector_3": (88, ">HHH"),
+    }
+    for name, value in fields.items():
+        offset, fmt = layout[name]
+        struct.pack_into(fmt, volume, pos + offset, *np.atleast_1d(value).tolist())
+    return bytes(volume)
+
+
+@contextlib.contextmanager
+def _dataset_and_sweep(volume):
+    """The first sweep from ``xr.open_dataset`` and from the datatree."""
+    kwargs = {"engine": "nexradlevel2"}
+    with open_dataset(volume, group="sweep_0", **kwargs) as ds:
+        with xarray.open_datatree(volume, **kwargs) as dtree:
+            yield ds, dtree["sweep_0"].dataset
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    [
+        (0, "not_set"),
+        (1, "fixed"),
+        (2, "fixed"),
+        (3, "fixed"),
+        (4, "not_set"),  # batch is neither staggered nor dual
+        (5, "staggered"),
+        (9, "not_set"),
+    ],
+)
+def test_prt_mode_from_waveform(code, expected):
+    with _dataset_and_sweep(_msg5_volume(waveform=code)) as sweeps:
+        for sweep in sweeps:
+            assert sweep["prt_mode"].item() == expected
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [(8, 0.010986328125), (8192, 11.25), (-8192, -11.25), (-32760, -44.989013671875)],
+)
+def test_target_scan_rate(raw, expected):
+    # ICD 2620002AA Table XI-D: bit 14 is 22.5 deg/s, two's complement
+    with _dataset_and_sweep(_msg5_volume(rate=raw)) as sweeps:
+        for sweep in sweeps:
+            rate = sweep["target_scan_rate"]
+            assert rate.dims == ()
+            assert rate.dtype == "float64"
+            assert rate.item() == expected
+            assert rate.attrs == {"units": "degrees/s"}
+
+
+@pytest.mark.parametrize(
+    "volume, expected",
+    [
+        (_msg5_volume(waveform=1, rate=0), "fixed"),
+        (_msg5_volume(elevation_number=2, waveform=1, rate=8192), "not_set"),
+        (_msg1_volume((125, 250), (125, 250)), "not_set"),
+    ],
+    ids=["rate-zero", "cut-not-in-msg5", "no-msg5"],
+)
+def test_target_scan_rate_not_available(volume, expected):
+    with _dataset_and_sweep(volume) as sweeps:
+        for sweep in sweeps:
+            assert "target_scan_rate" not in sweep
+            assert sweep["prt_mode"].item() == expected
+
+
+def test_sweep_attrs_prf_per_sector():
+    volume = _msg5_volume(
+        surveillance=(3, 300),
+        sector_1=(8192, 4, 400),
+        sector_2=(32768, 5, 500),
+        sector_3=(65528, 6, 600),
+    )
+    with xarray.open_datatree(volume, engine="nexradlevel2") as dtree:
+        attrs = dtree["sweep_0"].dataset.attrs
+    assert {k: v for k, v in attrs.items() if "prf" in k} == {
+        "surveillance_prf_number": 3,
+        "surveillance_prf_pulse_count": 300,
+        "doppler_prf_number": [4, 5, 6],
+        "doppler_prf_pulse_count": [400, 500, 600],
+        "doppler_prf_edge_angle": [45.0, 180.0, 359.9560546875],
+    }
+
+
 def test_native_range_groups_after_selective_read():
     volume = _msg1_volume((125, 1000), (125, 250))
     with NEXRADLevel2File(volume) as nex:
@@ -1173,7 +1272,7 @@ def test_open_nexradlevel2_datatree(nexradlevel2_file):
 
     # Verify a sample variable in one of the sweep groups (adjust as needed based on expected variables)
     sample_sweep = sweep_groups[0]
-    assert len(dtree[sample_sweep].data_vars) == 11
+    assert len(dtree[sample_sweep].data_vars) == 12
     assert (
         "DBZH" in dtree[sample_sweep].data_vars
     ), f"DBZH should be a data variable in {sample_sweep}"
@@ -4506,6 +4605,27 @@ def test_sweep_attrs_from_real_file(nexradlevel2_file):
         "sweep_4": "batch",
         "sweep_9": "contiguous_doppler_without_ambiguity_resolution",
     }
+    # the measured rates are 18.82, 19.36, 16.24 and 25.42 degrees/s
+    assert {
+        name: (sweep["prt_mode"].item(), sweep["target_scan_rate"].item())
+        for name, sweep in dtree.children.items()
+    } == {
+        "sweep_0": ("fixed", 18.6767578125),
+        "sweep_1": ("fixed", 19.22607421875),
+        "sweep_4": ("not_set", 16.116943359375),
+        "sweep_9": ("fixed", 25.169677734375),
+    }
+    edges = [30.0146484375, 210.0146484375, 334.9951171875]
+    prf = {
+        name: [v for k, v in dtree[name].dataset.attrs.items() if "prf" in k]
+        for name in dtree.children
+    }
+    assert prf == {
+        "sweep_0": [1, 17, [0, 0, 0], [0, 0, 0], [0.0, 0.0, 0.0]],
+        "sweep_1": [0, 0, [8, 8, 8], [66, 66, 66], edges],
+        "sweep_4": [1, 6, [8, 8, 8], [50, 50, 50], edges],
+        "sweep_9": [0, 0, [6, 6, 6], [43, 43, 43], edges],
+    }
 
     attrs = dtree["sweep_0"].dataset.attrs
     assert attrs["channel_config"] == "constant_phase"
@@ -4517,6 +4637,28 @@ def test_sweep_attrs_from_real_file(nexradlevel2_file):
     assert attrs["base_tilt_cut"] is False
     assert attrs["sails_sequence_number"] == 0
     assert attrs["mrle_sequence_number"] == 0
+
+
+def test_sweep_settings_round_trip(nexradlevel2_file, tmp_path, closing):
+    source = closing(open_nexradlevel2_datatree(nexradlevel2_file, sweep=[0, 4]))
+    xd.io.to_cfradial2(source, tmp_path / "cfradial2.nc")
+    result = closing(
+        xarray.open_datatree(tmp_path / "cfradial2.nc", engine="cfradial2")
+    )
+    for name, out in [("sweep_0", "sweep_0"), ("sweep_4", "sweep_1")]:
+        for var in ("prt_mode", "target_scan_rate"):
+            assert result[out][var].dims == ()
+            assert result[out][var].item() == source[name][var].item()
+        assert result[out]["target_scan_rate"].attrs == {"units": "degrees/s"}
+
+    # to_cfradial2 drops the sweep attributes, to_netcdf has to take the lists
+    sweep = source["sweep_4"].to_dataset(inherit=False)
+    attrs = {k: v for k, v in sweep.attrs.items() if "prf" in k}
+    sweep[["target_scan_rate"]].drop_attrs(deep=False).assign_attrs(attrs).to_netcdf(
+        tmp_path / "sweep.nc"
+    )
+    with open_dataset(tmp_path / "sweep.nc") as ds:
+        assert {k: np.asarray(v).tolist() for k, v in ds.attrs.items()} == attrs
 
 
 @pytest.mark.parametrize(
