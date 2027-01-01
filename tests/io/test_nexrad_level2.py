@@ -1620,19 +1620,22 @@ def test_msg1_spectrum_width(doppler_resolution):
     struct.pack_into(">H", volume, record + 40, 106)
     volume[record + 105 : record + 109] = bytes((0, 129, 132, 140))
     with xd.open_datatree(bytes(volume), engine="nexradlevel2") as tree:
-        ds = tree["sweep_0"].ds
+        ds = tree["sweep_0"].dataset
         assert "VRADH" in ds
         np.testing.assert_array_equal(ds.WRADH, [[0.0, 1.5, 5.5]] * 2)
 
 
-@pytest.mark.parametrize("pointer", [0, 2500])
+@pytest.mark.parametrize("pointer", [0, 2402, 2500])
 def test_msg1_bad_width_pointer(pointer):
-    # 0 is no data (ICD 2620002AA, Table III, note 8), 2500 is past the record
+    # 0 is no data (ICD 2620002AA, Table III, note 8), 2402 and 2500 end past the record
     volume = bytearray(_msg1_volume((125, 250), (125, 250)))
-    struct.pack_into(">H", volume, len(volume) - 2432 + 28 + 40, pointer)
+    header = len(volume) - 2432 + 28
+    struct.pack_into(">H", volume, header + 40, pointer)
+    # the ray time is at position 0 of the header, no width codes 0
+    struct.pack_into(">I", volume, header, 0x05050505)
     with xd.open_datatree(bytes(volume), engine="nexradlevel2") as tree:
         np.testing.assert_array_equal(
-            tree["sweep_0"].ds.WRADH, [[0.0, 1.5, 5.5], [np.nan] * 3]
+            tree["sweep_0"].dataset.WRADH, [[0.0, 1.5, 5.5], [np.nan] * 3]
         )
 
 
@@ -1641,7 +1644,7 @@ def test_nexradlevel2_msg1_file_spectrum_width(nexradlevel2_msg1_file, closing):
         xd.open_datatree(nexradlevel2_msg1_file, sweep=[0, 1], engine="nexradlevel2")
     )
     assert "WRADH" not in dtree["sweep_0"]  # surveillance cut
-    ds = dtree["sweep_1"].ds
+    ds = dtree["sweep_1"].dataset
     assert ds.WRADH.shape == ds.VRADH.shape
     assert 0 <= ds.WRADH.min() and ds.WRADH.max() <= 63
 
