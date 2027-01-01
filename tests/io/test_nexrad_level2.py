@@ -287,6 +287,56 @@ def test_native_range_compatible_grids():
         assert "nexrad_elevation_number" not in sweep.attrs
 
 
+@pytest.mark.parametrize("mask_and_scale", [True, False])
+@pytest.mark.parametrize(
+    "ray, ngates, expected",
+    [
+        (1, 2, [[0, 1, 117], [0, 1, 0]]),
+        (1, 4, [[0, 1, 117, 0], [0, 1, 117, 129]]),
+        (1, 0, [[0, 1, 117], [0, 0, 0]]),
+        (0, 2, [[0, 1, 0], [0, 1, 117]]),
+        (0, 4, [[0, 1, 117, 129], [0, 1, 117, 0]]),
+        # corrupt number of gates, the data would end after the record
+        (1, 65535, [[0, 1, 117], [0, 0, 0]]),
+        (0, 65535, [[0, 0, 0], [0, 1, 117]]),
+    ],
+)
+def test_msg1_gates_change(ray, ngates, expected, mask_and_scale):
+    """Each ray is read with its own number of gates and padded as below threshold, the
+    bytes after the velocity are the spectrum width (#784)."""
+    volume = bytearray(_msg1_volume((125, 1000), (125, 250)))
+    header = len(volume) - (2 - ray) * 2432 + 28
+    struct.pack_into(">H", volume, header + 28, ngates)
+    with xd.open_datatree(
+        bytes(volume), engine="nexradlevel2", mask_and_scale=mask_and_scale
+    ) as tree:
+        ref, doppler = tree["sweep_0"], tree["sweep_1"]
+        np.testing.assert_array_equal(
+            doppler.range, 125 + 250 * np.arange(len(expected[0]))
+        )
+        expected = np.array(expected)
+        if mask_and_scale:
+            # 0.5 m/s steps, below threshold (0) and range folded (1) are NaN
+            expected = np.where(expected > 1, expected / 2 - 64.5, np.nan)
+        np.testing.assert_array_equal(doppler.VRADH, expected)
+        # the reflectivity has its own number of gates
+        expected = [[-27, -26.5]] * 2 if mask_and_scale else [[12, 13]] * 2
+        np.testing.assert_array_equal(ref.DBZH, expected)
+
+
+def test_msg1_data_pointer_changes():
+    """Each ray is read at its own data pointer (#784)."""
+    volume = bytearray(_msg1_volume((125, 1000), (125, 250)))
+    header = len(volume) - 2432 + 28
+    struct.pack_into(">H", volume, header + 38, 110)
+    volume[header + 110 : header + 113] = bytes((120, 121, 122))
+    with xd.open_datatree(
+        bytes(volume), engine="nexradlevel2", mask_and_scale=False
+    ) as tree:
+        expected = [[0, 1, 117], [120, 121, 122]]
+        np.testing.assert_array_equal(tree["sweep_1"].VRADH, expected)
+
+
 def test_msg1_cut_with_only_its_end_radial():
     # Without its start radial a cut is told by its elevation number (#607).
     grid = (125, 250)

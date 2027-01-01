@@ -970,18 +970,13 @@ class NEXRADLevel2File(NEXRADRecordFile):
                 self.init_record_by_filepos(start, filepos)
             ngates = moments[name]["ngates"]
             word_size = moments[name]["word_size"]
-            data_offset = moments[name]["data_offset"]
             width = {8: 1, 16: 2}[word_size]
             data = []
 
             def read_ray():
-                # MSG_31: each ray has its own offset and number of gates, a missing
-                # block has no gates. MSG_1: all rays as the first one
-                blocks = sweep["blocks"].get(self.record_number)
-                if blocks is None:
-                    offset, size = data_offset, ngates
-                else:
-                    offset, size = blocks.get(name, (0, 0))
+                # each ray has its own offset and number of gates, a missing block
+                # has no gates
+                offset, size = sweep["blocks"][self.record_number].get(name, (0, 0))
                 self.rh.pos += offset
                 ray = self._rh.read(size, width=width).view(f">u{width}")
                 if size < ngates:
@@ -1118,7 +1113,7 @@ class NEXRADLevel2File(NEXRADRecordFile):
                     sweep_intermediate_records = []
                     sweep["record_number"] = self.rh.recnum
                     sweep["filepos"] = self.filepos
-                    # data offset and ngates of the moments of each MSG_31 record
+                    # data offset and ngates of the moments of each record
                     sweep["blocks"] = {}
                     blocks = None
                     sweep["msg_31_header"] = msg_31_header
@@ -1244,45 +1239,61 @@ class NEXRADLevel2File(NEXRADRecordFile):
                                 msg_31_header["nyquist_vel"],
                             ) = RAD_PER_RAY.unpack(buf)
                             break
-                    # position and number of gates of the moments can change from
-                    # radial to radial (ICD 2620002AA, Table XVII-A and XVII-B)
-                    ray_blocks = {}
-                    # rays before the first cut have no moment headers
-                    headers = sweep.get("msg_31_data_header", {})
-                    record = self._rh.record
+                # position and number of gates of the moments can change from radial to
+                # radial (MSG_1: ICD 2620002, Table III, MSG_31: ICD 2620002AA,
+                # Table XVII-A and XVII-B)
+                # rays before the first cut have no moment headers
+                headers = sweep.get("msg_31_data_header", {})
+                record = self._rh.record
+                ray_moments = []
+                if msg_type == 31:
                     for block_pointer in block_pointers:
                         pos = block_pointer + 12 + LEN_MSG_HEADER
                         data_offset = pos + MOMENT_PER_RAY.size
                         if data_offset > len(record):
                             continue
-                        block_type, name, ngates, first_gate, gate_spacing = (
-                            MOMENT_PER_RAY.unpack_from(record, pos)
+                        block_type, name, *gates = MOMENT_PER_RAY.unpack_from(
+                            record, pos
                         )
-                        if block_type != b"D":
-                            continue
-                        name = name.decode("latin1")
-                        header = headers.get(name, {})
-                        if "ngates" not in header:
-                            continue
-                        # a corrupt count, the data would end after the record: no
-                        # block. In the first ray the next rays give the header
-                        nbytes = ngates * header["word_size"] // 8
-                        if data_offset + nbytes > len(record):
-                            if blocks is None:
-                                header["ngates"] = 0
-                            continue
-                        ray_blocks[name] = (data_offset, ngates)
-                        # the range axis is the one of the longest ray, a ray with
-                        # 0 gates can have another first gate (TDWR)
-                        if ngates > header["ngates"]:
-                            header["ngates"] = ngates
-                            header["first_gate"] = first_gate
-                            header["gate_spacing"] = gate_spacing
-                    if headers:
-                        # nearly always as in the last ray, then keep one dict
-                        if ray_blocks != blocks:
-                            blocks = ray_blocks
-                        sweep["blocks"][self.record_number] = blocks
+                        if block_type == b"D":
+                            ray_moments.append(
+                                (name.decode("latin1"), data_offset, *gates)
+                            )
+                else:
+                    for name, (pointer, kind) in MSG_1_MOMENTS.items():
+                        ray_moments.append(
+                            (
+                                name,
+                                msg_31_header[pointer] + 12 + LEN_MSG_HEADER,
+                                msg_31_header[f"{kind}_nbins"],
+                                msg_31_header[f"{kind}_range_first"],
+                                msg_31_header[f"{kind}_range_step"],
+                            )
+                        )
+                ray_blocks = {}
+                for name, data_offset, ngates, first_gate, gate_spacing in ray_moments:
+                    header = headers.get(name, {})
+                    if "ngates" not in header:
+                        continue
+                    # a corrupt count, the data would end after the record: no block.
+                    # In the first ray the next rays give the header
+                    nbytes = ngates * header["word_size"] // 8
+                    if data_offset + nbytes > len(record):
+                        if blocks is None:
+                            header["ngates"] = 0
+                        continue
+                    ray_blocks[name] = (data_offset, ngates)
+                    # the range axis is the one of the longest ray, a ray with 0 gates
+                    # can have another first gate (TDWR)
+                    if ngates > header["ngates"]:
+                        header["ngates"] = ngates
+                        header["first_gate"] = first_gate
+                        header["gate_spacing"] = gate_spacing
+                if headers:
+                    # nearly always as in the last ray, then keep one dict
+                    if ray_blocks != blocks:
+                        blocks = ray_blocks
+                    sweep["blocks"][self.record_number] = blocks
                 sweep_msg_31_header.append(msg_31_header)
                 if status in [2, 4] and current_sweep >= 0:
                     # 2 - end of elevation
@@ -1420,6 +1431,12 @@ MSG_1 = OrderedDict(
     ]
 )
 LEN_MSG_1 = struct.calcsize(_get_fmt_string(MSG_1, byte_order=">"))
+# data pointer of each moment, and the prefix of the fields with its gates
+MSG_1_MOMENTS = {
+    "REF": ("sur_pointer", "sur"),
+    "VEL": ("vel_pointer", "doppler"),
+    "SW": ("width_pointer", "doppler"),
+}
 
 # Table XI Volume Coverage Pattern Data (Message Type 5 & 7)
 # pages 3-51 to 3-54
