@@ -48,6 +48,7 @@ SWEEP_METADATA_VARS = (
     "prt_mode",
     "follow_mode",
     "sweep_fixed_angle",
+    "target_scan_rate",
     "sweep_start_ray_index",
     "sweep_end_ray_index",
 )
@@ -61,6 +62,7 @@ SWEEP_INFO_VARS = (
     "prt_mode",
     "follow_mode",
     "sweep_fixed_angle",
+    "target_scan_rate",
 )
 
 
@@ -501,6 +503,11 @@ def _collect_sweep_metadata(dtree):
     sweep_groups = _sweep_group_names(dtree)
 
     for var_name in SWEEP_INFO_VARS:
+        # optional in CfRadial, left out if no sweep has it
+        if var_name == "target_scan_rate" and not any(
+            var_name in dtree[group] for group in sweep_groups
+        ):
+            continue
         values = [
             (
                 np.asarray([_first_valid_scalar(dtree[group][var_name])])

@@ -547,6 +547,7 @@ def test_cfradial2_repeated_roundtrip_is_stable(
                 "prt_ratio",
                 "pulse_width",
                 "scan_rate",
+                "target_scan_rate",
                 "unambiguous_range",
             },
         ),
@@ -555,7 +556,7 @@ def test_cfradial2_repeated_roundtrip_is_stable(
         (
             "nexradlevel2",
             "nexradlevel2_file",
-            {"nyquist_velocity", "unambiguous_range"},
+            {"nyquist_velocity", "target_scan_rate", "unambiguous_range"},
         ),
         ("hpl", "hpl_file2", {"antenna_transition"}),
         pytest.param(
@@ -595,8 +596,9 @@ def test_to_cfradial2_keeps_optional_sweep_metadata(
         assert names == set(expected) & xd.model.optional_sweep_metadata_vars
         assert names == set(actual) & xd.model.optional_sweep_metadata_vars
         for name in names:
-            # the only one here that CfRadial2 defines per sweep
-            dims = () if name == "rays_angle_resolution" else actual["time"].dims
+            # the only ones here that CfRadial2 defines per sweep
+            per_sweep = name in {"rays_angle_resolution", "target_scan_rate"}
+            dims = () if per_sweep else actual["time"].dims
             assert actual[name].dims == dims
             assert actual[name].dtype == expected[name].dtype
             assert actual[name].attrs == expected[name].attrs
