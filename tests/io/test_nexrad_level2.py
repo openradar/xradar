@@ -268,7 +268,7 @@ def test_native_range_groups_after_selective_read():
         _ = nex.data_header
         nex.get_sweep(0, ["VEL"])
         nex.get_data(0, "VEL")
-        expected = {0: {0: ["REF"], 1: ["VEL"]}}
+        expected = {0: {0: ["REF"], 1: ["VEL", "SW "]}}
         assert nex.range_groups() == expected
         assert list(nex.data[0]["sweep_data"]) == ["VEL"]
         nex.get_sweep(0)
@@ -1606,6 +1606,49 @@ def test_nexradlevel2_msg1_nyquist_unambiguous_range(nexradlevel2_msg1_file, clo
         assert dtree[group].attrs["nexrad_elevation_number"] == 10
 
 
+@pytest.mark.parametrize("doppler_resolution", [2, 4])
+def test_msg1_spectrum_width(doppler_resolution):
+    # Width is in 0.5 m/s steps, whatever the velocity resolution (#609).
+    # ICD 2620002, Table III-E: width = code / 2 - 64.5
+    volume = _msg1_volume((125, 250), (125, 250)).replace(
+        struct.pack(">5H", 100, 102, 105, 2, 31),
+        struct.pack(">5H", 100, 102, 105, doppler_resolution, 31),
+    )
+    # the second ray has its width one byte later, as after one more velocity gate
+    volume = bytearray(volume)
+    record = len(volume) - 2432 + 28
+    struct.pack_into(">H", volume, record + 40, 106)
+    volume[record + 105 : record + 109] = bytes((0, 129, 132, 140))
+    with xd.open_datatree(bytes(volume), engine="nexradlevel2") as tree:
+        ds = tree["sweep_0"].dataset
+        assert "VRADH" in ds
+        np.testing.assert_array_equal(ds.WRADH, [[0.0, 1.5, 5.5]] * 2)
+
+
+@pytest.mark.parametrize("pointer", [0, 2402, 2500])
+def test_msg1_bad_width_pointer(pointer):
+    # 0 is no data (ICD 2620002AA, Table III, note 8), 2402 and 2500 end past the record
+    volume = bytearray(_msg1_volume((125, 250), (125, 250)))
+    header = len(volume) - 2432 + 28
+    struct.pack_into(">H", volume, header + 40, pointer)
+    # the ray time is at position 0 of the header, no width codes 0
+    struct.pack_into(">I", volume, header, 0x05050505)
+    with xd.open_datatree(bytes(volume), engine="nexradlevel2") as tree:
+        np.testing.assert_array_equal(
+            tree["sweep_0"].dataset.WRADH, [[0.0, 1.5, 5.5], [np.nan] * 3]
+        )
+
+
+def test_nexradlevel2_msg1_file_spectrum_width(nexradlevel2_msg1_file, closing):
+    dtree = closing(
+        xd.open_datatree(nexradlevel2_msg1_file, sweep=[0, 1], engine="nexradlevel2")
+    )
+    assert "WRADH" not in dtree["sweep_0"]  # surveillance cut
+    ds = dtree["sweep_1"].dataset
+    assert ds.WRADH.shape == ds.VRADH.shape
+    assert 0 <= ds.WRADH.min() and ds.WRADH.max() <= 63
+
+
 def test_nexradlevel2_msg1_sector_prf(nexradlevel2_msg1_file):
     """Each ray gets the values of its own MSG_1 header (ICD 2620002, Table III)."""
     volume = bytearray(Path(nexradlevel2_msg1_file).read_bytes())
@@ -1653,6 +1696,8 @@ def test_nexradlevel2_mask_special_codes(nexradlevel2_file, moment):
     )
     # decoded special code values do not show up as data
     assert float(ds.min()) > offset + scale
+    if moment == "WRADH":  # a width is never negative
+        assert float(ds.min()) >= 0
 
 
 def test_nexradlevel2_mask_special_codes_dual_pol(nexradlevel2_file):
