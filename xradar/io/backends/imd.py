@@ -60,6 +60,7 @@ from xarray.backends.store import StoreBackendEntrypoint
 from ... import util
 from ...model import (
     georeferencing_correction_subgroup,
+    get_frequency_attrs,
     moment_attrs,
     radar_parameters_subgroup,
     sweep_vars_mapping,
@@ -338,11 +339,7 @@ def _conform_imd_sweep(ds, ray_dim="auto", site_as_coords=True):
                 frequency=xr.DataArray(
                     np.array([freq_hz], dtype="float32"),
                     dims=("frequency",),
-                    attrs={
-                        "units": "s-1",
-                        "standard_name": "radiation_frequency",
-                        "long_name": "Radiation frequency",
-                    },
+                    attrs=get_frequency_attrs(),
                 )
             )
         ds = ds.drop_vars("waveLength")

@@ -1810,7 +1810,8 @@ def test_open_nexradlevel2_datatree(file_fixture, request):
     for i, grp in enumerate(dtree.match("sweep_*")):
         print(i)
         ds = dtree[grp].dataset
-        assert dict(ds.sizes) == {"azimuth": azimuths[i], "range": ranges[i]}
+        sizes = {"azimuth": azimuths[i], "range": ranges[i], "frequency": 1}
+        assert dict(ds.sizes) == sizes
         assert set(ds.data_vars) & (
             sweep_dataset_vars | non_standard_sweep_dataset_vars
         ) == set(moments[i])
@@ -1822,6 +1823,7 @@ def test_open_nexradlevel2_datatree(file_fixture, request):
             "elevation",
             "time",
             "range",
+            "frequency",
         }
         assert np.round(ds.elevation.mean().values.item(), 1) == elevations[i]
         assert ds.sweep_number.values == int(grp[6:])

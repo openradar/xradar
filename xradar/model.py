@@ -29,6 +29,7 @@ Code ported from wradlib.
 __all__ = [
     "create_sweep_dataset",
     "get_azimuth_attrs",
+    "get_frequency_attrs",
     "get_latitude_attrs",
     "get_longitude_attrs",
     "get_altitude_attrs",
@@ -838,6 +839,15 @@ def _cf_moment_attrs(moment):
     the virtual parsers."""
     mapping = sweep_vars_mapping.get(moment) or {}
     return {key: mapping[key] for key in moment_attrs if key in mapping}
+
+
+def get_frequency_attrs():
+    """Attributes of the ``frequency`` coordinate of a sweep."""
+    return {
+        "standard_name": "radiation_frequency",
+        "long_name": "Radiation frequency",
+        "units": "s-1",
+    }
 
 
 def get_unambiguous_range_attrs(units="meters"):

@@ -77,7 +77,12 @@ def test_to_cfradial1_with_different_range_shapes(nexradlevel2_bzfile):
             "sweep_mode" in ds_cf1.variables
         ), "Missing sweep_mode in converted dataset"
         assert ds_cf1.attrs["version"] == "1.4", "Incorrect CfRadial version"
-        assert ds_cf1.sizes.mapping == {"time": 5400, "range": 1832, "sweep": 11}
+        assert ds_cf1.sizes.mapping == {
+            "time": 5400,
+            "range": 1832,
+            "sweep": 11,
+            "frequency": 1,
+        }
 
         # Call the conversion back to CfRadial2
         dtree_cf2 = xd.transform.to_cfradial2(ds_cf1)
