@@ -280,7 +280,10 @@ def _jittered_sweep(azimuth, range_start, ngates=6, res=250.0):
         coords={
             "azimuth": ("azimuth", np.array(azimuth, dtype="float32")),
             "elevation": ("azimuth", np.full(4, 0.5, dtype="float32")),
-            "time": ("azimuth", np.datetime64("2024-01-01", "s") + np.arange(4)),
+            "time": (
+                "azimuth",
+                np.datetime64("2024-01-01", "s") + np.arange(4, dtype="m8[s]"),
+            ),
             "range": ("range", rng, {"units": "meters"}),
         },
     )
