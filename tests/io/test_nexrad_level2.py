@@ -324,17 +324,44 @@ def test_msg1_gates_change(ray, ngates, expected, mask_and_scale):
         np.testing.assert_array_equal(ref.DBZH, expected)
 
 
-def test_msg1_data_pointer_changes():
-    """Each ray is read at its own data pointer (#784)."""
+@pytest.mark.parametrize(
+    "group, name, field, first_ray",
+    [
+        ("sweep_0", "DBZH", 36, [12, 13]),
+        ("sweep_1", "VRADH", 38, [0, 1, 117]),
+    ],
+)
+@pytest.mark.parametrize(
+    "pointer, second_ray",
+    [
+        (110, [120, 121, 122]),
+        # inside the header, no data
+        (0, [0, 0, 0]),
+        (99, [0, 0, 0]),
+    ],
+)
+def test_msg1_data_pointer_changes(group, name, field, first_ray, pointer, second_ray):
+    """Each ray of each moment is read at its own data pointer (#784)."""
     volume = bytearray(_msg1_volume((125, 1000), (125, 250)))
     header = len(volume) - 2432 + 28
-    struct.pack_into(">H", volume, header + 38, 110)
+    struct.pack_into(">H", volume, header + field, pointer)
     volume[header + 110 : header + 113] = bytes((120, 121, 122))
     with xd.open_datatree(
         bytes(volume), engine="nexradlevel2", mask_and_scale=False
     ) as tree:
-        expected = [[0, 1, 117], [120, 121, 122]]
-        np.testing.assert_array_equal(tree["sweep_1"].VRADH, expected)
+        expected = [first_ray, second_ray[: len(first_ray)]]
+        np.testing.assert_array_equal(tree[group][name], expected)
+
+
+def test_msg1_reflectivity_gates_change():
+    """The reflectivity of each ray is read with its own number of gates (#784)."""
+    volume = bytearray(_msg1_volume((125, 1000), (125, 250)))
+    struct.pack_into(">H", volume, len(volume) - 2432 + 28 + 26, 1)
+    with xd.open_datatree(
+        bytes(volume), engine="nexradlevel2", mask_and_scale=False
+    ) as tree:
+        np.testing.assert_array_equal(tree["sweep_0"].DBZH, [[12, 13], [12, 0]])
+        np.testing.assert_array_equal(tree["sweep_1"].VRADH, [[0, 1, 117]] * 2)
 
 
 def test_msg1_cut_with_only_its_end_radial():

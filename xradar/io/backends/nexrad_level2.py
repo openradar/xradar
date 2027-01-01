@@ -1149,18 +1149,12 @@ class NEXRADLevel2File(NEXRADRecordFile):
                                 self._rawdata,
                                 byte_order=">",
                             )
-                            if dheader["block_type"] == "D":
-                                block_header[dheader["data_name"]][
-                                    "data_offset"
-                                ] = self.rh.pos
 
                         sweep["msg_31_data_header"] = block_header
                         _msg_31_data_header.append(sweep)
                     # former message 1 data
                     elif msg_type == 1:
                         # creating block_pointers
-                        # data_offset is from start of message so need to
-                        # add LEN_MSG_HEADER + 12
                         block_pointers = {
                             "REF": dict(
                                 ngates=msg_31_header["sur_nbins"],
@@ -1169,9 +1163,6 @@ class NEXRADLevel2File(NEXRADRecordFile):
                                 word_size=8,
                                 scale=2.0,
                                 offset=66.0,
-                                data_offset=(
-                                    msg_31_header["sur_pointer"] + LEN_MSG_HEADER + 12
-                                ),
                             ),
                             "VEL": dict(
                                 ngates=msg_31_header["doppler_nbins"],
@@ -1182,9 +1173,6 @@ class NEXRADLevel2File(NEXRADRecordFile):
                                     msg_31_header["doppler_resolution"]
                                 ],
                                 offset=129.0,
-                                data_offset=(
-                                    msg_31_header["vel_pointer"] + LEN_MSG_HEADER + 12
-                                ),
                             ),
                             "SW": dict(
                                 ngates=msg_31_header["doppler_nbins"],
@@ -1193,9 +1181,6 @@ class NEXRADLevel2File(NEXRADRecordFile):
                                 word_size=8,
                                 scale=2.0,
                                 offset=192.0,
-                                data_offset=(
-                                    msg_31_header["width_pointer"] + LEN_MSG_HEADER + 12
-                                ),
                             ),
                         }
                         block_header = {}
@@ -1261,6 +1246,9 @@ class NEXRADLevel2File(NEXRADRecordFile):
                             )
                 else:
                     for name, (pointer, kind) in MSG_1_MOMENTS.items():
+                        # inside the header: no data, the pointer is 0 without gates
+                        if msg_31_header[pointer] < LEN_MSG_1:
+                            continue
                         ray_moments.append(
                             (
                                 name,
