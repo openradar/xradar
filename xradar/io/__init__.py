@@ -35,6 +35,7 @@ from .backends.nexrad_level2 import NexradLevel2BackendEntrypoint, _is_chunk_pat
 from .backends.odim import OdimBackendEntrypoint
 from .backends.rainbow import RainbowBackendEntrypoint
 from .backends.uf import UFBackendEntrypoint
+from .backends.windcube import WindCubeBackendEntrypoint
 from .export import *  # noqa
 
 #: Registry mapping engine names to backend classes that support groups.
@@ -52,6 +53,7 @@ _ENGINE_REGISTRY = {
     "metek": MRRBackendEntrypoint,
     "uf": UFBackendEntrypoint,
     "imd": IMDBackendEntrypoint,
+    "windcube": WindCubeBackendEntrypoint,
 }
 
 
