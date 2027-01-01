@@ -324,15 +324,16 @@ def test_msg1_gates_change(ray, ngates, expected, mask_and_scale):
         np.testing.assert_array_equal(ref.DBZH, expected)
 
 
+@pytest.mark.parametrize("ray", [0, 1])
 @pytest.mark.parametrize(
-    "group, name, field, first_ray",
+    "group, name, field, gates",
     [
         ("sweep_0", "DBZH", 36, [12, 13]),
         ("sweep_1", "VRADH", 38, [0, 1, 117]),
     ],
 )
 @pytest.mark.parametrize(
-    "pointer, second_ray",
+    "pointer, edited",
     [
         (110, [120, 121, 122]),
         # inside the header, no data
@@ -340,16 +341,20 @@ def test_msg1_gates_change(ray, ngates, expected, mask_and_scale):
         (99, [0, 0, 0]),
     ],
 )
-def test_msg1_data_pointer_changes(group, name, field, first_ray, pointer, second_ray):
+def test_msg1_data_pointer_changes(ray, group, name, field, gates, pointer, edited):
     """Each ray of each moment is read at its own data pointer (#784)."""
     volume = bytearray(_msg1_volume((125, 1000), (125, 250)))
-    header = len(volume) - 2432 + 28
+    header = len(volume) - (2 - ray) * 2432 + 28
     struct.pack_into(">H", volume, header + field, pointer)
     volume[header + 110 : header + 113] = bytes((120, 121, 122))
+    if pointer < 100:
+        # the number of gates of a ray without data does not set the range axis
+        struct.pack_into(">H", volume, header + field - 10, 200)
     with xd.open_datatree(
         bytes(volume), engine="nexradlevel2", mask_and_scale=False
     ) as tree:
-        expected = [first_ray, second_ray[: len(first_ray)]]
+        expected = [gates, gates]
+        expected[ray] = edited[: len(gates)]
         np.testing.assert_array_equal(tree[group][name], expected)
 
 

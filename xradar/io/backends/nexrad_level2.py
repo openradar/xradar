@@ -1246,9 +1246,6 @@ class NEXRADLevel2File(NEXRADRecordFile):
                             )
                 else:
                     for name, (pointer, kind) in MSG_1_MOMENTS.items():
-                        # inside the header: no data, the pointer is 0 without gates
-                        if msg_31_header[pointer] < LEN_MSG_1:
-                            continue
                         ray_moments.append(
                             (
                                 name,
@@ -1263,10 +1260,14 @@ class NEXRADLevel2File(NEXRADRecordFile):
                     header = headers.get(name, {})
                     if "ngates" not in header:
                         continue
-                    # a corrupt count, the data would end after the record: no block.
-                    # In the first ray the next rays give the header
+                    # a corrupt pointer or count, the data would start in the message
+                    # header or end after the record: no block. In the first ray the
+                    # next rays give the header
                     nbytes = ngates * header["word_size"] // 8
-                    if data_offset + nbytes > len(record):
+                    if (
+                        data_offset < 12 + LEN_MSG_HEADER + msg_len
+                        or data_offset + nbytes > len(record)
+                    ):
                         if blocks is None:
                             header["ngates"] = 0
                         continue
