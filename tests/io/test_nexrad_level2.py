@@ -35,6 +35,12 @@ from xradar.io.backends.nexrad_level2 import (
 )
 
 
+def _ldm(messages, sign=1):
+    """LDM record: size, then the compressed messages (ICD 2620010J, 7.3.4)."""
+    packed = bz2.compress(messages)
+    return struct.pack(">i", sign * len(packed)) + packed
+
+
 def _msg1_volume(ref_grid, doppler_grid, elevation_number=1, numbers=(1, 2)):
     """Two uncompressed Message 1 rays (ICD 2620002, Table III)."""
     volume = bytearray(b"ARCHIVE2.001" + struct.pack(">II4s", 18000, 0, b"TEST"))
@@ -338,6 +344,45 @@ def test_msg1_missing_start_radial(nexradlevel2_msg1_file):
     for tree in (dropped, padded, selected):
         for name in set(tree.children) - {"sweep_1"}:
             xarray.testing.assert_identical(tree[name].dataset, expected[name])
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_end_of_volume(compressed):
+    # The last radial has status 4 (ICD 2620002AA, Table III-C), also as bad data.
+    volume = bytearray(_msg1_volume((125, 250), (125, 250)))
+    for status, expected in ((4, True), (0x84, True), (2, False), (1, False)):
+        struct.pack_into(">H", volume, len(volume) - 2432 + 28 + 12, status)
+        data = bytes(volume)
+        if compressed:
+            data = data[:24] + _ldm(data[24:-4864]) + _ldm(data[-4864:], sign=-1)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message="The file is truncated")
+            with xd.open_datatree(
+                data, engine="nexradlevel2", incomplete_sweep="pad"
+            ) as tree:
+                assert tree.attrs["end_of_volume"] is expected
+
+
+def test_end_of_volume_without_sweeps():
+    # The only cut lost a radial and is dropped, its last radial ends the volume.
+    volume = _msg1_volume((125, 250), (125, 250), numbers=(1, 3))
+    with pytest.warns(UserWarning, match="No sweeps are returned"):
+        tree = xd.open_datatree(volume, engine="nexradlevel2")
+    assert dict(tree.attrs) == {"actual_elevation_cuts": 1, "end_of_volume": True}
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("lost", [1, 20])
+def test_truncated_ldm_record_warns(sign, lost):
+    volume = _msg1_volume((125, 250), (125, 250))
+    data = volume[:24] + _ldm(volume[24:-4864]) + _ldm(volume[-4864:])
+    data += _ldm(_msg1_volume((125, 250), (125, 250), 2)[-4864:], sign)[:-lost]
+    with pytest.warns(UserWarning, match="The file is truncated") as record:
+        xd.open_datatree(data, engine="nexradlevel2").close()
+    assert sum("truncated" in str(w.message) for w in record) == 1
+    assert record[0].filename == __file__
+    with pytest.warns(UserWarning, match="The file is truncated"):
+        open_dataset(data, engine="nexradlevel2", group="sweep_0").close()
 
 
 @pytest.mark.parametrize(
@@ -3065,7 +3110,9 @@ class TestIncompleteSweepParameter:
         mock_nex.msg_31_data_header = [MagicMock(), MagicMock()]
         mock_nex.incomplete_sweeps = {0, 1}
         mock_nex.data = {0: {}, 1: {}}
-        mock_nex.msg_31_header = [[{"elevation_number": n}] for n in (1, 2)]
+        mock_nex.msg_31_header = [
+            [{"elevation_number": n, "radial_status": 1}] for n in (1, 2)
+        ]
         mock_nex.__enter__ = MagicMock(return_value=mock_nex)
         mock_nex.__exit__ = MagicMock(return_value=False)
 
@@ -3081,7 +3128,10 @@ class TestIncompleteSweepParameter:
                     incomplete_sweep="drop",
                 )
                 assert len(dtree.children) == 0
-                assert dict(dtree.attrs) == {"actual_elevation_cuts": 2}
+                assert dict(dtree.attrs) == {
+                    "actual_elevation_cuts": 2,
+                    "end_of_volume": False,
+                }
                 all_incomplete_warnings = [
                     x for x in w if "All sweeps are incomplete" in str(x.message)
                 ]
@@ -3834,6 +3884,12 @@ class TestRealChunkFiles:
         assert "DBZH" in dtree["sweep_0"].data_vars
         assert dtree.attrs["scan_name"].startswith("VCP-")
         assert dtree["volume_number"] == 901
+        assert dtree.attrs["end_of_volume"] is True
+        # the last chunk has the end of the volume
+        dtree = open_nexradlevel2_datatree(
+            chunk_bytes[:-1], reindex_angle=False, incomplete_sweep="pad"
+        )
+        assert dtree.attrs["end_of_volume"] is False
 
     def test_partial_chunks_drop_mode(self, nexrad_chunks_klot):
         """Partial chunks with drop mode have fewer sweeps than full volume."""
@@ -4258,7 +4314,7 @@ class TestRealChunkFiles:
                 chunk_bytes, engine="nexradlevel2", incomplete_sweep=incomplete_sweep
             )
         assert not dtree.children
-        assert dict(dtree.attrs) == {"actual_elevation_cuts": 0}
+        assert dict(dtree.attrs) == {"actual_elevation_cuts": 0, "end_of_volume": False}
 
         path = nexrad_chunks_klot[0]
         with _assert_file_closed(path):
@@ -4284,7 +4340,7 @@ class TestRealChunkFiles:
                     chunk_bytes, engine="nexradlevel2", incomplete_sweep="drop"
                 )
         assert not dtree.children
-        assert dict(dtree.attrs) == {"actual_elevation_cuts": 1}
+        assert dict(dtree.attrs) == {"actual_elevation_cuts": 1, "end_of_volume": False}
 
     def test_early_stream_few_chunks(self, nexrad_chunks_klot):
         """Only 5 chunks with pad mode still produce data."""
