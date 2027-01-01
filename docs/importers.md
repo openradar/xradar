@@ -79,7 +79,9 @@ dtree = xd.open_datatree(filename, sweep=4, optional_groups=True)
 ### Transmitter frequency
 
 NEXRAD Level II sweeps have the transmitter frequency in Hz as ``frequency`` coordinate
-if the file has the adaptation data (Message 18).
+if the file has the adaptation data (Message 18). The frequency of a radar can change
+over the years. To stack sweeps of several volumes, drop the coordinate first, e.g. with
+``drop_vars("frequency")``, because xarray aligns on it.
 
 ### Nyquist velocity and unambiguous range
 

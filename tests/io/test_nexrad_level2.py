@@ -1980,7 +1980,14 @@ def test_nexradlevel2_radar_parameters(nexradlevel2_file, closing):
     assert set(params.data_vars) == {"radar_antenna_gain_h", "radar_beam_width_h"}
     np.testing.assert_allclose(params.radar_antenna_gain_h, 44.7, rtol=1e-6)
     np.testing.assert_allclose(params.radar_beam_width_h, 0.95, rtol=1e-6)
+    assert params.radar_antenna_gain_h.units == "dB"
     assert params.radar_beam_width_h.units == "degrees"
+    names = {"radar_antenna_gain_h", "radar_beam_width_h"}
+    assert not names & set(dtree.attrs)
+    # one sweep has them as attributes, as in the other readers
+    with open_dataset(nexradlevel2_file, engine="nexradlevel2", group="sweep_1") as ds:
+        np.testing.assert_allclose(ds.attrs["radar_antenna_gain_h"], 44.7, rtol=1e-6)
+        np.testing.assert_allclose(ds.attrs["radar_beam_width_h"], 0.95, rtol=1e-6)
 
 
 def test_nexradlevel2_no_beam_width(nexradlevel2_ldm_stride_file, closing):
@@ -2007,6 +2014,7 @@ def test_nexradlevel2_frequency(nexradlevel2_file, tmp_path, closing):
         assert frequency.dims == ("frequency",)
         np.testing.assert_allclose(frequency, [2.74e9])
         assert frequency.attrs["units"] == "s-1"
+        assert frequency.attrs["standard_name"] == "radiation_frequency"
         # the moments do not get the dimension
         assert dtree[name]["DBZH"].dims == ("azimuth", "range")
     for fmt in ("cfradial1", "cfradial2"):
@@ -2016,15 +2024,84 @@ def test_nexradlevel2_frequency(nexradlevel2_file, tmp_path, closing):
         np.testing.assert_allclose(result["sweep_1"]["frequency"], [2.74e9])
 
 
-@pytest.mark.parametrize("mhz", [0, 2699, 3001])
-def test_nexradlevel2_frequency_out_of_range(nexrad_chunks_klot, mhz):
+@pytest.mark.parametrize(
+    "position, fmt, value, name, expected",
+    [
+        (1092, ">I", 0, "frequency", None),
+        (1092, ">I", 2699, "frequency", None),
+        (1092, ">I", 2700, "frequency", 2.7e9),
+        (1092, ">I", 3000, "frequency", 3.0e9),
+        (1092, ">I", 3001, "frequency", None),
+        (1132, ">f", 0.95, "radar_beam_width_h", 0.95),
+        (1132, ">f", 10.5, "radar_beam_width_h", None),
+        (1132, ">f", np.nan, "radar_beam_width_h", None),
+        (1136, ">f", 29.0, "radar_antenna_gain_h", None),
+        (1136, ">f", 61.0, "radar_antenna_gain_h", None),
+    ],
+)
+def test_nexradlevel2_msg_18_ranges(
+    nexrad_chunks_klot, position, fmt, value, name, expected
+):
+    """Values of Message 18 outside their range are left out (ICD Table XV)."""
+
     def edit(slot):
         if struct.unpack_from(">H", slot, 26)[0] == 1:
-            struct.pack_into(">I", slot, 28 + 1092, mhz)
+            struct.pack_into(fmt, slot, 28 + position, value)
 
     volume = _patch_message(nexrad_chunks_klot[:7], 18, edit)
     ds = open_dataset(volume, engine="nexradlevel2", group="sweep_0")
+    values = {**ds.attrs, **{k: v.item() for k, v in ds.coords.items() if v.size == 1}}
+    if expected is None:
+        assert name not in values
+    else:
+        np.testing.assert_allclose(values[name], expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "segment, offset, value",
+    [
+        (2, 12, 1300),  # size of the segment: more than a record
+        (2, 12, 4),  # size of the segment: less than its header
+        (1, 24, 1),  # number of segments: the message is too short
+    ],
+)
+def test_nexradlevel2_msg_18_corrupt(nexrad_chunks_klot, segment, offset, value):
+    """A corrupt message is not read, the volume opens without its values."""
+
+    def edit(slot):
+        if struct.unpack_from(">H", slot, 26)[0] == segment:
+            struct.pack_into(">H", slot, offset, value)
+
+    volume = _patch_message(nexrad_chunks_klot[:7], 18, edit)
+    with NEXRADLevel2File(volume, loaddata=False) as nex:
+        assert nex.msg_18 is False
+    ds = open_dataset(volume, engine="nexradlevel2", group="sweep_0")
     assert "frequency" not in ds.coords
+
+
+def test_nexradlevel2_get_message_selection():
+    """An incomplete message is skipped, and one after the metadata record."""
+
+    class File:
+        rh = _rh = SimpleNamespace(pos=0)
+
+        def init_record(self, number):
+            self._rh = self.rh = SimpleNamespace(
+                pos=0, read=lambda size, width: bytes([number]) * size
+            )
+
+    def header(number, segment, date=1):
+        return dict(
+            record_number=number, seg_num=segment, segments=2, date=date, size=9
+        )
+
+    file = File()
+    # the first message lost its second segment
+    file.meta_header = {"msg_18": [header(n, s) for n, s in ((1, 1), (2, 1), (3, 2))]}
+    assert NEXRADLevel2File.get_message(file, 18) == b"\x02\x02\x03\x03"
+    file.meta_header = {"msg_18": [header(133, 1), header(134, 2)]}
+    assert NEXRADLevel2File.get_message(file, 18) is None
+    assert NEXRADLevel2File.get_message(file, 2) is None
 
 
 def test_nexradlevel2_calibration_in_dataset_attrs(nexradlevel2_file):

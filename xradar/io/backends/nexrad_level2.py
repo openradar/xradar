@@ -966,8 +966,9 @@ class NEXRADLevel2File(NEXRADRecordFile):
         """
         parts = []
         for header in self.meta_header.get(f"msg_{mtype}", []):
-            # archives of 2005 have empty messages, without a date
-            if header["date"] == 0:
+            # archives of 2005 have empty messages, without a date; a message after
+            # the metadata record cannot be addressed by its record number
+            if header["date"] == 0 or header["record_number"] >= METADATA_RECORDS:
                 continue
             if header["seg_num"] == 1:
                 parts = []
@@ -1974,6 +1975,13 @@ DATA_BLOCK_TYPE_IDENTIFIER = OrderedDict(
 )
 
 
+#: ``units`` of the values of ``/radar_parameters``
+_RADAR_PARAMETERS_UNITS = {
+    "radar_antenna_gain_h": "dB",
+    "radar_beam_width_h": "degrees",
+}
+
+
 def _msg_18_value(msg_18, name, low, high):
     """Value of the adaptation data, None outside the range from low to high.
 
@@ -1981,20 +1989,6 @@ def _msg_18_value(msg_18, name, low, high):
     """
     value = msg_18[name] if msg_18 else None
     return value if value is not None and low <= value <= high else None
-
-
-def _radar_parameters_from_msg_18(msg_18):
-    """Antenna gain and beam width for ``/radar_parameters`` (ICD Table XV)."""
-    # one value for the antenna, given for the horizontal channel
-    variables = {}
-    for name, field, low, high, units in (
-        ("radar_antenna_gain_h", "antenna_gain", 30.0, 60.0, "dB"),
-        ("radar_beam_width_h", "beamwidth", 0.1, 10.0, "degrees"),
-    ):
-        value = _msg_18_value(msg_18, field, low, high)
-        if value is not None:
-            variables[name] = xr.Variable((), float(value), {"units": units})
-    return variables
 
 
 class NexradLevel2ArrayWrapper(BackendArray):
@@ -2327,6 +2321,24 @@ class NexradLevel2Store(_ManagedStoreMixin, AbstractDataStore):
             }.items()
         )
 
+    def get_radar_parameters(self):
+        """Antenna gain (dB) and beam width (degrees) of the adaptation data (Message
+        18, ICD 2620002AA Table XV), with their xradar names.
+
+        The message has one value of each for the antenna, they are given for the
+        horizontal channel. Values outside a plausible range are left out: the field
+        of the beam width is a spare in the current ICD, with 0 in recent files.
+        """
+        parameters = {}
+        for name, field, low, high in (
+            ("radar_antenna_gain_h", "antenna_gain", 30.0, 60.0),
+            ("radar_beam_width_h", "beamwidth", 0.1, 10.0),
+        ):
+            value = _msg_18_value(self.root.msg_18, field, low, high)
+            if value is not None:
+                parameters[name] = float(value)
+        return FrozenDict(parameters)
+
     def get_calibration_parameters(self):
         """Radar calibration values of the sweep, with CfRadial 2.1 names (Section 7.3).
 
@@ -2522,6 +2534,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
 
         # assign geo-coords
         ds = _apply_site_as_coords(ds, site_as_coords)
+        ds.attrs.update(store.get_radar_parameters())
         ds.attrs.update(store.get_calibration_parameters())
 
         # ensure close works
@@ -2585,9 +2598,6 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
                 {rays[0]["elevation_number"] for rays in nex.msg_31_header}
             )
             elev_data = nex.msg_5.get("elevation_data", []) if nex.msg_5 else []
-            radar_parameters = (
-                _radar_parameters_from_msg_18(nex.msg_18) if optional_groups else {}
-            )
             # nominal azimuth spacing of the incomplete sweeps, used for
             # padding; msg_31_header is compacted past interior gaps:
             # label -> position
@@ -2662,16 +2672,20 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
             return {"/": xr.Dataset(attrs={"actual_elevation_cuts": act_sweeps})}
 
         ls_ds = list(sweep_dict.values())
-        # the calibration values come as attributes of the sweeps; the root
-        # takes all attributes of the first sweep, so they are taken out first
-        # (the group is only built, with its warning, for optional_groups)
+        # the radar parameters and calibration values come as attributes of the
+        # sweeps; the root takes all attributes of the first sweep, so they are
+        # taken out first (the calibration group is only built, with its warning,
+        # for optional_groups)
+        radar_parameters = _get_subgroup(
+            ls_ds, radar_parameters_subgroup, attrs=True, units=_RADAR_PARAMETERS_UNITS
+        ).drop_vars(_STATION_VARS, errors="ignore")
         calibration = (
             _get_radar_calibration(ls_ds, radar_calibration_subgroup)
             if optional_groups
             else None
         )
         for ds in ls_ds:
-            for name in radar_calibration_subgroup:
+            for name in [*radar_parameters_subgroup, *radar_calibration_subgroup]:
                 ds.attrs.pop(name, None)
         ls_ds_with_root = [xr.Dataset()] + list(ls_ds)
         root, ls_ds_with_root = _assign_root(ls_ds_with_root)
@@ -2684,9 +2698,7 @@ class NexradLevel2BackendEntrypoint(BackendEntrypoint):
             "/": root,
         }
         if optional_groups:
-            groups_dict["/radar_parameters"] = _get_subgroup(
-                ls_ds_with_root, radar_parameters_subgroup
-            ).assign(radar_parameters)
+            groups_dict["/radar_parameters"] = radar_parameters
             groups_dict["/georeferencing_correction"] = _get_subgroup(
                 ls_ds_with_root, georeferencing_correction_subgroup
             )
@@ -3019,6 +3031,7 @@ def open_sweeps_as_dict(
 
             # assign geo-coords
             group_ds = _apply_site_as_coords(group_ds, site_as_coords)
+            group_ds.attrs.update(store.get_radar_parameters())
             group_ds.attrs.update(store.get_calibration_parameters())
 
             # ensure close works: the steps above build new datasets, and
