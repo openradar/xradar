@@ -71,14 +71,16 @@ from .common import (
 )
 
 
-def _decode_string_variables(ds):
+def _decode_string_variables(ds, keep_raw=False):
     """Decode all byte string variables of ``ds`` in place.
 
-    The char arrays of a CfRadial1 file are read as bytes. The dataset is
-    changed in place, so that it keeps its ``close``.
+    The char arrays of a CfRadial1 or CfRadial2 file are read as bytes. The
+    dataset is changed in place, so that it keeps its ``close``. ``keep_raw``
+    leaves the char arrays which xarray did not concatenate.
     """
     for name, var in list(ds.variables.items()):
-        if var.dtype.kind != "S":
+        raw = var.dtype.itemsize == 1 and "char_dim_name" not in var.encoding
+        if var.dtype.kind != "S" or (keep_raw and raw):
             continue
         values = np.char.rstrip(np.char.decode(var.values, "utf-8", "replace"))
         # the char dimension of the file belongs to the unstripped strings
@@ -435,8 +437,14 @@ def _cfradial1_groups(
     fix_second_angle,
 ):
     """Split the CfRadial1 dataset ``ds`` into the CfRadial2 groups dict."""
+    # the root lists the returned sweeps, sweep_0, sweep_1, ... in file order
+    indices = [i for i in range(ds.sizes["sweep"]) if f"sweep_{i}" in sweeps]
+    root = ds
+    if len(indices) < ds.sizes["sweep"]:
+        root = ds.isel(sweep=indices)
+        root["sweep_number"] = root.sweep_number.copy(data=np.arange(len(indices)))
     groups_dict = {
-        "/": _get_required_root_dataset(ds, optional=optional),
+        "/": _get_required_root_dataset(root, optional=optional),
     }
     if optional_groups:
         groups_dict["/radar_parameters"] = _get_subgroup(ds, radar_parameters_subgroup)

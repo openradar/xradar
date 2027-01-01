@@ -828,6 +828,18 @@ def get_nyquist_velocity_attrs(units="m s-1"):
     return nyquist_attrs
 
 
+#: The per-moment ``coordinates`` attribute every reader writes.
+MOMENT_COORDINATES = "elevation azimuth range latitude longitude altitude time"
+
+
+def _cf_moment_attrs(moment):
+    """CF attrs of a known moment, in the fixed order of ``moment_attrs``;
+    ``{}`` for a name the model does not know. Shared by the eager readers and
+    the virtual parsers."""
+    mapping = sweep_vars_mapping.get(moment) or {}
+    return {key: mapping[key] for key in moment_attrs if key in mapping}
+
+
 def get_unambiguous_range_attrs(units="meters"):
     unambiguous_range_attrs = {
         "long_name": "unambiguous_range",
@@ -1173,7 +1185,13 @@ def determine_cfradial2_sweep_variables(obj, optional, dim0):
     return keep_vars
 
 
-def conform_cfradial2_sweep_group(obj, optional, dim0=None, sort=True):
+def conform_cfradial2_sweep_group(obj, optional, dim0=None, sort=True, keep=()):
+    """Reduce a sweep to its CfRadial2 variables, with ``time`` as ray dimension.
+
+    ``keep`` names further variables to keep. A name that is also a dimension of
+    the sweep (e.g. ``prt``) is not kept: xarray would take the variable as the
+    index of that dimension.
+    """
     if dim0 is None:
         # handling first dimension
         # ``astype(str)`` fails for numpy 2 ``StringDType`` (zarr v3), so read the
@@ -1187,6 +1205,7 @@ def conform_cfradial2_sweep_group(obj, optional, dim0=None, sort=True):
             assert dim0 in obj.dims
 
     keep_vars = determine_cfradial2_sweep_variables(obj, optional, dim0)
+    keep_vars |= set(keep) - set(obj.dims)
     # calculate variables to remove and remove them
     var = set(obj.data_vars)
     var |= set(obj.coords)

@@ -180,6 +180,15 @@ def test_open_raw(metek_raw_gz_file):
         np.testing.assert_allclose(file._data["raw_spectra_counts"][0], test_raw)
 
 
+def test_angles_are_float(metek_ave_gz_file, metek_pro_gz_file, metek_raw_gz_file):
+    for filename in (metek_ave_gz_file, metek_pro_gz_file, metek_raw_gz_file):
+        with xr.open_dataset(filename, engine="metek") as ds:
+            assert ds["azimuth"].values.dtype == np.float64
+            assert ds["elevation"].values.dtype == np.float64
+            np.testing.assert_array_equal(ds["azimuth"].values, 0.0)
+            np.testing.assert_array_equal(ds["elevation"].values, 90.0)
+
+
 def test_open_average_dataset(metek_ave_gz_file):
     with xr.open_dataset(metek_ave_gz_file, engine="metek") as ds:
         assert "corrected_reflectivity" in ds.variables.keys()
@@ -348,14 +357,50 @@ def test_metek_sweep_metadata(file_fixture, request):
     fname = request.getfixturevalue(file_fixture)
     with xr.open_dataset(fname, engine="metek") as ds:
         # lazily opened variables report the stored dtype
-        assert ds["sweep_mode"].dtype.kind == "S"
+        # sweep_mode is str, not bytes (#660)
+        assert ds["sweep_mode"].dtype.kind == "U"
         assert ds["sweep_number"].dtype.kind == "i"
         assert xradar.model.required_sweep_metadata_vars.issubset(ds.variables)
-        assert ds["sweep_mode"].values == b"vertical_pointing"
+        assert ds["sweep_mode"].item() == "vertical_pointing"
         assert ds["sweep_number"].values == 0
         assert ds["sweep_fixed_angle"].values == 90.0
         assert ds["follow_mode"].values == "not_set"
         assert ds["prt_mode"].values == "not_set"
+
+
+@pytest.mark.parametrize(
+    "file_fixture, counts",
+    [
+        ("metek_ave_gz_file", ["percentage_valid_spectra"]),
+        ("metek_pro_gz_file", ["percentage_valid_spectra"]),
+        ("metek_raw_gz_file", ["number_valid_spectra", "total_number_spectra"]),
+    ],
+)
+def test_metek_declared_dtypes(file_fixture, counts, request):
+    # the integer variables were declared as float64 (#679)
+    fname = request.getfixturevalue(file_fixture)
+    with xr.open_dataset(fname, engine="metek") as ds:
+        for name in ["spectrum_index", *counts]:
+            assert ds[name].dtype == "int64", name
+        # object arrays in the reader, declared as float64
+        for name in ["azimuth", "elevation"]:
+            assert ds[name].dtype == "float64", name
+        for name in ds.variables:
+            # azimuth/elevation are #673, sweep_mode is #660
+            if name in ("azimuth", "elevation", "sweep_mode"):
+                continue
+            declared = ds[name].dtype
+            assert ds[name].values.dtype == declared, name
+
+
+@pytest.mark.parametrize("file_fixture", ["metek_ave_gz_file", "metek_pro_gz_file"])
+def test_metek_percentage_valid_spectra(file_fixture, request):
+    # the header's MDQ value, not the calibration constant before it (#689)
+    fname = request.getfixturevalue(file_fixture)
+    with xr.open_dataset(fname, engine="metek") as ds:
+        np.testing.assert_array_equal(ds["percentage_valid_spectra"], 100)
+    with metek.MRR2File(fname) as file:
+        assert set(file.calibration_constant) == {1265000}
 
 
 def test_metek_to_netcdf_roundtrip(metek_pro_gz_file, tmp_path):

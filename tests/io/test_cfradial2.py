@@ -4,6 +4,7 @@
 
 from importlib.metadata import version
 
+import h5py
 import numpy as np
 import pytest
 import xarray as xr
@@ -531,6 +532,118 @@ def test_cfradial2_repeated_roundtrip_is_stable(
             tree.close()
 
 
+@pytest.mark.parametrize("ray_dim", ["time", "auto"])
+@pytest.mark.parametrize(
+    "engine, file_fixture, names",
+    [
+        (
+            "cfradial1",
+            "cfradial1_file",
+            {
+                "antenna_transition",
+                "n_samples",
+                "nyquist_velocity",
+                "prt",
+                "prt_ratio",
+                "pulse_width",
+                "scan_rate",
+                "unambiguous_range",
+            },
+        ),
+        ("odim", "odim_file", {"nyquist_velocity"}),
+        ("gamic", "gamic_file", {"nyquist_velocity"}),
+        (
+            "nexradlevel2",
+            "nexradlevel2_file",
+            {"nyquist_velocity", "unambiguous_range"},
+        ),
+        ("hpl", "hpl_file2", {"antenna_transition"}),
+        pytest.param(
+            "imd",
+            "imd_file",
+            {
+                "n_samples",
+                "nyquist_velocity",
+                "prt",
+                "prt_ratio",
+                "pulse_width",
+                "rays_angle_resolution",
+                "scan_rate",
+                "unambiguous_range",
+            },
+            # get_azimuth_attrs warns for the azimuths of this file
+            marks=pytest.mark.filterwarnings(
+                "ignore:Mean of empty slice:RuntimeWarning"
+            ),
+        ),
+    ],
+)
+def test_to_cfradial2_keeps_optional_sweep_metadata(
+    engine, file_fixture, names, ray_dim, request, tmp_path, closing
+):
+    # CfRadial2 has them per ray, one value per sweep is written to every ray (#676)
+    filename = request.getfixturevalue(file_fixture)
+    source = closing(xd.open_datatree(filename, engine=engine))
+    outfile = tmp_path / "out.nc"
+    xd.io.to_cfradial2(source, outfile)
+    result = closing(xd.open_datatree(outfile, engine="cfradial2", ray_dim=ray_dim))
+
+    assert list(result.match("sweep_*")) == list(source.match("sweep_*"))
+    for sweep in source.match("sweep_*"):
+        expected = source[sweep].to_dataset().sortby("time")
+        actual = result[sweep].to_dataset().sortby("time")
+        assert names == set(expected) & xd.model.optional_sweep_metadata_vars
+        assert names == set(actual) & xd.model.optional_sweep_metadata_vars
+        for name in names:
+            # the only one here that CfRadial2 defines per sweep
+            dims = () if name == "rays_angle_resolution" else actual["time"].dims
+            assert actual[name].dims == dims
+            assert actual[name].dtype == expected[name].dtype
+            assert actual[name].attrs == expected[name].attrs
+            np.testing.assert_array_equal(
+                actual[name], np.broadcast_to(expected[name], actual[name].shape)
+            )
+        # not CfRadial2 sweep variables
+        assert not {"r_calib_index", "measured_transmit_power_h"} & set(actual)
+
+
+def test_to_cfradial2_metadata_name_is_dimension(odim_file, tmp_path, closing):
+    # prt(time) next to prt_sequence(time, prt): prt must not end up in time (#676)
+    source = closing(xd.open_datatree(odim_file, engine="odim", sweep=[0]))
+    sweep = source["sweep_0"].to_dataset()
+    nrays = sweep.sizes["azimuth"]
+    source["sweep_0"].dataset = sweep.assign(
+        prt=("azimuth", np.linspace(2e-3, 1e-3, nrays)),
+        prt_sequence=(("azimuth", "prt"), np.ones((nrays, 2))),
+    )
+    outfile = tmp_path / "out.nc"
+    xd.io.to_cfradial2(source, outfile)
+    result = closing(xd.open_datatree(outfile, engine="cfradial2"))["sweep_0"]
+
+    expected = sweep.sortby("time")
+    np.testing.assert_array_equal(result["time"], expected["time"])
+    np.testing.assert_array_equal(result["azimuth"], expected["azimuth"])
+    assert result["prt_sequence"].dims == ("time", "prt")
+
+
+def test_to_cfradial2_per_ray_nyquist_velocity(nexradlevel2_file, tmp_path, closing):
+    # the values stay on their rays, the export sorts the rays by time (#676)
+    source = closing(
+        xd.open_datatree(nexradlevel2_file, engine="nexradlevel2", sweep=[0])
+    )
+    sweep = source["sweep_0"].to_dataset()
+    nyquist = np.where(sweep.azimuth < 90, 24.01, 8.81)
+    source["sweep_0"].dataset = sweep.assign(nyquist_velocity=("azimuth", nyquist))
+    outfile = tmp_path / "out.nc"
+    xd.io.to_cfradial2(source, outfile)
+    result = closing(xd.open_datatree(outfile, engine="cfradial2"))["sweep_0"]
+
+    assert result["nyquist_velocity"].dims == ("time",)
+    np.testing.assert_array_equal(
+        result["nyquist_velocity"], np.where(result["azimuth"] < 90, 24.01, 8.81)
+    )
+
+
 def test_cfradial2_export_writes_sweep_group_names(odim_file, tmp_path):
     # some readers fill sweep_group_name with the sweep numbers, the file must
     # list the names of the sweep groups
@@ -582,6 +695,51 @@ def test_cfradial2_reader_string_time_coverage_has_no_units(cfradial2_file):
         for name in ("time_coverage_start", "time_coverage_end"):
             if dtree.dataset[name].dtype.kind in "USO":
                 assert "units" not in dtree.dataset[name].attrs
+
+
+def test_cfradial2_reader_time_units(file_store, tmp_path):
+    filename = file_store.fetch("cfrad2.20080604_002217_000_SPOL_v36_SUR.nc")
+    # decoded time keeps "units" in the encoding only, else it can't be written
+    with xd.open_datatree(filename, engine="cfradial2") as dtree:
+        assert "units" not in dtree["sweep_0"]["time"].attrs
+        dtree.to_netcdf(tmp_path / "out.nc")
+    # undecoded time keeps the units of the file
+    with xd.open_datatree(filename, engine="cfradial2", decode_times=False) as dtree:
+        units = dtree["sweep_0"]["time"].attrs["units"]
+        assert units == "seconds since 2008-06-04T00:15:03+00:00"
+
+
+def test_cfradial2_reader_numeric_time_coverage_units(tmp_path):
+    units = "seconds since 2026-01-01T00:00:00+00:00"
+    time = np.datetime64("2026-01-01T00:00:00", "ns") + np.arange(2) * np.timedelta64(
+        1, "s"
+    )
+    root = xr.Dataset(
+        {"time_coverage_start": time[0], "time_coverage_end": time[-1]},
+        coords={"latitude": 10.0, "longitude": 10.0, "altitude": 10.0},
+    )
+    sweep = xr.Dataset(
+        {"DBZH": (("time", "range"), np.zeros((2, 3)))},
+        coords={
+            "time": time,
+            "range": np.arange(3.0),
+            "azimuth": ("time", np.arange(2.0)),
+            "elevation": ("time", np.ones(2)),
+        },
+    )
+    for var in (root["time_coverage_start"], root["time_coverage_end"], sweep["time"]):
+        var.encoding["units"] = units
+    path = tmp_path / "numeric_coverage.nc"
+    xr.DataTree.from_dict({"/": root, "sweep_0": sweep}).to_netcdf(path)
+
+    # decoded coverage keeps "units" in the encoding only, else it can't be written
+    with xd.open_datatree(path, engine="cfradial2") as dtree:
+        assert "units" not in dtree.dataset["time_coverage_start"].attrs
+        dtree.to_netcdf(tmp_path / "out.nc")
+    # undecoded coverage and time keep the units of the file
+    with xd.open_datatree(path, engine="cfradial2", decode_times=False) as dtree:
+        assert dtree.dataset["time_coverage_start"].attrs["units"] == units
+        assert dtree["sweep_0"]["time"].attrs["units"] == units
 
 
 def test_cfradial2_root_attrs_only_time_coverage_gets_string_time_attrs():
@@ -708,3 +866,35 @@ def test_open_cfradial2_sweep_group_name_with_numbers(tmp_path):
 
     with xd.open_datatree(path, engine="cfradial2") as dtree:
         assert list(dtree.match("sweep_*")) == [f"sweep_{i}" for i in range(nsweeps)]
+
+
+def test_cfradial2_string_variables_are_decoded(file_store):
+    # the char arrays of the file came back as bytes (#680)
+    path = file_store.fetch("cfrad2.20080604_002217_000_SPOL_v36_SUR.nc")
+    with xd.open_datatree(path, engine="cfradial2", optional_groups=True) as tree:
+        for node in tree.subtree:
+            for name, var in node.to_dataset(inherit=False).variables.items():
+                assert var.dtype.kind != "S", (node.path, name)
+        assert tree["time_coverage_start"].item() == "2008-06-04T00:15:03Z"
+        assert tree["platform_type"].item() == "fixed"
+        assert tree["sweep_0"]["prt_mode"].item() == "not_set"
+    with xr.open_dataset(path, engine="cfradial2", group="sweep_0") as ds:
+        assert ds["prt_mode"].item() == "not_set"
+    with xr.open_dataset(path, engine="cfradial2", group="/") as ds:
+        assert ds["platform_type"].item() == "fixed"
+    # without concatenation the char arrays stay as they are in the file
+    kwargs = dict(engine="cfradial2", concat_characters=False)
+    with xd.open_datatree(path, **kwargs) as tree:
+        assert tree["sweep_0"]["prt_mode"].dtype == "S1"
+    with xr.open_dataset(path, group="sweep_0", **kwargs) as ds:
+        assert ds["prt_mode"].dtype == "S1"
+
+
+def test_cfradial2_to_odim_date(file_store, tmp_path):
+    # the root what/date was built from the bytes of time_coverage_start (#680)
+    path = file_store.fetch("cfrad2.20080604_002217_000_SPOL_v36_SUR.nc")
+    outfile = tmp_path / "odim.h5"
+    with xd.open_datatree(path, engine="cfradial2", ray_dim="auto") as tree:
+        xd.io.to_odim(tree, outfile, source="NOD:spol")
+    with h5py.File(outfile) as h5:
+        assert h5["what"].attrs["date"] == b"20080604"

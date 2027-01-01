@@ -4,6 +4,7 @@
 
 """Tests for `xradar` util package."""
 
+import datetime as dt
 import os
 import subprocess
 import sys
@@ -773,6 +774,74 @@ def test_extract_angle_parameters_real_sector(file_store, closing, name, start, 
     assert out.sizes["azimuth"] == expected
     assert out.time.notnull().all()
 
+    # the first scan ray comes first in all modes (#592)
+    flagged = ds.antenna_transition.values == 1
+    full = util.extract_angle_parameters(
+        ds.assign_coords(sweep_mode="azimuth_surveillance")
+    )
+    for params in [angle_dict, full]:
+        assert params["a1gate_idx"] == 0
+        assert params["min_time"] == ds.time.values[~flagged].min()
+
+    # no cell holds a transition ray, also where the scan has no rays
+    out = util.reindex_angle(ds, 0, 360, 0.5, 1)
+    assert not np.isin(out.time.values, ds.time.values[flagged]).any()
+    np.testing.assert_allclose(out.elevation, ds.sweep_fixed_angle, atol=0.2)
+
+
+def test_reindex_angle_real_rhi_leaves_out_antenna_transition(file_store, closing):
+    # DOW8 RHI from 2 to 70 degrees, the transition rays before it start at 0
+    name = "cfrad.20211011_223602.712_to_20211011_223612.091_DOW8_RHI.nc"
+    ds = closing(
+        xr.open_dataset(file_store.fetch(name), engine="cfradial1", group="sweep_0")
+    )
+    angle_dict = util.extract_angle_parameters(ds)
+    assert _limits(angle_dict) == [2, 70, 0.5, 1]
+    assert [angle_dict["min_angle"], angle_dict["a1gate_val"]] == [2.5, 2.5]
+    assert angle_dict["angles_are_unique"]
+    out = util.reindex_angle(ds, 0, 70, 0.5, 1)
+    flagged = ds.time.values[ds.antenna_transition.values == 1]
+    assert not np.isin(out.time.values, flagged).any()
+    np.testing.assert_allclose(out.azimuth, ds.sweep_fixed_angle, atol=0.2)
+
+
+def test_reindex_angle_hpl_rhi_keeps_rays(hpl_file1, closing):
+    # every ray of an RHI changes elevation, none is a transition ray (#594)
+    ds = closing(xr.open_dataset(hpl_file1, engine="hpl", group="sweep_0"))
+    assert ds.sweep_mode == "rhi" and "elevation" in ds.dims
+    out = util.reindex_angle(ds, *_limits(util.extract_angle_parameters(ds)))
+    assert out.sizes["elevation"] == 360
+    assert out.time.notnull().all()
+
+
+@pytest.mark.parametrize("stacked", [False, True], ids=["all-flagged", "stacked"])
+def test_antenna_transition_not_used(stacked):
+    # all rays flagged, or a flag per volume of a stack: same as without the flag
+    ds = _ppi(azimuth=np.r_[np.arange(0.5, 360), 10.5])
+    flag = xr.DataArray(np.ones(361, dtype="int8"), dims="azimuth")
+    if stacked:
+        flag = xr.concat([flag, flag * 0], "volume_time")
+    flagged = ds.assign(antenna_transition=flag)
+    assert util.extract_angle_parameters(flagged) == util.extract_angle_parameters(ds)
+    grid = dict(start_angle=0, stop_angle=360, angle_res=1.0, direction=1)
+    for func in [
+        util.remove_duplicate_rays,
+        lambda x: util.reindex_angle(x, **grid),
+        lambda x: x.xradar.reindex_angle(**grid),
+    ]:
+        out = func(flagged).drop_vars("antenna_transition")
+        xr.testing.assert_identical(out, func(ds))
+
+
+def test_remove_duplicate_rays_keeps_scan_ray():
+    # stored first, the transition rays pass 10.5 to 19.5 degrees, where the scan
+    # has rays too, and 200.75 degrees, where it has none
+    azimuth = np.r_[np.arange(10.5, 20), 200.75, np.arange(0.5, 360)]
+    flagged = np.arange(azimuth.size) < 11
+    ds = _ppi(azimuth=azimuth).assign(antenna_transition=("azimuth", flagged))
+    out = util.remove_duplicate_rays(ds)
+    xr.testing.assert_identical(out, ds.isel(azimuth=slice(10, None)))
+
 
 @pytest.mark.parametrize("low", [-0.25, -0.1, 0])
 @pytest.mark.parametrize("high", [0.25, 0.1, 0])
@@ -950,6 +1019,23 @@ def test_ipol_time2(missing, a1gate, rot):
             UserWarning, match="Rays might miss on beginning and/or end of sweep."
         ):
             dsx.pipe(util.ipol_time, direction=direction)
+
+
+@pytest.mark.parametrize("a1gate", [None, 5])
+def test_ipol_time_single_time(a1gate):
+    # one time has no rate to interpolate with, all rays get it (#675)
+    ds = model.create_sweep_dataset().swap_dims({"time": "azimuth"})
+    time = ds.time[5].values
+    ds["time"] = ds.time.where(ds.time == time)
+    out = util.ipol_time(ds, a1gate_idx=a1gate)
+    assert out.time.dtype == ds.time.dtype
+    assert (out.time == time).all()
+    # two times still give a rate: the rays in between are interpolated
+    ds = model.create_sweep_dataset().swap_dims({"time": "azimuth"})
+    ds["time"] = ds.time.where(ds.azimuth.isin(ds.azimuth[[5, 6]]))
+    out = util.ipol_time(ds, a1gate_idx=a1gate)
+    assert not out.time.isnull().any()
+    assert len(np.unique(out.time)) > 2
 
 
 def test_get_sweep_keys(cfradial1_sgp_file, closing):
@@ -1340,3 +1426,35 @@ def test_build_groups_dict_metadata_from_sweep_attributes(monkeypatch):
     # the noise differs between the sweeps: it is left out, the others are not
     assert "noise_hc" not in calib
     assert not groups["/sweep_0"].attrs
+
+
+_PLUS2 = dt.timezone(dt.timedelta(hours=2))
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        str,
+        np.datetime64,
+        dt.datetime.fromisoformat,
+        lambda t: f"{t}Z",
+        lambda t: f"{t}+00:00",
+        lambda t: dt.datetime.fromisoformat(f"{t}+00:00").astimezone(_PLUS2),
+    ],
+    ids=["str", "dt64", "dt", "str-Z", "str-offset", "dt-aware"],
+)
+def test_create_volume_time_bounds(file_store, closing, kind):
+    filename = file_store.fetch("cor-main131125105503.RAW2049")
+    tree = closing(xd.open_datatree(filename, engine="iris", sweep=[0, 1, 2]))
+
+    # sub-second bounds select sweeps exactly, the labels are truncated:
+    # sweep_0 starts before the start bound, sweep_2 ends after the end bound
+    volume = util.create_volume(
+        [tree],
+        time_coverage_start=kind("2013-11-25T10:55:04.900000"),
+        time_coverage_end=kind("2013-11-25T10:56:19.500000"),
+    )
+
+    assert volume["time_coverage_start"].item() == "2013-11-25T10:55:04Z"
+    assert volume["time_coverage_end"].item() == "2013-11-25T10:56:19Z"
+    assert len(volume.children) == 1

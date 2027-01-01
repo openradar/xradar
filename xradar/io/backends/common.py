@@ -12,6 +12,7 @@ Currently, all private and not part of the public API.
 
 """
 
+import contextlib
 import gzip
 import inspect
 import io
@@ -391,11 +392,10 @@ def _assign_root(sweeps):
         Input list with station vars dropped from sweep datasets (index 1+).
     """
     # extract time coverage
-    times = np.array(
-        [[ts.time.values.min(), ts.time.values.max()] for ts in sweeps[1:]]
-    ).flatten()
-    time_coverage_start = min(times)
-    time_coverage_end = max(times)
+    times = np.hstack([ts.time.values for ts in sweeps[1:]])
+    # fmin and fmax skip NaT (rays without time)
+    time_coverage_start = np.fmin.reduce(times)
+    time_coverage_end = np.fmax.reduce(times)
 
     time_coverage_start_str = str(time_coverage_start)[:19] + "Z"
     time_coverage_end_str = str(time_coverage_end)[:19] + "Z"
@@ -726,6 +726,35 @@ def _keep_close(new, source):
     return new
 
 
+def _as_bytes(source):
+    """Read a file-like object or a bytearray into bytes, anything else is kept.
+
+    xarray deep-copies the lazy variables with all they refer to, which copies a
+    file-like object every time, but never bytes (#720).
+    """
+    if isinstance(source, os.PathLike):
+        # py.path.local has a read() too: it is a path, not a file-like object
+        return os.fspath(source) if hasattr(source, "read") else source
+    if hasattr(source, "read"):
+        # rewind, the object may have been read before
+        try:
+            source.seek(0)
+        except (AttributeError, OSError):
+            # no seek (e.g. sockets) or not seekable (e.g. pipes)
+            pass
+        data = source.read()
+        # memoryview raises a TypeError for str (text mode)
+        return data if isinstance(data, bytes) else bytes(memoryview(data))
+    if isinstance(source, bytearray):
+        return bytes(source)
+    return source
+
+
+def _source_encoding(filename):
+    """``source`` encoding: paths only, like xarray, not the content of the file."""
+    return {"source": filename} if isinstance(filename, (str, os.PathLike)) else {}
+
+
 def _open_sweeps(open_sweep, sweeps):
     """Open every sweep with ``open_sweep(sweep)`` and return the datasets.
 
@@ -873,6 +902,9 @@ _XARRAY_DIR = os.path.join(str(Path(xr.__file__).resolve().parent), "")
 def _external_stacklevel():
     """Return the ``stacklevel`` of the first frame outside xradar and xarray.
 
+    ``contextlib`` frames are skipped too: xarray's file manager opens files
+    inside a context manager.
+
     Call it at the ``warnings.warn`` site; for warnings raised at a call depth
     that differs between entry points (``xd.open_datatree``,
     ``xr.open_datatree``, legacy openers).
@@ -880,7 +912,7 @@ def _external_stacklevel():
     frame = inspect.currentframe().f_back
     level = 1
     while frame is not None and frame.f_code.co_filename.startswith(
-        (_XRADAR_DIR, _XARRAY_DIR)
+        (_XRADAR_DIR, _XARRAY_DIR, contextlib.__file__)
     ):
         frame = frame.f_back
         level += 1
@@ -1180,9 +1212,9 @@ def _sweep_name(item):
 # also used for Furuno data types
 SINT2 = {"fmt": "h", "dtype": "int16"}
 SINT4 = {"fmt": "i", "dtype": "int32"}
-UINT1 = {"fmt": "B", "dtype": "unit8"}
+UINT1 = {"fmt": "B", "dtype": "uint8"}
 UINT2 = {"fmt": "H", "dtype": "uint16"}
-UINT4 = {"fmt": "I", "dtype": "unint32"}
+UINT4 = {"fmt": "I", "dtype": "uint32"}
 
 
 def _deprecate_first_dim(first_dim, ray_dim, kwargs=None):

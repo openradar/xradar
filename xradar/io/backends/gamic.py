@@ -390,6 +390,8 @@ class GamicStore(_ManagedStoreMixin, AbstractDataStore):
         # cheat attributes
         if "moment" in name:
             name, attrs = _get_gamic_variable_name_and_attrs({**var.attrs}, var.dtype)
+            # for ``to_odim``, as in the ODIM reader
+            encoding["_Undetect"] = attrs["_Undetect"]
         elif "ray_header" in name:
             return self.root.coordinates(dimensions, data, encoding)
         else:
