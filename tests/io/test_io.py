@@ -1628,6 +1628,21 @@ def test_open_datamet_datatree(datamet_file):
     assert len(dtree.groups) == 3
 
 
+@pytest.mark.parametrize("history", [None, "created by test"])
+def test_to_cfradial2_history(odim_file, make_temp_file, closing, history):
+    # a tree without the ``history`` attribute can be exported (#756)
+    dtree = closing(open_odim_datatree(odim_file, sweep=[0]))
+    dtree.attrs.pop("history", None)
+    if history is not None:
+        dtree.attrs["history"] = history
+    outfile = make_temp_file()
+    xradar.io.to_cfradial2(dtree, outfile)
+    with xr.open_datatree(outfile) as dtree1:
+        note = dtree1.attrs["history"]
+    assert note.endswith("CfRadial2 export")
+    assert note.startswith("created by test: xradar v" if history else "xradar v")
+
+
 @pytest.mark.parametrize("ray_dim", ["time", "auto"])
 def test_cfradfial2_roundtrip(cfradial1_file, make_temp_file, ray_dim, closing):
     dtree0 = closing(open_cfradial1_datatree(cfradial1_file, ray_dim=ray_dim))

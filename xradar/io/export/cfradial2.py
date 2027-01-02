@@ -194,7 +194,9 @@ def to_cfradial2(
 
     # add xradar version to history
     xradar_version = version("xradar")
-    root.attrs["history"] += f": xradar v{xradar_version} CfRadial2 export"
+    export_note = f"xradar v{xradar_version} CfRadial2 export"
+    history = root.attrs.get("history", "")
+    root.attrs["history"] = f"{history}: {export_note}" if history else export_note
 
     # write DataTree
     dtree.to_netcdf(filename, engine=engine)
